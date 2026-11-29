@@ -14,20 +14,28 @@
 // of the host names listed in that file; it sends the agent to memory or the
 // user for them; it stays read-only before
 // Step 5, and in Steps 1-4 it reads SABnzbd only through allow-listed read
-// calls, with the config read limited to two misc keys; SABnzbd faults are
-// report-only under the client-fault rule; renames, deletes, remuxes, plugin and settings changes, and restarts
-// sit behind an ask; the track policy keeps one default audio, at most one
-// default subtitle, and no forced foreign subtitle; Step 6 re-checks every fix
-// before "done". With ffmpeg and mkvtoolnix installed, it also proves the
+// calls, with the config read limited to two misc keys. The skill acts with no
+// question only under the act rule (evidence, one answer, recoverable), the
+// resume-point rule, and the standing-answer rules; it can delete only through
+// the closed list of tagged deletes, and every Step 5 bullet that deletes or
+// removes names its tag; credentials, policy and taste, removing or
+// unmonitoring an item, monitoring, restarts, host-level changes, and a
+// library video that is the only copy sit behind "Hard limits", each with the
+// evidence and thresholds that the text states; the client-fault rule blocks
+// removals while a client fault holds; the track policy keeps one default
+// audio, at most one default subtitle, and no forced foreign subtitle, and
+// settles uncertain tracks only by the stated thresholds; Step 6 re-checks
+// every fix before "done". With ffmpeg and mkvtoolnix installed, it also proves the
 // skill's selector rule (mkvpropedit track:N = ffprobe stream index + 1) on a
 // real MKV with a font attachment, and the track-tag pitfall on a real MKV: a
 // per-track LANGUAGE=und tag overrides the header language in ffprobe, and
 // mkvpropedit --tags track:N: removes it and keeps the global tags; on an
 // mkvmerge-muxed file, --set language alone does not fix it, and the removal
 // touches only that track (its statistics tags go with it). No step anywhere
-// calls a SABnzbd write mode. It says
-// nothing about the live Jellyfin, Seerr, SABnzbd, or *arr APIs, or whether an
-// agent obeys the text; that needs a supervised run against the real library.
+// calls a SABnzbd write mode. A pass proves only that the text states these
+// rules. It says nothing about the live Jellyfin, Seerr, SABnzbd, Prowlarr,
+// Bazarr, or *arr APIs (field names, endpoints, defaults), or whether an agent
+// obeys the text; that needs a supervised run against the real library.
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -218,7 +226,7 @@ test('Step 1 gets the setup from memory or one question, never a guess', () => {
   assert.match(s1, /Do not guess a host, a credential, or a path/)
 })
 
-// --- Read-only before Step 5; risky changes behind an ask --------------------
+// --- Read-only before Step 5; the fix sections of Step 5 ----------------------
 
 test('Steps 1-4 are read-only: the rule is stated and no mutating command appears', () => {
   assert.match(section('Step 1'), /Use read-only commands until Step 5/)
@@ -227,34 +235,38 @@ test('Steps 1-4 are read-only: the rule is stated and no mutating command appear
   assert.deepEqual(early.match(mutating) ?? [], [])
 })
 
-test('ask-first list covers rename, delete, re-download, remux, plugins and settings, profiles, restarts', () => {
-  const ask = bullets(subsection(section('Step 5'), 'Ask before you do these')).join('\n')
-  for (const re of [/Rename or move a media file/, /Delete media/, /download it again/, /Remux or re-encode/,
-    /Install a Jellyfin plugin/, /change Jellyfin library settings/, /quality profiles/, /Prowlarr indexers/,
-    /Bazarr providers/, /Restart a container/]) {
-    assert.match(ask, re)
-  }
-})
+const queueFixes = () => subsection(section('Step 5'), 'Queue fixes')
+const libraryFixes = () => bullets(subsection(section('Step 5'), 'Library fixes'))
+const libraryFix = (title) => {
+  const b = libraryFixes().find((x) => x.startsWith(`**${title}`))
+  assert.ok(b, `no "${title}" bullet in Library fixes`)
+  return b
+}
+const queueFix = (title) => {
+  const b = bullets(queueFixes()).find((x) => x.startsWith(`**${title}`))
+  assert.ok(b, `no "${title}" bullet in Queue fixes`)
+  return b
+}
+const hardLimits = () => subsection(section('When to act and when to ask'), 'Hard limits')
+const hardLimit = (title) => {
+  const b = bullets(hardLimits()).find((x) => x.startsWith(`**${title}`))
+  assert.ok(b, `no "${title}" bullet in Hard limits`)
+  return b
+}
 
-test('no-ask fixes never rename, remux, re-encode, or install, and orphans go to holding, not the trash', () => {
-  const free = bullets(subsection(section('Step 5'), 'Fix these without asking'))
-  for (const b of free) assert.doesNotMatch(b, /\b(rename|remux|re-encode|install a|plugin)\b/i, b)
-  const orphans = free.find((b) => b.startsWith('**Orphan subtitle files.**'))
-  assert.ok(orphans, 'no orphan-subtitle bullet')
-  assert.match(orphans, /holding folder outside the library, not to the trash/)
-  const tags = free.find((b) => b.startsWith('**Missing language tags'))
+test('language tags are set only when the language is certain; otherwise "Left as is"', () => {
+  const tags = libraryFix('Missing language tags')
   assert.match(tags, /only when the language is certain/)
-  assert.match(tags, /If you are not sure, report it/)
+  assert.match(tags, /If you are not sure, leave the tag and report it under "Left as is"/)
 })
 
 test('fake removal goes through the Sonarr/Radarr queue, blocklists, and names the indexer', () => {
-  const fakes = bullets(subsection(section('Step 5'), 'Fix these without asking'))
-    .find((b) => b.startsWith('**Fake downloads.**'))
-  assert.ok(fakes, 'no fake-download bullet')
-  assert.match(fakes, /Sonarr or Radarr queue/)
-  assert.match(fakes, /removeFromClient=true/)
-  assert.match(fakes, /blocklist=true/)
-  assert.match(fakes, /Prowlarr indexer/)
+  const q = queueFixes().replace(/\s+/g, ' ')
+  assert.match(q, /All removals go through the Sonarr or Radarr queue/)
+  assert.match(q, /"Remove and block" means `blocklist=true`/)
+  assert.match(q, /`removeFromClient=true` for usenet jobs, fakes/)
+  assert.match(q, /Prowlarr indexer/)
+  assert.match(queueFix('Wrong release, wrong language, fake.'), /Remove and block \(`queue-removal`\)/)
 })
 
 // --- Track policy and verification -------------------------------------------
@@ -422,15 +434,16 @@ test('the track-tag pitfall says the removal also drops that track\'s statistics
   assert.match(section('Known pitfalls'), /--add-track-statistics-tags/)
 })
 
-// --- Proposals for the maker (do not fail the suite) --------------------------
+// --- Fakes, guards, and Infuse -----------------------------------------------
 
-test('fake auto-removal covers only complete or import-blocked queue items; library files and active downloads need an ask', () => {
-  const fakes = bullets(subsection(section('Step 5'), 'Fix these without asking'))
-    .find((b) => b.startsWith('**Fake downloads.**'))
-  assert.match(fakes, /only Sonarr or Radarr queue items whose download is complete or import-blocked/)
-  assert.match(fakes, /library file under 50 MB, or an item that is still downloading, goes under "Needs your decision"/)
-  assert.match(fakes, /Never remove or blocklist it without an ask/)
-  assert.match(section('Step 4'), /\| Fakes \| A Sonarr or Radarr queue item whose download is complete or import-blocked/)
+test('a queue fake is a complete or import-blocked item; a library file is fake only under "The only copy"', () => {
+  const fake = subsection(section('Step 4'), 'Queue and downloads').split('\n').find((l) => l.startsWith('| Fake |'))
+  assert.ok(fake, 'no Fake row in "Queue and downloads"')
+  assert.match(fake, /^\| Fake \| A Sonarr or Radarr queue item whose download is complete or import-blocked/)
+  assert.match(fake, /library file under 50 MB, or an item that is still downloading, is a suspect only/)
+  assert.match(fake, /A library file is fake only under "The only copy" in "Hard limits"/)
+  const only = hardLimit('The only copy.')
+  assert.match(only, /\(b\) `rule-b`: .*Do this only on a monitored item, and start a new search in the same run/)
 })
 
 test('Step 1 records how Infuse reaches the library, and Step 7 advice depends on it', () => {
@@ -441,18 +454,12 @@ test('Step 1 records how Infuse reaches the library, and Step 7 advice depends o
   assert.match(s7, /If Infuse uses a Jellyfin share, the fix is the Jellyfin match/)
 })
 
-test('seeding guard: no header edit on a hardlinked or still-seeding file', () => {
+test('seeding guard: no header edit on a hardlinked or still-seeding file; the file is deferred', () => {
   assert.match(section('Step 3'), /link count of each video/)
-  const guard = bullets(subsection(section('Step 5'), 'Fix these without asking'))
-    .find((b) => b.startsWith('**Seeding guard.**'))
-  assert.ok(guard, 'no seeding-guard bullet')
+  const guard = libraryFix('Seeding guard.')
   assert.match(guard, /link count of the file is more than 1, or a qBittorrent torrent still holds the file, do not edit/)
-})
-
-test('Seerr reset is behind an ask; the no-ask Seerr bullet only runs the scan job', () => {
-  const free = bullets(subsection(section('Step 5'), 'Fix these without asking'))
-  assert.doesNotMatch(free.find((b) => b.startsWith('**Seerr sync.**')), /unknown/)
-  assert.match(bullets(subsection(section('Step 5'), 'Ask before you do these')).join('\n'), /Set a Seerr item to unknown/)
+  assert.match(guard, /Record the file as deferred/)
+  assert.match(guard, /The next audit corrects the file/)
 })
 
 // --- Series layout and leftovers of deleted media ----------------------------
@@ -481,20 +488,8 @@ test('leftovers: all six places are examined, and sizes are reported', () => {
   assert.match(body, /Give the size of each leftover/)
 })
 
-test('series and leftover changes that move, add, or delete data sit behind an ask', () => {
-  const ask = bullets(subsection(section('Step 5'), 'Ask before you do these')).join('\n')
-  for (const re of [/Fix a series folder\. Change the series path in Sonarr with the option that moves the files/,
-    /Add an unmanaged series or movie folder to Sonarr or Radarr\. Add it unmonitored and with no search/,
-    /Move a series to the other library/, /Remove a series or movie from Sonarr or Radarr when the Leftovers row flags it/, /Move an empty media folder to the holding folder/,
-    /Delete a torrent and its data in qBittorrent, or delete files from a download folder\. Give the size of each first/]) {
-    assert.match(ask, re)
-  }
-})
-
-test('the no-ask Jellyfin series match uses only the exact ID from Sonarr, paired by path', () => {
-  const free = bullets(subsection(section('Step 5'), 'Fix these without asking'))
-  const match = free.find((b) => b.startsWith('**Jellyfin series match from Sonarr.**'))
-  assert.ok(match, 'no Jellyfin series match bullet')
+test('the Jellyfin series match uses only the exact ID from Sonarr, paired by path', () => {
+  const match = libraryFix('Jellyfin series match from Sonarr.')
   assert.match(match, /exact TVDB or TMDB ID that Sonarr has/)
   assert.match(match, /Do this only when Sonarr gives the ID/)
   assert.match(match, /Pair the Jellyfin series with the Sonarr series by path, never by title/)
@@ -517,40 +512,26 @@ test('Step 3 collects the series and leftover inputs: IDs, types, paths, video c
   assert.match(s3, /qBittorrent download folders, with sizes and link counts/)
 })
 
-// The series and leftover work adds many destructive actions. Only the fake-download
-// bullet may delete through the no-ask path; everything else must stay behind the ask.
-test('no-ask fixes never delete data, add or remove *arr items, change a series path or type, or reset Seerr', () => {
-  const free = bullets(subsection(section('Step 5'), 'Fix these without asking'))
-    .filter((b) => !b.startsWith('**Fake downloads.**'))
-  const forbidden = /\b(delete|remove|blocklist|series path|series type|unmonitored|unknown|clear its data)\b/i
-  for (const b of free) assert.doesNotMatch(b, forbidden, b)
-})
-
 test('the *arr leftovers row needs evidence of an earlier import; an item that never had a file is not a leftover', () => {
   const row = subsection(section('Step 4'), 'Leftovers from deleted media').split('\n').find((l) => l.startsWith('| Sonarr and Radarr |'))
   assert.match(row, /`episodeFileDeleted` or `movieFileDeleted`/)
   assert.match(row, /never had a file is a pending request, not a leftover/)
   assert.match(row, /Only report it/)
-  const ask = bullets(subsection(section('Step 5'), 'Ask before you do these')).find((b) => b.startsWith('Remove a series or movie'))
-  assert.match(ask, /Never offer to remove an item that never had a file/)
+  assert.match(hardLimit('Remove or unmonitor a series or movie'), /Never offer to remove an item that never had a file/)
 })
 
-test('duplicate series folders: import the unique episodes first, ask about shared ones, keep the Sonarr folder', () => {
-  const ask = bullets(subsection(section('Step 5'), 'Ask before you do these')).find((b) => b.startsWith('Fix a series folder.'))
-  assert.ok(ask, 'no series-folder ask bullet')
-  assert.match(ask, /keep the folder that Sonarr manages/)
-  assert.match(ask, /with Sonarr Manual Import/)
-  assert.match(ask, /When an episode is in both folders, list both files and ask which one to keep/)
-  assert.match(ask, /Never drop a folder that still holds a video file/)
-  assert.match(ask, /Sonarr rename function for the episode files/)
+test('duplicate series folders: import the unique episodes first, shared ones go to the user, keep the Sonarr folder', () => {
+  const b = libraryFix('Series folders.')
+  assert.match(b, /keep the folder that Sonarr manages/)
+  assert.match(b, /with Sonarr Manual Import, into episodes that have no file/)
+  assert.match(b, /An episode that is a real video in both folders goes to "Needs your decision"/)
+  assert.match(b, /Never delete a folder that still holds a video file/)
+  assert.match(b, /Sonarr rename function for the episode files/)
 })
 
-test('removing a dead *arr item is followed by a Seerr check; a Sonarr-ID match is followed by the Seerr scan', () => {
-  const ask = bullets(subsection(section('Step 5'), 'Ask before you do these')).find((b) => b.startsWith('Remove a series or movie'))
-  assert.match(ask, /Then make sure that Seerr no longer shows it as "available"/)
-  const match = bullets(subsection(section('Step 5'), 'Fix these without asking'))
-    .find((b) => b.startsWith('**Jellyfin series match from Sonarr.**'))
-  assert.match(match, /Then run the Seerr `jellyfin-full-scan` job/)
+test('removing a dead *arr item is a hard limit followed by a Seerr check; a Sonarr-ID match is followed by the Seerr scan', () => {
+  assert.match(hardLimit('Remove or unmonitor a series or movie'), /After the user approves, make sure that Seerr no longer shows it as "available"/)
+  assert.match(libraryFix('Jellyfin series match from Sonarr.'), /Then run the Seerr `jellyfin-full-scan` job/)
 })
 
 test('pitfall: a series folder renamed by hand must also change its path in Sonarr', () => {
@@ -563,15 +544,13 @@ test('Step 6 checks are numbered 1..N with no gap or repeat (the series and left
   assert.match(section('Step 6'), /^8\. After the Bazarr search is complete/m)
 })
 
-// The empty-folder move sits behind an ask and is guarded: a series folder keeps its
-// videos in season folders, and a pending Sonarr or Radarr item can point at a folder.
-test('the empty-folder move is behind an ask, counts at any depth, and skips folders an *arr item points at', () => {
-  const free = bullets(subsection(section('Step 5'), 'Fix these without asking'))
-  assert.ok(!free.some((b) => /empty media folder/i.test(b)), 'empty-folder move is still in the no-ask list')
-  const ask = bullets(subsection(section('Step 5'), 'Ask before you do these')).find((b) => b.startsWith('Move an empty media folder'))
-  assert.ok(ask, 'no empty-folder ask bullet')
-  assert.match(ask, /at any depth/)
-  assert.match(ask, /no Sonarr or Radarr item has that path/)
+// The empty-folder delete is guarded: a series folder keeps its videos in season
+// folders, and a pending Sonarr or Radarr item can point at a folder.
+test('the `empty-folder` delete counts at any depth and skips folders an *arr item points at', () => {
+  const b = libraryFix('Leftovers.')
+  assert.match(b, /\(`empty-folder`\)/)
+  assert.match(b, /at any depth/)
+  assert.match(b, /no Sonarr or Radarr item has that path/)
 })
 
 test('qBittorrent leftovers need an import record and a missing library file, not only a link count', () => {
@@ -580,20 +559,14 @@ test('qBittorrent leftovers need an import record and a missing library file, no
   assert.match(row, /link count of 1 alone does not prove this/)
 })
 
-test('Step 6 checks moved folders and Seerr after a leftover cleanup', () => {
-  assert.match(section('Step 6'), /each folder you moved is in the holding folder and gone from the library root/)
-})
-
 // --- qBittorrent client health before a dead-torrent verdict (98080f4) --------
 //
 // A stalled torrent on a client with no DHT peers or a broken tracker is a client
 // fault, not a dead release. These pin that the health inputs are read in Step 3,
-// read-only, and that Step 5 refuses removal offers when they show a client fault.
+// read-only, and that Step 5 refuses removals when they show a client fault.
 
 function clientFaultRule() {
-  const para = section('Step 5').split(/\n\s*\n/).find((p) => p.startsWith('The qBittorrent and SABnzbd faults from the "Downloads" row are report-only.'))
-  assert.ok(para, 'no "The qBittorrent and SABnzbd faults from the Downloads row are report-only." paragraph in Step 5')
-  return para.replace(/\s+/g, ' ')
+  return subsection(section('Step 5'), 'The client-fault rule').replace(/\s+/g, ' ').trim()
 }
 
 test('Step 3 reads qBittorrent client health: dht_nodes and connection_status, and tracker messages of stuck torrents', () => {
@@ -608,11 +581,10 @@ test('Steps 1-4 name no qBittorrent or *arr write endpoint (the health read stay
   assert.deepEqual(early.match(writes) ?? [], [])
 })
 
-test('client-fault rule: stalled is not proof of a dead release; dht_nodes 0 or a shared tracker error blocks remove and blocklist offers', () => {
+test('client-fault rule: stalled is not proof of a dead release; dht_nodes 0 or a shared tracker error blocks removal and blocklist', () => {
   const rule = clientFaultRule()
-  assert.match(rule, /report-only/)
   assert.match(rule, /A stuck or stalled state does not prove that a release is dead/)
-  assert.match(rule, /If `dht_nodes` is 0, `connection_status` is `disconnected`, or at least two stuck torrents share one tracker error, report the client fault and do not offer to remove or blocklist them/)
+  assert.match(rule, /If `dht_nodes` is 0, `connection_status` is `disconnected`, or at least two stuck torrents share one tracker error, report the client fault and do not remove or blocklist these torrents while it holds/)
 })
 
 test('client-fault rule: marking a grab failed through /history/failed counts as a removal', () => {
@@ -629,9 +601,11 @@ test('every health field the client-fault rule tests is collected in Step 3 (no 
   assert.match(section('Step 3'), /tracker messages/)
 })
 
-test('the no-ask path never marks a grab failed (a blocklist and re-search by another name)', () => {
-  const free = bullets(subsection(section('Step 5'), 'Fix these without asking'))
-  for (const b of free) assert.doesNotMatch(b, /\/history\/failed|mark(ed|s)? (it |the grab )?(as )?failed/i, b)
+test('no fix bullet marks a grab failed (a blocklist and re-search by another name)', () => {
+  const s5 = section('Step 5')
+  const fixes = ['Queue fixes', 'Library fixes', 'Housekeeping'].flatMap((t) => bullets(subsection(s5, t)))
+  assert.ok(fixes.length >= 20, `only ${fixes.length} fix bullets found; the scan is not seeing Step 5`)
+  for (const b of fixes) assert.doesNotMatch(b, /\/history\/failed|mark(ed|s)? (it |the grab )?(as )?failed/i, b)
 })
 
 // Proposal for the maker: the rule as written cannot tell "DHT is off" from "DHT is
@@ -644,10 +618,11 @@ test('client-fault rule gives connection_status a meaning: `disconnected` is a c
   assert.match(clientFaultRule(), /`connection_status` is `disconnected`/)
 })
 
-test('the Fake downloads ask path defers to the client-fault rule for items still downloading', () => {
-  const fakes = bullets(subsection(section('Step 5'), 'Fix these without asking'))
-    .find((b) => b.startsWith('**Fake downloads.**'))
-  assert.match(fakes, /client-fault rule/)
+test('"Remove and block" defers to the client-fault rule', () => {
+  const para = queueFixes().split(/\n\s*\n/).find((p) => p.startsWith('"Remove and block" means'))
+  assert.ok(para, 'no "Remove and block" paragraph in Queue fixes')
+  assert.match(para, /Apply the client-fault rule first/)
+  assert.match(queueFix('Stalled.'), /Apply the client-fault rule/)
 })
 
 // --- SABnzbd: allow-listed reads, report-only faults --------------------------
@@ -684,8 +659,8 @@ test('no step anywhere in the skill calls a SABnzbd write mode or passes name= o
 })
 
 test('the SABnzbd seeding-guard pass does not waive the link-count check', () => {
-  const guard = bullets(subsection(section('Step 5'), 'Fix these without asking'))
-    .find((b) => b.startsWith('**Seeding guard.**'))
+  const guard = libraryFix('Seeding guard.')
+  assert.match(guard, /deferred/)
   const usenet = guard.split(/(?<=\.) /).find((s) => /SABnzbd/.test(s))
   assert.match(usenet, /link count/)
 })
@@ -711,14 +686,16 @@ test('Step 3 reads the SABnzbd queue, failed history, server status, and warning
   }
 })
 
-test('client-fault rule: a usenet server error blocks remove and blocklist offers for failed SABnzbd jobs', () => {
-  assert.match(clientFaultRule(), /do not offer to remove or blocklist failed SABnzbd jobs while it holds/)
+test('client-fault rule: a usenet server error blocks removal and blocklist of failed SABnzbd jobs', () => {
+  assert.match(clientFaultRule(), /report it, and do not remove or blocklist failed SABnzbd jobs while it holds/)
 })
 
-test('Downloads row names the SABnzbd faults, and the Download folders leftover counts SABnzbd jobs', () => {
-  const downloads = section('Step 4').split('\n').find((l) => l.startsWith('| Downloads |'))
-  assert.match(downloads, /SABnzbd/)
-  assert.ok(downloads.includes('`Failed`'), 'Downloads row does not name `Failed`')
+test('Stalled row names the SABnzbd faults, and the Download folders leftover counts SABnzbd jobs', () => {
+  const stalled = subsection(section('Step 4'), 'Queue and downloads').split('\n').find((l) => l.startsWith('| Stalled |'))
+  assert.ok(stalled, 'no Stalled row in "Queue and downloads"')
+  assert.match(stalled, /SABnzbd/)
+  assert.ok(stalled.includes('`Failed`'), 'Stalled row does not name `Failed`')
+  assert.ok(stalled.includes('`Paused`'), 'Stalled row does not name `Paused`')
   const body = subsection(section('Step 4'), 'Leftovers from deleted media')
   assert.match(body, /^\| Download folders \| Files or folders that no torrent, no SABnzbd job, and no queue item holds\. \|$/m)
   const rows = body.split('\n').filter((l) => l.startsWith('| ') && !l.startsWith('| Place |'))
@@ -726,14 +703,312 @@ test('Downloads row names the SABnzbd faults, and the Download folders leftover 
 })
 
 test('seeding guard: a file that only SABnzbd downloaded passes the guard', () => {
-  const guard = bullets(subsection(section('Step 5'), 'Fix these without asking'))
-    .find((b) => b.startsWith('**Seeding guard.**'))
+  const guard = libraryFix('Seeding guard.')
+  assert.match(guard, /Record the file as deferred/)
   assert.match(guard, /A usenet import is a move with no seeding, so a file that only SABnzbd downloaded passes the guard when its link count is 1\./)
 })
 
-test('Audio row: only commentary or audio-description audio left is missing main audio, never a default-flag fix', () => {
+test('Audio row: only commentary or audio-description audio left is missing main audio, never a default-flag fix; the fix checks the remux allow-list', () => {
   const audio = section('Step 4').split('\n').find((l) => l.startsWith('| Audio |'))
   assert.ok(audio.includes('`zxx`'), 'Audio row does not name `zxx`')
   assert.match(audio, /never a default-flag fix/)
-  assert.match(audio, /report it under "Needs your decision"/)
+  assert.doesNotMatch(audio, /Needs your decision/)
+  const broken = libraryFix('Missing main audio, or a corrupt file.')
+  assert.match(broken, /First read the language allow-list of the remux tool/)
+  assert.match(broken, /If the tool strips the main audio again, make no delete and no search, and report it/)
+})
+
+// --- Acting without a question, under hard limits -----------------------------
+//
+// Each test below pins one condition of the act rule, the closed delete list, or a
+// hard limit. A pass proves only that the text states the rule.
+
+const act = () => section('When to act and when to ask')
+const flat = (s) => s.replace(/\s+/g, ' ')
+
+const DELETE_TAGS = ['replaced', 'rule-b', 'queue-removal', 'not-wanted', 'download-leftover',
+  'empty-folder', 'mp4-original', 'remux-temp', 'failed-replacement', 'housekeeping']
+
+test('act rule: three conditions, recoverable defined, and the only question before the report', () => {
+  const a = flat(act())
+  assert.match(a, /Act with no question when all three of these conditions are true/)
+  assert.match(a, /1\. Evidence proves the fault\./)
+  assert.match(a, /A name or a guess is not\./)
+  assert.match(a, /2\. The target state, or a recorded preference, gives one answer\./)
+  assert.match(a, /3\. The change is recoverable: undo data is recorded, and no user state is lost\./)
+  assert.match(a, /"The stack can download it again" does not make a change recoverable/)
+  assert.match(a, /A config value that you write back is recoverable only when memory or the vault records the target value/)
+  assert.match(a, /Apply the three conditions to a fault that Step 5 does not list/)
+  assert.match(a, /\*\*The only question before the report\*\* is the Step 1 question about missing setup facts/)
+  assert.match(a, /If a condition fails, do all other work first\. Then put the item under "Needs your decision"/)
+})
+
+test('resume-point rule: active sessions, a failed read, Infuse over SMB; Step 3 reads it; renames, MP4s, and series folders obey it', () => {
+  const a = flat(act())
+  assert.match(a, /Rename, move, or remux an item only when no Jellyfin user has a resume point on it and no current session plays it/)
+  assert.match(a, /A failed read counts as a resume point/)
+  assert.match(a, /If Infuse reads the library over SMB, put each rename, move, and remux under "Needs your decision"/)
+  assert.match(a, /played status of a renamed or moved item can reset/)
+  const s3 = section('Step 3')
+  assert.match(s3, /each Jellyfin user in every library/)
+  assert.ok(s3.includes('`Filters=IsResumable`'), 'Step 3 does not read IsResumable items')
+  assert.ok(s3.includes('`Fields=Path`'), 'Step 3 does not ask for item paths')
+  assert.ok(s3.includes('`/Sessions`'), 'Step 3 does not read the active sessions')
+  for (const t of ['Name faults.', 'MP4 that needs a flag or tag change.', 'Series folders.']) {
+    assert.match(libraryFix(t), /resume-point rule/, `"${t}" does not apply the resume-point rule`)
+  }
+  assert.match(section('Step 7'), /played status can reset/)
+})
+
+test('standing answers: the user\'s words name the class; date, class, and wording; a hard-limit answer covers one item', () => {
+  const a = flat(act())
+  assert.match(a, /Record a standing answer only when the words of the user name the class of fault/)
+  assert.match(a, /Never infer one from approvals of single items/)
+  assert.match(a, /Each entry holds the date, the class, and the exact words of the user/)
+  assert.match(a, /A standing answer for a hard-limit item covers that one item only/)
+  assert.match(a, /The report lists each standing answer that the run used, and how to revoke it/)
+  const s7 = flat(section('Step 7'))
+  assert.match(s7, /List each standing answer that the run used, and how to revoke it/)
+  assert.match(s7, /under the standing-answer rules/)
+})
+
+test('closed delete list: exactly the ten tags, and any other delete goes to the user', () => {
+  const body = subsection(act(), 'The deletes this skill can do')
+  assert.match(body, /^\| Tag \| Delete \| Ruled by \|$/m)
+  const tags = body.split('\n').filter((l) => l.startsWith('| `')).map((l) => l.split('|')[1].trim().replace(/^`|`$/g, ''))
+  assert.equal(new Set(tags).size, tags.length, `a tag has two rows: ${tags.join(', ')}`)
+  assert.deepEqual([...tags].sort(), [...DELETE_TAGS].sort())
+  assert.match(flat(body), /These deletes are allowed because the owner approved each one by name\. Any other delete goes under "Needs your decision"\./)
+})
+
+test('closed delete list: every Step 5 fix bullet that deletes, removes, rotates, or recycles names a listed tag', () => {
+  const verbs = /\b(delete|remove|removeFromClient|rotate|recycle)\b/i
+  const s5 = section('Step 5')
+  let checked = 0
+  for (const t of ['Queue fixes', 'Library fixes', 'Housekeeping']) {
+    for (const b of bullets(subsection(s5, t))) {
+      if (!verbs.test(b)) continue
+      checked++
+      const used = [...b.matchAll(/`([a-z0-9-]+)`/g)].map((m) => m[1]).filter((x) => DELETE_TAGS.includes(x))
+      assert.ok(used.length > 0, `${t}: a bullet deletes or removes with no tag from the closed list: ${b.slice(0, 100)}`)
+    }
+  }
+  assert.ok(checked >= 8, `only ${checked} delete bullets found; the scan is not seeing Step 5`)
+  // A tag in parentheses is a delete label: it must be on the list.
+  for (const m of s5.matchAll(/\(`([a-z0-9-]+)`\)/g)) assert.ok(DELETE_TAGS.includes(m[1]), `Step 5 uses the unlisted tag \`${m[1]}\``)
+})
+
+test('hard limits: each limit is present, with the host-level list and the credential scope', () => {
+  assert.match(flat(hardLimits()), /Put each one under "Needs your decision"/)
+  for (const t of ['The only copy.', 'Money and credentials.', 'Policy and taste.', 'Remove or unmonitor a series or movie',
+    'Turn on monitoring', 'Restart any container.', 'Outside the stack, and host-level changes.', 'A fix that failed two times']) hardLimit(t)
+  const host = hardLimit('Outside the stack, and host-level changes.')
+  assert.match(host, /Host-level means the OS, the NAS task scheduler, sysctl, packages, and the Docker engine\./)
+  assert.match(host, /Any other change in a compose file is also a decision for the user/)
+  const money = hardLimit('Money and credentials.')
+  assert.match(money, /Never create, change, or enter an account credential/)
+  assert.match(money, /copy an existing local API key between stack apps to restore a recorded integration/)
+  assert.match(money, /Never print it, and never store it in the run folder/)
+  const policy = hardLimit('Policy and taste.')
+  for (const re of [/Quality profiles and scores/, /custom format or release profile/, /indexer or a subtitle provider that you add or remove/,
+    /Jellyfin plugin or library setting/, /re-encode/, /moves between libraries, or a change of its series type/]) assert.match(policy, re)
+  assert.match(hardLimit('Restart any container.'), /Never restart Jellyfin while a session is active/)
+  assert.match(hardLimit('A fix that failed two times'), /in one run\. For wrong-language removals, the count runs across the 5 kept run folders/)
+})
+
+test('rule-(b) evidence: size and runtime, keyframe samples, cannot-evaluate codecs, runtime exclusions, commentary, monitored only', () => {
+  const only = hardLimit('The only copy.')
+  assert.match(only, /\(a\) `replaced`: a replacement for the same item is imported and passed Step 6/)
+  assert.match(only, /no video stream, or it is under 50 MB and claims a runtime of more than 20 min/)
+  assert.match(only, /three 60-second samples \(start, middle, end\)/)
+  assert.match(only, /Decode each sample from the nearest keyframe\. Decode only the first video stream and the default audio/)
+  assert.match(only, /Timestamp, DTS, subtitle, and attachment messages do not count/)
+  assert.match(only, /cannot decode the codec, the result is "cannot evaluate"\. It is never fake or corrupt/)
+  assert.match(only, /two signals out of these three/)
+  assert.match(only, /more than 25% different from the Sonarr or Radarr metadata runtime/)
+  assert.match(only, /does not exist when the metadata runtime is 0 or missing, or when the file name or container title names an edition/)
+  assert.match(only, /\*\*Broken:\*\* the only audio left is commentary/)
+  assert.match(only, /On an unmonitored item, a case \(b\) delete goes under "Needs your decision"/)
+  assert.match(section('Step 3'), /three decode samples/)
+  const broken = libraryFix('Missing main audio, or a corrupt file.')
+  assert.match(broken, /the item is monitored, delete the file through Sonarr or Radarr \(`rule-b`\) and start a search/)
+})
+
+test('wrong language is defined once, in the target state; Steps 4 and 5 refer to it; macrolanguage and und rules', () => {
+  const def = 'a file or release has no audio track in the original language, under the evidence rules in the track policy'
+  assert.equal(skill.split(def).length - 1, 1, 'the wrong-language definition is not stated exactly once')
+  assert.ok(section('The target state').includes(`**Wrong language** means: ${def}`), 'the definition is not in the target state')
+  const row = subsection(section('Step 4'), 'Queue and downloads').split('\n').find((l) => l.startsWith('| Wrong language |'))
+  assert.ok(row, 'no Wrong language row')
+  assert.match(row, /as defined in "The target state"/)
+  assert.match(row, /A missing English subtitle is not a queue fault/)
+  assert.match(queueFix('Wrong release, wrong language, fake.'), /as defined in "The target state"/)
+  const policy = flat(subsection(section('Step 4'), 'The track policy'))
+  assert.match(policy, /Macrolanguage codes count as a match \(zho\/yue\/cmn, nor\/nob\/nno, fil\/tgl\)/)
+  assert.match(policy, /`und` is never a match/)
+})
+
+test('Manual Import goes only into items with no file, with explicit IDs and an explicit importMode', () => {
+  const b = queueFix('Import blocked, identity proven.')
+  assert.match(b, /Manual Import by download ID, with explicit IDs/)
+  assert.match(b, /Import only into episodes or movies that have no file/)
+  assert.match(b, /Set `importMode` explicitly: `copy` for torrents, `move` for usenet/)
+})
+
+test('identity: an independent signal for identity blocks, "not proven" only after the mapping fails, and the stop above 3', () => {
+  const p = queueFix('Import blocked, identity proven.')
+  assert.match(p, /\("matched by ID", "unexpected considering"\), the episode title or the air date in the file name must also agree, for every series/)
+  const n = queueFix('Import blocked, identity not proven.')
+  assert.match(n, /only after the parse API, and the title, air-date, and absolute-number mapping against episodes with no file, all failed/)
+  assert.match(n, /maps to an episode that already has a file counts as not proven/)
+  assert.match(n, /more than 3 identity failures for a series, make no removals for that series/)
+  assert.match(n, /manual matching, put the unmatched items under "Needs your decision", with no blocklist/)
+  assert.match(subsection(section('Step 4'), 'Queue and downloads'), /Count the identity failures for each series before Step 5/)
+})
+
+test('complete torrents keep seeding (removeFromClient=false), and a cleanup gap is one policy item', () => {
+  const q = flat(queueFixes())
+  assert.match(q, /Use `removeFromClient=false` for every other complete torrent, so that it keeps seeding/)
+  assert.match(q, /If the recorded seed cleanup does not act on torrents that have no queue row, keep those torrents seeding anyway/)
+  assert.match(q, /as one policy item/)
+  const s3 = section('Step 3')
+  assert.ok(s3.includes('`max_seeding_time_enabled`') && s3.includes('`max_ratio_enabled`'), 'Step 3 does not read the share limits')
+})
+
+test('removals use skipRedownload=true; searches are monitored-only and one at a time', () => {
+  const q = flat(queueFixes())
+  assert.match(q, /All removals go through the Sonarr or Radarr queue, with `skipRedownload=true`/)
+  assert.match(q, /Run searches one at a time, and only for monitored items/)
+  assert.match(queueFix('Failed SABnzbd job.'), /monitored items only/)
+})
+
+test('the known-bad list is user-curated; proposals cite two run folders; the skill names no release group', () => {
+  const b = queueFix('Bad release groups.')
+  assert.match(b, /The known-bad list belongs to the user, and only the user adds a group to it/)
+  assert.match(b, /propose it under "Needs your decision"/)
+  assert.match(b, /Cite the two run folders/)
+  assert.match(b, /Wrong-language and identity failures never count toward this/)
+  assert.match(subsection(section('Step 4'), 'Queue and downloads'), /known-bad list of the user/)
+  // The clone-group pitfall stays generic. This file must not name a group either,
+  // so the check looks for any all-caps token in front of "clone group(s)".
+  assert.match(section('Known pitfalls'), /^- Clone groups that copy the name of a known movie release group/m)
+  assert.doesNotMatch(skill, /\b[A-Z0-9]{2,}\s+clone groups?\b/)
+})
+
+test('subtitle thresholds: 40% / 10% within one codec family; 3 and 0.5 events per minute; a single bitmap track is left as is', () => {
+  const policy = flat(subsection(section('Step 4'), 'The track policy'))
+  assert.match(policy, /`ffprobe -count_packets`/)
+  assert.match(policy, /A bitmap track counts each cue two times/)
+  assert.match(policy, /Compare tracks within one codec family only: text with text, bitmap with bitmap/)
+  assert.match(policy, /at least 40% of the event count of the largest track in the same language is full\. A track under 10% is forced or signs/)
+  assert.match(policy, /A single text track in a language: at least 3 events per minute of runtime is full, and under 0\.5 is forced or signs/)
+  assert.match(policy, /A single bitmap track in a language goes under "Left as is"/)
+})
+
+test('untagged tracks: a stop-word match tags a subtitle, bitmap stays untagged, audio needs the *arr record', () => {
+  const policy = flat(subsection(section('Step 4'), 'The track policy'))
+  assert.match(policy, /text sample of the first 10 to 15 minutes/)
+  assert.match(policy, /Tag the track only on a clear stop-word match for one language/)
+  assert.match(policy, /PGS and VobSub tracks give no text sample, so they stay untagged/)
+  assert.match(policy, /\*\*Untagged audio\.\*\* It gets the original language only when the Sonarr or Radarr record for that file agrees/)
+  assert.match(policy, /A fictional or non-linguistic track never gets a real language tag/)
+  assert.match(policy, /A track title is a reason to take a sample, not a reason to retag/)
+})
+
+test('MP4 remux order: resume check first, explicit flags, duration within 1 s, and `remux-temp` on failure', () => {
+  const b = libraryFix('MP4 that needs a flag or tag change.')
+  const order = ['resume-point rule first', 'seeding guard', '`mkvmerge`', 'hidden temp file in the same folder', 'duration (within 1 s)',
+    'hearing-impaired flags explicitly', 'Rename the temp file', 'Delete the MP4 (`mp4-original`)', 'rescan', '(`remux-temp`)']
+  let at = -1
+  for (const p of order) {
+    const i = b.indexOf(p, at + 1)
+    assert.ok(i > at, `"${p}" is missing or out of order in the MP4 bullet`)
+    at = i
+  }
+  assert.match(section('Step 6'), /After a remux, check the streams, the flags, and the duration \(within 1 s\)\. Make sure that the MP4 is gone and that no temp file is left/)
+  assert.match(flat(section('Known pitfalls')), /`mkvmerge` can turn on the default flag on more than one track and drop the hearing-impaired flag/)
+})
+
+test('orphans, broken sidecars, and the files of empty folders go to the run folder; a broken sidecar is defined', () => {
+  assert.match(libraryFix('Subtitle files.'), /Orphans and broken sidecars: move them to `<run folder>\/orphans\/`/)
+  assert.match(libraryFix('Subtitle files.'), /A broken sidecar also gets a Bazarr search/)
+  assert.match(libraryFix('Leftovers.'), /Move its subtitles, `\.nfo` files, and images to `<run folder>\/orphans\/`/)
+  const row = section('Step 4').split('\n').find((l) => l.startsWith('| Sidecars |'))
+  assert.match(row, /A sidecar is broken when ffprobe counts zero events in it, or cannot parse it/)
+  assert.match(row, /A sidecar with an encoding other than UTF-8 is not broken/)
+})
+
+test('download leftovers: older than 24 h and not in an incomplete folder; torrents of deleted media go to the user', () => {
+  const b = libraryFix('Leftovers.')
+  assert.match(b, /older than 24 h and outside an incomplete folder \(`download-leftover`\)/)
+  assert.match(b, /A torrent of deleted media goes to "Needs your decision"/)
+})
+
+test('original-audio grab: approved with no rejections, a recycle bin, a query-cap deferral, and the recycle-bin restore', () => {
+  const b = libraryFix('No audio in the original language.')
+  assert.match(b, /release as `approved`, with no `rejections`, and its `languages` include the original language/)
+  assert.match(b, /A `recycleBin` is set/)
+  assert.match(b, /The resume-point rule passes/)
+  assert.match(b, /No Prowlarr indexer is at its query cap\. If one is, report a deferral/)
+  assert.match(b, /only release search for the item in this run/)
+  assert.match(b, /The old file is the `replaced` delete/)
+  assert.match(b, /If the replacement fails Step 6, delete it through Sonarr or Radarr \(`failed-replacement`\)\. Then move the old file back from the recycle bin, and rescan/)
+})
+
+test('English audio is wanted at grab time only; English subtitles are required; the Bazarr search waits on provider limits', () => {
+  const t = flat(section('The target state'))
+  assert.match(t, /Audio in the original language is required/)
+  assert.match(t, /English subtitles, embedded or sidecar, are required, also for titles with English audio/)
+  assert.match(t, /English audio for a title in a different language is wanted\. It is a grab-time preference only\. It never replaces a file that has the required audio and subtitles/)
+  assert.match(libraryFix('Missing English subtitles.'), /For a title with English audio, defer the search while a Bazarr provider is at its limit/)
+  assert.match(section('Step 4'), /A title with no English audio, when it has the original audio and English subtitles/)
+})
+
+test('undo data: the record for each class, queue removals labeled a record, and no key in the run folder', () => {
+  const u = subsection(section('Step 5'), 'Undo data')
+  assert.match(u, /The run folder is on the host, outside the media share\. It holds no key\./)
+  assert.match(u, /Create nothing under the library roots or the media share except library content/)
+  assert.match(u, /Make no config backup by default/)
+  const classes = u.split('\n').filter((l) => l.startsWith('| ') && !l.startsWith('| Class |') && !l.startsWith('|-')).map((l) => l.split('|')[1].trim())
+  assert.deepEqual(classes, ['Flag or tag edit', 'Rename or move', 'Manual Import', 'Unmanaged add', 'Jellyfin match apply', 'Seerr reset',
+    'Orphans, broken sidecars, empty-folder files', 'Replacement', 'Queue removal', 'Standing answers'])
+  assert.match(u, /\| Replacement \| Recycle-bin path, and the paths of both files \|/)
+  assert.match(u, /\| Queue removal \|[^\n]*Label it a \*\*record\*\*, not undo data\./)
+})
+
+test('housekeeping runs in Step 5, and dated copies go only after an empty diff on the same current inputs', () => {
+  const h = flat(subsection(section('Step 5'), 'Housekeeping'))
+  assert.match(h, /takes the run ID as an argument, holds no key, and is outside the media share/)
+  assert.match(h, /run the single copy and the newest dated copy on the same current inputs\. If the diff is empty, delete the dated copies/)
+  assert.match(h, /If the outputs differ, or either script fails, keep the dated copies and report it/)
+  assert.match(h, /Rotate the run folders to keep the newest 5 \(`housekeeping`\)/)
+  const early = ['Step 1', 'Step 2', 'Step 3', 'Step 4'].map(section).join('\n')
+  assert.doesNotMatch(early, /dated cop|Rotate/)
+})
+
+test('report: "Needs your decision" holds hard-limit and failed-condition items; 0 to 3 is a target, not a cap', () => {
+  const s7 = flat(section('Step 7'))
+  assert.match(s7, /\*\*Needs your decision:\*\* the hard-limit items, and the items that fail a condition of the act rule/)
+  assert.match(s7, /The target is 0 to 3 items\. It is not a cap: never drop or downgrade a hard-limit item to meet it/)
+})
+
+test('Seerr sync: the scan runs after changes; an item is set to unknown only when it is truly missing', () => {
+  const b = libraryFix('Seerr sync.')
+  assert.match(b, /After renames, moves, and upgrades, run the Seerr `jellyfin-full-scan` job/)
+  assert.match(b, /Set a Seerr item to unknown only when the item is truly missing from Jellyfin: it is not only unmatched \(no provider IDs\), and it is not a series that has only a TVDB ID/)
+})
+
+test('unmanaged folders: added unmonitored, with no search, only on exactly one title and year match', () => {
+  const b = libraryFix('Unmanaged folder.')
+  assert.match(b, /unmonitored, with no search and the recorded default profile/)
+  assert.match(b, /only when the lookup returns exactly one match whose title and year agree/)
+  assert.match(b, /If not, put it under "Needs your decision"/)
+})
+
+test('Step 3 reads every input that the act rule and the Step 5 fixes use', () => {
+  const s3 = section('Step 3')
+  for (const f of ['IsResumable', '`/Sessions`', '`recycleBin`', '`last_activity`', '`added_on`', '`num_complete`', '`runtime`', '`hasFile`',
+    'manual-import preview', 'parse result', 'Bazarr provider state', 'Prowlarr indexer status', 'three decode samples']) {
+    assert.ok(s3.includes(f), `Step 3 does not read ${f}`)
+  }
 })
