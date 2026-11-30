@@ -406,7 +406,13 @@ interactive session (see [AI coding tools](#ai-coding-tools)).
   start Claude Code directly in your home directory, trust acceptance is held
   for the current session only and is not written to disk, so the prompt
   reappears on each launch." The server has no terminal for that prompt.
-- `~/.cron/claude-remote-control.sh` starts the server. First, it makes sure
+- `~/.cron/claude-remote-control.sh` first waits for a default route and an
+  address for `github.com` from the system resolver. If the network is down,
+  the script logs the skip and exits. It preserves any existing marker and mail
+  state. If the helper cannot check the network, the script logs its exit code
+  and continues. A lookup for `api.anthropic.com` can still fail after the
+  check passes. If Claude exits with `ENOTFOUND`, the script writes the failure marker.
+- Before it starts the server, the script makes sure
   that `claude` is on PATH, that the LocalHostName is a plain host name, that
   `~/Code` exists, and that `~/.claude.json` marks `~/Code` as trusted. It
   reads that file and never writes it.

@@ -277,10 +277,12 @@ function wrapperSandbox({ homelab = false, trusted = { Code: true }, code = true
   }
   const calls = join(base, 'calls')
   writeFileSync(calls, '')
+  const wait = join(base, 'wait-for-network')
+  writeFileSync(wait, '#!/bin/sh\nexit "${STUB_WAIT_RC:-0}"\n', { mode: 0o755 })
   const logs = join(home, '.cron', 'logs')
   mkdirSync(logs, { recursive: true })
   const log = join(logs, 'claude-remote-control.log')
-  const env = (extra) => ({ HOME: home, PATH: `${bin}:${SYS_PATH}`, CALLS: calls, STATE: state, TMPDIR: tmp, CLAUDE_REMOTE_CONTROL_SETTLE: '30', ...extra })
+  const env = (extra) => ({ HOME: home, PATH: `${bin}:${SYS_PATH}`, CALLS: calls, STATE: state, TMPDIR: tmp, WAIT_FOR_NETWORK: wait, CLAUDE_REMOTE_CONTROL_SETTLE: '30', ...extra })
   // The plist's command: the wrapper becomes this process and appends to its log.
   const argv = ['-c', 'exec "$0" >> "$HOME/.cron/logs/claude-remote-control.log" 2>&1', script]
   // Another shell variant: the same redirect, with the wrapper run by that shell.
@@ -379,6 +381,43 @@ function assertFailed(sb, r, reason, code = 1) {
 }
 
 const WANT_ARGS = ['remote-control', '--name', 'testhost', '--spawn', 'same-dir', '--permission-mode', 'bypassPermissions']
+
+test('wrapper: network down at login skips claude and preserves homelab mail state', () =>
+  withWrapper({ homelab: true }, (sb) => {
+    writeFileSync(sb.statefile, 'up\n')
+    utimesSync(sb.statefile, 1000, 1000)
+    const r = sb.run({ STUB_WAIT_RC: '1', STUB_CLAUDE: 'exit' })
+    assert.equal(r.status, 0, sb.logText())
+    assert.equal(sb.logText(), 'claude-remote-control: network not up; skipped\n')
+    assert.equal(sb.claudeArgs(), null)
+    assert.equal(existsSync(sb.marker), false)
+    assert.deepEqual(sb.calls().filter((c) => c.startsWith('himalaya')), [])
+    assert.equal(readFileSync(sb.statefile, 'utf8'), 'up\n')
+    assert.equal(statSync(sb.statefile).mtimeMs, 1000000)
+  }))
+
+test('wrapper: an earlier failure marker survives a network-down run', () =>
+  withWrapper({}, (sb) => {
+    writeFileSync(sb.marker, 'earlier failure\n')
+    assert.equal(sb.run({ STUB_WAIT_RC: '1', STUB_CLAUDE: 'exit' }).status, 0, sb.logText())
+    assert.equal(readFileSync(sb.marker, 'utf8'), 'earlier failure\n')
+  }))
+
+test('wrapper: network status unknown logs exit 2 and starts claude', () =>
+  withWrapper({}, (sb) => {
+    const r = sb.run({ STUB_WAIT_RC: '2', STUB_CLAUDE: 'exit', STUB_CLAUDE_RC: '3' })
+    assert.equal(r.status, 3, sb.logText())
+    assert.match(sb.logText(), /wait-for-network exited 2; continuing/)
+    assert.deepEqual(sb.claudeArgs(), WANT_ARGS)
+  }))
+
+test('wrapper: network up starts claude and a later ENOTFOUND writes the marker', () =>
+  withWrapper({}, (sb) => {
+    const r = sb.run({ STUB_WAIT_RC: '0', STUB_CLAUDE: 'exit', STUB_CLAUDE_RC: '69', STUB_CLAUDE_TEXT: 'Error: getaddrinfo ENOTFOUND api.anthropic.com' })
+    assert.deepEqual(sb.claudeArgs(), WANT_ARGS)
+    const marker = assertFailed(sb, r, /claude remote-control exited \(exit 69\)/, 69)
+    assert.match(marker, /getaddrinfo ENOTFOUND api\.anthropic\.com/)
+  }))
 
 // --- The command it runs ---------------------------------------------------------------
 
