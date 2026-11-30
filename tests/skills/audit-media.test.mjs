@@ -1900,3 +1900,106 @@ test('seed limits: the later limit counts only when both are set; an off or -1 l
 test('Step 3 prints only the named qBittorrent preference fields', () => {
   assert.match(flat(section('Step 3')), /Print only these fields\. Never print the full preferences: they hold passwords/)
 })
+
+// --- Tester additions, round 3: the start-path trace ---------------------------
+//
+// Trace of every path that can start qBittorrent, built from the text: the early
+// write and the Leak bullet hand off to the VPN ladder; the ladder (step 6), the
+// probe (step 6), and the earlier-audit marker bullet each call "Start qBittorrent
+// safely" after a Gluetun-side pass. The first test pins that trace. The DEFECT
+// PROOFS below each name a state that the trace reaches and the text leaves wrong
+// or undefined. A compose check in an isolated docker:dind (Compose v5.8.0) backs
+// two of them: after a Gluetun `docker restart`, a running qBittorrent keeps a
+// `NetworkMode` that still names the current Gluetun ID but loses every interface
+// except loopback; and `up --no-start --no-deps` recreates a misrouted
+// qBittorrent, running or stopped, into the `created` state.
+
+test('start-path trace: the only callers of the procedure are the ladder, the probe, and the marker bullet, each after a Gluetun-side pass', () => {
+  const callers = []
+  for (const b of bullets(stackFixes())) {
+    if (b.startsWith('**Start qBittorrent safely.**')) continue
+    const title = (b.match(/^\*\*([^*]+)\*\*/) ?? [])[1]
+    for (const m of b.matchAll(/run "Start qBittorrent safely"/g)) {
+      callers.push(title)
+      const before = b.slice(Math.max(0, m.index - 80), m.index)
+      assert.match(before, /\bpass(es|ed)\b/, `${title} calls the procedure with no pass gate right before it: ...${before}`)
+    }
+  }
+  assert.deepEqual([...new Set(callers)].sort(), ['Port or encryption-preset probe.', 'VPN ladder.', 'qBittorrent stopped by an earlier audit.'])
+  // The Leak bullet reaches the procedure only through the ladder.
+  assert.match(stackFix('Leak.'), /from ladder step 6/)
+  // The closed restart list names the same callers.
+  assert.match(hardLimit('Restart any container.'), /called from the VPN ladder, the probe, the Leak fix, or the marker fix/)
+})
+
+// DEFECT PROOF. The early write stops qBittorrent when `exit_ip` equals `wan_ip`
+// "in either IP family", and the leak check reads IPv6 when the host has it. But
+// the two checks that gate the restart ("The Gluetun-side check" and "The
+// qBittorrent-side leak check") compare one exit IP with `wan_ip`, with no IP
+// family. On a host with IPv6, a tunnel that carries IPv4 while IPv6 leaves the
+// home line (the classic IPv6 leak) passes both checks on IPv4, and the procedure
+// starts qBittorrent into the same leak that stopped it. Invariant: a check that
+// gates a start is never weaker than the trigger that stopped qBittorrent.
+test('the Gluetun-side check and the qBittorrent-side leak check compare each IP family that the leak check reads', () => {
+  const sf = flat(stackFixes())
+  for (const name of ['The Gluetun-side check:', 'The qBittorrent-side leak check:']) {
+    const at = sf.indexOf(`**${name}**`)
+    assert.ok(at >= 0, `no "${name}" definition`)
+    const def = sf.slice(at, sf.indexOf(' - **', at + 5) > 0 ? sf.indexOf(' - **', at + 5) : at + 400)
+    assert.match(def + ' ' + (sf.match(/Both checks [^.]*\./) ?? [''])[0], /IP famil|IPv6|each family|both families/i,
+      `"${name}" gates a qBittorrent start but compares one IP, while the early write stops on a leak in either family: "${def.slice(0, 200)}"`)
+  }
+})
+
+// DEFECT PROOF. Probe step 6 says the probe succeeded only "If its leak check
+// passes", and step 7 handles only "If a check fails". "Start qBittorrent safely"
+// has two more outcomes that run no leak check: (1) it keeps qBittorrent stopped
+// as a compose routing fault, and (2) with no open marker (the user stopped
+// qBittorrent before the audit, so ladder step 1 wrote none) it never starts
+// qBittorrent. In both, the candidate made the Gluetun-side check pass, yet the
+// probe has no result for it. Read literally (success needs the leak check), the
+// probe tries the next candidate on a working tunnel, then writes the original,
+// failing value back: it reverts its own fix. The text must give the probe a
+// result for a Gluetun-side pass that ends with no qBittorrent start.
+test('the probe gives a result when the Gluetun-side check passes but the procedure does not start qBittorrent', () => {
+  const b = flat(rawBullet(stackFixes(), 'Port or encryption-preset probe.'))
+  const defined = /routing fault|no open marker|(does|did) not start qBittorrent|without a qBittorrent start|ends? (the procedure )?with qBittorrent stopped/i.test(b) ||
+    /Gluetun-side check pass(es|ed)[^.]*(keep|succeed|success|candidate)/i.test(b)
+  const tail = b.slice(b.indexOf('6. '), b.indexOf('8. '))
+  assert.ok(defined, `the probe defines success only through the qBittorrent-side leak check: "${tail}"`)
+})
+
+// DEFECT PROOF. The VPN tunnel row says a pass "Proves: ... qBittorrent is bound
+// to it", but every input of the row is read from Gluetun or from Docker config:
+// `tunnel_up` (inside Gluetun), `NetworkMode` (inspect), `current_network_interface`
+// (a qBittorrent preference), and `exit_ip` (inside Gluetun). The dind check above
+// shows the gap: after a Gluetun `docker restart` (which this skill and the
+// Gluetun auto-healer both do), a running qBittorrent keeps the matching
+// `NetworkMode` and keeps its preference, but has only loopback. The row passes,
+// the ladder never runs, and the client-fault rule only reports `disconnected`.
+// Invariant: a pass that claims qBittorrent is bound to the tunnel must rest on
+// a read from qBittorrent's side (or on a start-order compare of the containers).
+test('VPN tunnel row: the "qBittorrent is bound to it" proof rests on a read from qBittorrent\'s side, not only Gluetun and Docker config', () => {
+  const r = stackHealthRows()['VPN tunnel']
+  assert.match(r.pass, /qBittorrent is bound to it/)
+  assert.match(r.pass, /inside qBittorrent|qBittorrent-side|from qBittorrent|StartedAt|started (after|before)|start time/i,
+    `the row proves a binding from Gluetun-side reads only: "${r.pass}"`)
+})
+
+// DEFECT PROOF. Step 1 says that a qBittorrent attached to a gone or stopped
+// non-Gluetun container is offline and that "Step 5 reattaches it". The only Step 5
+// path for it is the VPN ladder (the VPN tunnel row is a fault). Ladder step 1:
+// if qBittorrent "is already stopped and no open marker exists, the ladder
+// repairs Gluetun but never starts qBittorrent". The dind check shows the stopped
+// form is real: a `docker restart` of a qBittorrent whose Gluetun was removed
+// fails and leaves it exited (the same happens on a host reboot). So for a stopped
+// offline qBittorrent, Step 1 promises a reattach that Step 5 forbids. Either
+// text may change; they must agree.
+test('Step 1\'s offline "Step 5 reattaches it" agrees with the ladder, which never starts a qBittorrent that was stopped with no marker', () => {
+  const s1 = flat(section('Step 1'))
+  const offline = s1.slice(s1.indexOf('qBittorrent is offline') - 200, s1.indexOf('qBittorrent is offline') + 200)
+  if (!/Step 5 reattaches it/.test(offline)) return
+  const conditioned = /if qBittorrent (runs|is running|is stopped)|a running qBittorrent|qBittorrent that runs/i.test(offline)
+  const ladderNamesOffline = /offline/i.test(stackFix('VPN ladder.'))
+  assert.ok(conditioned || ladderNamesOffline, `Step 1: "${offline.trim()}" — but ladder step 1 never starts a stopped qBittorrent with no open marker`)
+})
