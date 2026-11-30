@@ -142,7 +142,7 @@ case "$name $1 $2" in
 esac
 `
 
-function sandbox({ role, claude = true, opencode = true, op = true, keyFile = true } = {}) {
+function sandbox({ claude = true, opencode = true, op = true, keyFile = true } = {}) {
   assert.ok(SCRIPT_TEXT, 'the script did not render for darwin + work=false')
   const base = mkdtempSync(join(tmpdir(), 'parallel-mcp-'))
   const home = join(base, 'home dir')
@@ -152,7 +152,7 @@ function sandbox({ role, claude = true, opencode = true, op = true, keyFile = tr
   mkdirSync(pathBin)
   mkdirSync(join(home, 'project'))
   const script = join(base, 'setup-parallel-mcp.sh')
-  writeFileSync(script, role ? execTemplate({ role, work: false, chezmoi: { os: 'darwin' } }) : SCRIPT_TEXT)
+  writeFileSync(script, SCRIPT_TEXT)
   const keyPath = join(home, '.config/parallel/api-key')
   if (keyFile) {
     mkdirSync(join(home, '.config/parallel'), { recursive: true })
@@ -653,9 +653,7 @@ for (const os of ['darwin', 'linux']) {
 }
 
 for (const role of ['services', 'agent']) {
-  test(role + ' does not call any registration or credential command', () => withSandbox({ role }, sb => {
-    const r = sb.run()
-    assert.equal(r.status, 0, r.stderr)
-    assert.deepEqual(sb.calls(), [])
-  }))
+  test(role + ' renders an empty Parallel registration hook', () => {
+    assert.equal(execTemplate({ role, work: false, chezmoi: { os: 'darwin' } }).trim(), '')
+  })
 }

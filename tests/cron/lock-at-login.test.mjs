@@ -7,20 +7,52 @@ import { join } from 'node:path'
 import { render, source } from '../roles/render.mjs'
 
 const missing = 'The domain/default pair of (/Library/Preferences/com.apple.loginwindow, autoLoginUser) does not exist'
+const missingKey = "Error: Could not find key 'autoLoginUser' in domain 'com.apple.loginwindow'."
+const immediate = '2026-11-29 20:47:00.318 sysadminctl[51040:6484650] screenLock delay is immediate'
+const lockOff = '2026-11-29 02:05:07.658 sysadminctl[19436:333509] screenLock is off'
+// Verbatim macOS 27 output of launchctl print-disabled gui/$(id -u).
+const printDisabled = `
+	disabled services = {
+		"com.adguard.safari.AdGuard.login-helper" => enabled
+		"com.docker.helper" => enabled
+		"com.apple.ManagedClientAgent.enrollagent" => disabled
+		"TC3Q7MAJXF.com.adguard.safari.AdGuard.Helper" => enabled
+		"com.ollama.ollama" => enabled
+		"com.apple.Siri.agent" => enabled
+		"com.1password.1password-launcher" => enabled
+		"io.tailscale.ipn.macos.login-item-helper" => enabled
+		"ai.perplexity.perplexityd" => enabled
+		"com.apple.FolderActionsDispatcher" => disabled
+		"com.apple.appleseed.seedusaged.postinstall" => disabled
+		"com.apple.ScriptMenuApp" => disabled
+		"2BUA8C4S2C.com.1password.browser-helper" => enabled
+		"com.logi.cp-dev-mgr" => enabled
+		"com.raycast.macos.updater" => enabled
+	}
+`
+const withOverride = value => printDisabled.replace('\t}\n', '\t\t"com.rdegges.lock-at-login" => ' + value + '\n\t}\n')
+
 function fixture(t, data) {
   const home = mkdtempSync(join(tmpdir(), 'aqua-'))
   t.after(() => rmSync(home, { recursive: true, force: true }))
   const bin = join(home, 'bin')
   mkdirSync(bin)
   const stub = (name, body) => writeFileSync(join(bin, name), '#!/bin/bash\nprintf "%s\\n" "' + name + ' $*" >> "$HOME/calls"\n' + body, { mode: 0o755 })
-  stub('defaults', 'if [[ $1 == -currentHost ]]; then echo 300; exit 0; fi\nif [[ $PROBE == timeout ]]; then exec sleep 20; fi\nprintf "%s\\n" "$PROBE"; exit "$PROBE_RC"')
+  stub('defaults', [
+    'if [[ $1 == -currentHost ]]; then',
+    '  [[ $2 == write ]] && exit 0',
+    '  echo 300; exit "${IDLE_READ_RC:-0}"',
+    'fi',
+    'if [[ $PROBE == timeout ]]; then exec sleep 20; fi',
+    'printf "%s\\n" "$PROBE"; exit "$PROBE_RC"',
+  ].join('\n'))
   stub('sysadminctl', 'printf "%s\\n" "$POLICY"')
   stub('pmset', 'exit 0')
   stub('plutil', 'exec python3 -c \'import plistlib,sys; plistlib.load(open(sys.argv[1],"rb"))\' "$2"')
   stub('launchctl', [
     // NOGUI: no Aqua session (an SSH apply before anyone signs in at the console).
     '[[ -z $NOGUI ]] || { echo "Bad request." >&2; exit 125; }',
-    'case $1 in', ' print-disabled) printf \'disabled services = {\\n%s\\n}\\n\' "$DISABLED";;',
+    'case $1 in', ' print-disabled) printf "%s" "$DISABLED"; exit "${DISABLED_RC:-0}";;',
     ' print) [[ $2 == gui/*/* ]] || exit 0; [[ -f $HOME/loaded ]] || exit 113;;',
     ' bootstrap) [[ -z $BROKEN ]] || exit 8; touch "$HOME/loaded"; "$HOME/.cron/lock-at-login.sh";;',
     ' bootout) rm "$HOME/loaded";;', ' *) exit 2;;', 'esac',
@@ -28,7 +60,7 @@ function fixture(t, data) {
   const script = render('run_before_00-session-policy.sh.tmpl', data, home)
     .replaceAll(/\/usr\/(s?bin)\/(defaults|sysadminctl|pmset)/g, (_, path, name) => join(bin, name))
   const run = (extra = {}, input = script) => spawnSync('bash', [], {
-    input, encoding: 'utf8', env: { PATH: bin + ':' + process.env.PATH, HOME: home, PROBE: missing, PROBE_RC: '1', POLICY: 'screenLock delay is immediate', ...extra },
+    input, encoding: 'utf8', env: { PATH: bin + ':' + process.env.PATH, HOME: home, PROBE: missingKey, PROBE_RC: '1', DISABLED: printDisabled, POLICY: immediate, ...extra },
   })
   return { home, run, calls: () => readFileSync(join(home, 'calls'), 'utf8') }
 }
@@ -51,8 +83,11 @@ test('the installed Aqua job runs once at login; an unchanged apply does not sle
   assert.deepEqual(plist.ProgramArguments, [join(home, '.cron/lock-at-login.sh')])
 })
 
-for (const [name, probe, rc, locks] of [['on', 'rdegges', 0, true], ['off', missing, 1, false],
-  ['timestamped off', '2026-11-29 12:34:00.000 defaults[42:315] \n' + missing, 1, false],
+const prefix = '2026-11-29 12:34:00.000 defaults[42:315] \n'
+for (const [name, probe, rc, locks] of [['on', 'rdegges', 0, true], ['old missing key', missing, 1, false],
+  ['missing key', missingKey, 1, false], ['timestamped old message', prefix + missing, 1, false],
+  ['timestamped new message', prefix + missingKey, 1, false], ['missing key with rc 0', missingKey, 0, true],
+  ['another key', missingKey.replace('autoLoginUser', 'DotfilesProbeMissingKey'), 1, true],
   ['wrong exit', missing, 2, true], ['unrecognized', '', 1, true], ['contradiction', 'cannot read\n' + missing, 1, true],
   ['timeout', 'timeout', 1, true]]) {
   test('legacy login probe: ' + name, t => {
@@ -64,7 +99,7 @@ for (const [name, probe, rc, locks] of [['on', 'rdegges', 0, true], ['off', miss
     assert.equal(calls().includes('pmset displaysleepnow'), locks)
   })
 }
-for (const extra of [{ DISABLED: '"com.rdegges.lock-at-login" => disabled' }, { DISABLED: 'unexpected output' }, { BROKEN: '1' }, { POLICY: 'unknown' }]) {
+for (const extra of [{ DISABLED_RC: '1' }, { IDLE_READ_RC: '1' }, { BROKEN: '1' }, { POLICY: 'unknown' }, { POLICY: immediate + '\n' + lockOff }]) {
   test('failed commissioning leaves a marker ' + JSON.stringify(extra), t => {
     const { run, home, calls } = fixture(t, { role: 'services' })
     assert.notEqual(run(extra).status, 0)
@@ -134,7 +169,7 @@ for (const data of [{}, { role: 'legacy' }]) {
 test('legacy apply with automatic login on fails closed until the password is required immediately', t => {
   const { run, calls, home } = fixture(t, {})
   const on = { PROBE: 'rdegges', PROBE_RC: '0' }
-  const r = run({ ...on, POLICY: 'screenLock delay is 300 seconds' })
+  const r = run({ ...on, POLICY: lockOff })
   assert.notEqual(r.status, 0)
   assert.ok(existsSync(join(home, '.cron/logs/session-policy.FAILED')))
   assert.ok(existsSync(join(home, '.cron/logs/lock-at-login.FAILED')))
@@ -165,7 +200,7 @@ test('apply restores a tampered lock script and reloads a changed plist', t => {
 for (const [override, ok] of [['enabled', true], ['false', true], ['disabled', false], ['true', false]]) {
   test('an existing "' + override + '" launchd override ' + (ok ? 'permits' : 'blocks') + ' the guard', t => {
     const { run, home } = fixture(t, { role: 'services' })
-    const r = run({ DISABLED: '\t"com.rdegges.lock-at-login" => ' + override + '\n\t"com.apple.Siri.agent" => disabled' })
+    const r = run({ DISABLED: withOverride(override) })
     assert.equal(r.status === 0, ok, r.stderr)
     assert.equal(existsSync(join(home, 'loaded')), ok)
   })
@@ -180,29 +215,62 @@ test('agent refuses a stale lock script left from another role', t => {
   assert.equal(existsSync(join(home, 'loaded')), false)
 })
 
-// PROPOSED CONTRACT (todo, does not fail the suite): the parser accepts only one
-// "disabled services" block. Verify `launchctl print-disabled gui/$(id -u)` on a
-// real Mac: if it also prints a "login item associations = { ... }" block, every
-// non-agent apply fails here even though the guard's label is not disabled.
-test('PROPOSED CONTRACT: a trailing login item associations block does not block the guard', { todo: true }, t => {
+test('a trailing login item associations block does not block the guard', t => {
   const { run, home } = fixture(t, { role: 'services' })
-  const r = run({ DISABLED: '\t"com.apple.Siri.agent" => disabled\n}\n\nlogin item associations = {\n\t"com.google.keystone.agent" => "com.google.Chrome"' })
+  const otherBlock = '\n\tlogin item associations = {\n\t\t"com.rdegges.lock-at-login" => disabled\n\t}\n'
+  const r = run({ DISABLED: printDisabled + otherBlock })
   assert.equal(r.status, 0, r.stderr)
   assert.ok(existsSync(join(home, 'loaded')))
 })
 
-// PROPOSED CONTRACT (todo): before this change a legacy `chezmoi apply` over SSH
-// with nobody signed in at the console succeeded. The run_before hook now needs
-// the gui/<uid> domain on every legacy apply, so it aborts the whole apply.
-test('PROPOSED CONTRACT: a legacy apply without an Aqua session is not blocked by the guard hook', { todo: true }, t => {
-  const { run } = fixture(t, {})
-  const r = run({ NOGUI: '1' })
+test('unrelated service lines and repeated enabled overrides do not block the guard', t => {
+  const { run } = fixture(t, { role: 'services' })
+  const overrides = '\t\t"com.rdegges.lock-at-login" => enabled\n'
+    + '\t\t"label with spaces" => disabled\n\tunrecognized service detail\n'
+  const r = run({ DISABLED: withOverride('enabled').replace('\t}\n', overrides + '\t}\n') })
   assert.equal(r.status, 0, r.stderr)
 })
 
-test('services fails the apply hook with a marker when no Aqua session exists', t => {
-  const { run, home } = fixture(t, { role: 'services' })
-  assert.notEqual(run({ NOGUI: '1' }).status, 0)
-  assert.ok(existsSync(join(home, '.cron/logs/session-policy.FAILED')))
-  assert.equal(existsSync(join(home, 'loaded')), false)
+test('a legacy apply without an Aqua session is not blocked by the guard hook', t => {
+  const { run, home, calls } = fixture(t, {})
+  const r = run({ NOGUI: '1' })
+  assert.equal(r.status, 0, r.stderr)
+  assert.ok(existsSync(join(home, '.cron/lock-at-login.sh')))
+  assert.ok(existsSync(join(home, 'Library/LaunchAgents/com.rdegges.lock-at-login.plist')))
+  assert.match(calls(), /plutil -lint/)
+  assert.match(calls(), /launchctl print gui\/\d+\n/)
+  assert.doesNotMatch(calls(), /print-disabled|bootstrap|autoLoginUser|sysadminctl|pmset/)
+  const marker = join(home, '.cron/logs/session-policy.FAILED')
+  assert.match(readFileSync(marker, 'utf8'), /skipped loading.*no GUI session/)
+  assert.equal(run().status, 0)
+  assert.equal(existsSync(marker), false)
 })
+
+test('a changed legacy plist takes effect at the next login', t => {
+  const { run, home, calls } = fixture(t, { role: 'legacy' })
+  assert.equal(run().status, 0)
+  const plist = join(home, 'Library/LaunchAgents/com.rdegges.lock-at-login.plist')
+  const installed = readFileSync(plist, 'utf8')
+  writeFileSync(plist, installed.replace('<true/>', '<false/>'))
+  writeFileSync(join(home, 'calls'), '')
+  const r = run({ PROBE: 'rdegges', PROBE_RC: '0' })
+  assert.equal(r.status, 0, r.stderr)
+  assert.equal(readFileSync(plist, 'utf8'), installed)
+  assert.ok(existsSync(join(home, 'loaded')))
+  assert.doesNotMatch(calls(), /bootout|bootstrap|autoLoginUser|sysadminctl|pmset/)
+})
+
+test('unrelated diagnostic lines do not hide an immediate lock policy', t => {
+  const { run } = fixture(t, { role: 'services' })
+  const r = run({ POLICY: '\n' + immediate + '\n\n' })
+  assert.equal(r.status, 0, r.stderr)
+})
+
+for (const role of ['services', 'agent', 'agnt']) {
+  test(role + ' fails the apply hook with a marker when no Aqua session exists', t => {
+    const { run, home } = fixture(t, { role })
+    assert.notEqual(run({ NOGUI: '1' }).status, 0)
+    assert.ok(existsSync(join(home, '.cron/logs/session-policy.FAILED')))
+    assert.equal(existsSync(join(home, 'loaded')), false)
+  })
+}

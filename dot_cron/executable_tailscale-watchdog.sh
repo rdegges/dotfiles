@@ -56,17 +56,19 @@
 # `tailscale up` stays).
 
 set -u
+logs="$HOME/.cron/logs"
+marker="$logs/tailscale-watchdog.FAILED"
 case "$#:$*" in
     0:) markers_only=false ;;
     1:--markers-only) markers_only=true ;;
-    *) exit 2 ;;
+    *) mkdir -p "$logs"
+       printf '%s\n' 'tailscale-watchdog: expected no arguments or --markers-only' > "$marker"
+       exit 2 ;;
 esac
 
 app=/Applications/Tailscale.app
 cli="${TAILSCALE_CLI:-$app/Contents/MacOS/Tailscale}"
 wait="${TAILSCALE_WATCHDOG_WAIT:-30}"
-logs="$HOME/.cron/logs"
-marker="$logs/tailscale-watchdog.FAILED"
 stamp="$logs/tailscale-watchdog.ok"
 statefile="$logs/tailscale-watchdog.state"
 # The himalaya account "icloud" is the Fastmail-backed r@rdegges.com account;

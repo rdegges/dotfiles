@@ -16,9 +16,10 @@ output=$(bounded /usr/bin/defaults read "$domain" autoLoginUser 2>&1)
 rc=$?
 # defaults can prefix its diagnostic with a timestamp on a separate line.
 missing="The domain/default pair of ($domain, autoLoginUser) does not exist"
+missing_key="Error: Could not find key 'autoLoginUser' in domain 'com.apple.loginwindow'."
 prefix='^[0-9-]+ [0-9:.]+ defaults\[[0-9]+:[0-9]+\][[:blank:]]*$'
-if [[ $rc == 1 && ( $output == "$missing" ||
-    ( ${output%%$'\n'*} =~ $prefix && ${output#*$'\n'} == "$missing" ) ) ]]; then
+if [[ ${output%%$'\n'*} =~ $prefix ]]; then output=${output#*$'\n'}; fi
+if [[ $rc == 1 && ( $output == "$missing" || $output == "$missing_key" ) ]]; then
     rm -f "$marker"
     exit 0
 fi
@@ -30,8 +31,14 @@ fi
 
 policy=$(bounded /usr/sbin/sysadminctl -screenLock status 2>&1)
 rc=$?
-immediate='^([0-9-]+ [0-9:.]+ sysadminctl\[[0-9]+:[0-9]+\][[:blank:]]+)?screenLock delay is immediate\.?$'
-if [[ $rc != 0 || ! $policy =~ $immediate ]]; then
+if [[ $rc != 0 ]] || ! awk '
+    { sub(/^[0-9-]+ [0-9:.]+ sysadminctl\[[0-9]+:[0-9]+\][[:blank:]]+/, "") }
+    /^screenLock / {
+        if ($0 ~ /^screenLock delay is immediate\.?$/) immediate = 1
+        else conflict = 1
+    }
+    END { exit !(immediate && !conflict) }
+' <<<"$policy"; then
     if [[ ${1:-} == --check ]]; then /usr/bin/pmset displaysleepnow; fi
     fail 'lock-at-login: require the password immediately, then check the credential challenge at the console'
 fi

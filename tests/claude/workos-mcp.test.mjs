@@ -116,14 +116,14 @@ case "$1 $2" in
 esac
 `
 
-function sandbox({ role, claude = true, homeName = 'home' } = {}) {
+function sandbox({ claude = true, homeName = 'home' } = {}) {
   assert.ok(SCRIPT_TEXT, 'the script did not render for darwin + work=false')
   const base = mkdtempSync(join(tmpdir(), 'workos-mcp-'))
   const home = join(base, homeName)
   const bin = join(home, '.local/bin')
   mkdirSync(bin, { recursive: true })
   const script = join(base, 'add-workos-mcp.sh')
-  writeFileSync(script, role ? execTemplate({ role, work: false, chezmoi: { os: 'darwin' } }) : SCRIPT_TEXT)
+  writeFileSync(script, SCRIPT_TEXT)
   if (claude) {
     writeFileSync(join(bin, 'claude'), STUB)
     chmodSync(join(bin, 'claude'), 0o755)
@@ -364,9 +364,7 @@ for (const work of [false, true]) {
 }
 
 for (const role of ['services', 'agent']) {
-  test(role + ' does not call any registration or credential command', () => withSandbox({ role }, sb => {
-    const r = sb.run()
-    assert.equal(r.status, 0, r.stderr)
-    assert.deepEqual(sb.calls(), [])
-  }))
+  test(role + ' renders an empty WorkOS registration hook', () => {
+    assert.equal(execTemplate({ role, work: false, chezmoi: { os: 'darwin' } }).trim(), '')
+  })
 }

@@ -1349,6 +1349,7 @@ for (const args of [['--marker-only'], ['--markers-only', 'x'], ['']]) {
     withSandbox({ backend: 'NeedsLogin' }, sb => {
       const r = sb.run({}, { args })
       assert.equal(r.status, 2, r.stdout + r.stderr)
+      assert.match(readFileSync(sb.marker, 'utf8'), /expected no arguments or --markers-only/)
       assert.deepEqual(tsCalls(sb), [])
       assert.deepEqual(sb.mails(), [])
     }))
