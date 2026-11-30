@@ -56,6 +56,11 @@
 # `tailscale up` stays).
 
 set -u
+case "$#:$*" in
+    0:) markers_only=false ;;
+    1:--markers-only) markers_only=true ;;
+    *) exit 2 ;;
+esac
 
 app=/Applications/Tailscale.app
 cli="${TAILSCALE_CLI:-$app/Contents/MacOS/Tailscale}"
@@ -120,7 +125,7 @@ send_mail() { # send_mail <subject> <body>
 fail() {
     printf '%s\n' "tailscale-watchdog: FAILED: $2"
     note=
-    if [ "$pkey" != "$1" ] || [ "$pstatus" != mailed ]; then
+    if [ "$markers_only" = false ] && { [ "$pkey" != "$1" ] || [ "$pstatus" != mailed ]; }; then
         earlier=
         if [ -n "$pkey" ] && [ "$pkey" != Running ] && [ "$pkey" != "$1" ] && [ "$pstatus" = unsent ]; then
             earlier="
@@ -144,7 +149,7 @@ The watchdog mails again only when this changes. The reason stays in ~/.cron/log
 
 # ok <what this run fixed, or empty> <state key before the fix>: healthy.
 ok() {
-    if [ -n "$1" ] || { [ -n "$pkey" ] && [ "$pkey" != Running ]; }; then
+    if [ "$markers_only" = false ] && { [ -n "$1" ] || { [ -n "$pkey" ] && [ "$pkey" != Running ]; }; }; then
         what=$1
         if [ -n "$pkey" ] && [ "$pkey" != Running ]; then
             if [ "$pstatus" = unsent ]; then

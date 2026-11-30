@@ -11,6 +11,30 @@
 
 set -u
 
+if [ "$#" -gt 0 ]; then
+    marker="$HOME/.cron/logs/vault-snapshot.FAILED"
+    mkdir -p "${marker%/*}" || exit 1
+    fail() { printf '%s\n' "vault-snapshot: $1" > "$marker"; exit 1; }
+    vault="$HOME/Vault/Personal"
+    [ "$#" = 2 ] && [ "$1" = --strict ] && [ "$2" = "$vault" ] || fail 'invalid strict vault argument'
+    [ "$(cd "$vault" && pwd -P)" = "$vault" ] &&
+        [ "$(git -C "$vault" rev-parse --show-toplevel)" = "$vault" ] || fail 'expected Personal Git worktree'
+    git -C "$vault" rev-parse --verify 'HEAD^{commit}' >/dev/null || fail 'restore the existing vault history'
+    gitdir=$(git -C "$vault" rev-parse --absolute-git-dir) || fail 'cannot locate Git directory'
+    for state in MERGE_HEAD rebase-merge rebase-apply; do
+        [ ! -e "$gitdir/$state" ] || fail 'merge or rebase in progress'
+    done
+    git -C "$vault" add -A || fail 'git add failed'
+    git -C "$vault" diff --cached --quiet
+    case $? in
+        0) ;;
+        1) git -C "$vault" commit -qm "snapshot: Personal @ $(date '+%F %R')" || fail 'git commit failed' ;;
+        *) fail 'git diff failed' ;;
+    esac
+    rm -f "$marker"
+    exit $?
+fi
+
 for vault in "$HOME/Vault/Personal" "$HOME/Vault/Work"; do
     [ -d "$vault/.git" ] || continue
 

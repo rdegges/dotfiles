@@ -21,6 +21,12 @@ marker="$logs/update.FAILED"
 stamp="$logs/update.ok"
 mkdir -p "$logs"
 
+case "$#:$*" in
+    0:) role=legacy ;;
+    1:agent|1:services) role=$1 ;;
+    *) printf '%s\n' 'update: invalid role argument' > "$marker"; exit 2 ;;
+esac
+
 # launchd runs a job the Mac slept through as soon as the Mac wakes, often
 # before the network is back. Skip that run quietly (see wait-for-network.sh),
 # but write the marker when no pass has succeeded in 72 hours. Any status but
@@ -63,21 +69,21 @@ have brew && step brew brew_all
 # (System Settings > App Store > Automatic Updates).
 # Plugin repos only: the installed versions stay pinned by ~/.tool-versions,
 # and tool-versions-bump.sh (below) proposes new pins.
-have asdf && step asdf asdf plugin update --all
-have pipx && step pipx pipx upgrade-all
+[ "$role" != services ] && have asdf && step asdf asdf plugin update --all
+[ "$role" != services ] && have pipx && step pipx pipx upgrade-all
 [ -d "$HOME/.oh-my-zsh/.git" ] && step oh-my-zsh git -C "$HOME/.oh-my-zsh" pull -q
 # The explicit path, so an asdf shim or an old Homebrew install cannot answer.
-[ -x "$HOME/.local/bin/codex" ] && step codex "$HOME/.local/bin/codex" update
+[ "$role" != services ] && [ -x "$HOME/.local/bin/codex" ] && step codex "$HOME/.local/bin/codex" update
 
 for job in cf; do
-    if [ -x "$HOME/.cron/$job-update.sh" ]; then
+    if [ "$role" != services ] && [ -x "$HOME/.cron/$job-update.sh" ]; then
         printf '%s\n' "== $job (log: ~/.cron/logs/$job.log)"
         { date; "$HOME/.cron/$job-update.sh"; } > "$logs/$job.log" 2>&1 < /dev/null
     fi
 done
 
 # Personal Macs only (.chezmoiignore).
-[ -x "$HOME/.cron/tool-versions-bump.sh" ] && step tool-versions "$HOME/.cron/tool-versions-bump.sh"
+[ "$role" = legacy ] && [ -x "$HOME/.cron/tool-versions-bump.sh" ] && step tool-versions "$HOME/.cron/tool-versions-bump.sh"
 
 if [ -n "$failed" ]; then
     printf '%s\n' "update: FAILED:$failed"

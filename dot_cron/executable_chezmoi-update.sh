@@ -27,7 +27,45 @@ if [ $? -eq 1 ]; then
     exit 0
 fi
 
-"${CHEZMOI:-chezmoi}" update --force
+# The HTTPS fetch uses an empty repository and home. URL-specific headers,
+# cookie files, helpers and rewrites in the checkout cannot reach it.
+services_update() (
+    set -e
+    src="$HOME/.local/share/chezmoi"
+    url=https://github.com/rdegges/dotfiles.git
+    [ -f "$HOME/.cron/services-pull-enabled" ]
+    [ "$(cd "$src" && pwd -P)" = "$src" ]
+    [ -d "$src/.git" ]
+    [ "$(git -C "$src" rev-parse --show-toplevel)" = "$src" ]
+    [ "$(git -C "$src" config --local --get-all remote.origin.url)" = "$url" ]
+    [ "$(git -C "$src" remote get-url --all origin)" = "$url" ]
+    [ "$(git -C "$src" symbolic-ref HEAD)" = refs/heads/main ]
+    [ "$(git -C "$src" rev-parse --symbolic-full-name '@{upstream}')" = refs/remotes/origin/main ]
+    dirty=$(git -C "$src" status --porcelain --untracked-files=all)
+    [ -z "$dirty" ]
+
+    scratch=$(mktemp -d)
+    trap 'rm -rf "$scratch"' EXIT
+    anonymous_git() {
+        env -i HOME="$scratch" PATH="$PATH" GIT_CONFIG_NOSYSTEM=1 \
+            GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/usr/bin/false GIT_ALLOW_PROTOCOL=https \
+            GIT_OBJECT_DIRECTORY="$src/.git/objects" git -c credential.helper= \
+            -c http.extraHeader= -c http.followRedirects=false "$@"
+    }
+    anonymous_git init -q --bare "$scratch/fetch"
+    anonymous_git -C "$scratch/fetch" fetch --no-tags --no-recurse-submodules "$url" refs/heads/main
+    tip=$(anonymous_git -C "$scratch/fetch" rev-parse --verify 'FETCH_HEAD^{commit}')
+    git -C "$src" merge-base --is-ancestor HEAD "$tip"
+    git -C "$src" update-ref refs/remotes/origin/main "$tip"
+    git -C "$src" -c core.hooksPath=/dev/null merge --ff-only "$tip"
+    "${CHEZMOI:-chezmoi}" --source "$src" apply --force
+)
+
+case "$#:$*" in
+    0:) "${CHEZMOI:-chezmoi}" update --force ;;
+    1:services) services_update ;;
+    *) printf '%s\n' 'chezmoi-update: invalid role argument'; false ;;
+esac
 rc=$?
 
 if [ "$rc" -ne 0 ]; then
