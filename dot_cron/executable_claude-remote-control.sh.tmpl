@@ -119,10 +119,10 @@ if [ "${size:-0}" -gt "$logmax" ] 2>/dev/null; then
     printf '%s\n' "claude-remote-control: the log was over 10 MB; emptied it"
 fi
 
-"${WAIT_FOR_NETWORK:-$HOME/.cron/wait-for-network.sh}" >/dev/null || {
+"${WAIT_FOR_NETWORK:-$HOME/.cron/wait-for-network.sh}" || {
     rc=$?
     if [ "$rc" -eq 1 ]; then
-        printf '%s\n' "claude-remote-control: network not up; skipped"
+        printf '%s\n' "$(date '+%F %T') claude-remote-control: network not up; skipped"
         exit 0
     fi
     printf '%s\n' "claude-remote-control: wait-for-network exited $rc; continuing"

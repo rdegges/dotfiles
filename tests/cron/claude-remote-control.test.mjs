@@ -16,6 +16,11 @@
 // stdin, a panic on an empty stdin), launchctl, and find, with the wrapper itself run by
 // Debian sh (dash), bash --posix, and the macOS runner's /bin/sh, started the way the plist starts it
 // (`exec ... >> log 2>&1`):
+// - when the network is down, the log keeps the helper's diagnostic and one
+//   timestamped skip line. The wrapper exits 0, preserves any failure marker
+//   and mail state, and neither starts claude nor sends mail. If the helper
+//   exits 2, the wrapper logs the status and starts claude. If the network is
+//   up and claude later exits with ENOTFOUND, the wrapper writes the marker;
 // - the wrapper starts claude in ~/Code with exactly
 //   `remote-control --name <LocalHostName> --spawn same-dir --permission-mode
 //   bypassPermissions`, and that mode equals permissions.defaultMode in
@@ -278,7 +283,9 @@ function wrapperSandbox({ homelab = false, trusted = { Code: true }, code = true
   const calls = join(base, 'calls')
   writeFileSync(calls, '')
   const wait = join(base, 'wait-for-network')
-  writeFileSync(wait, '#!/bin/sh\nexit "${STUB_WAIT_RC:-0}"\n', { mode: 0o755 })
+  writeFileSync(wait, '#!/bin/sh\n' +
+    'if [ "${STUB_WAIT_RC:-0}" = 1 ]; then printf "%s\\n" "wait-for-network: down after 60s (default route: no, github.com DNS: no)"; fi\n' +
+    'exit "${STUB_WAIT_RC:-0}"\n', { mode: 0o755 })
   const logs = join(home, '.cron', 'logs')
   mkdirSync(logs, { recursive: true })
   const log = join(logs, 'claude-remote-control.log')
@@ -382,43 +389,6 @@ function assertFailed(sb, r, reason, code = 1) {
 
 const WANT_ARGS = ['remote-control', '--name', 'testhost', '--spawn', 'same-dir', '--permission-mode', 'bypassPermissions']
 
-test('wrapper: network down at login skips claude and preserves homelab mail state', () =>
-  withWrapper({ homelab: true }, (sb) => {
-    writeFileSync(sb.statefile, 'up\n')
-    utimesSync(sb.statefile, 1000, 1000)
-    const r = sb.run({ STUB_WAIT_RC: '1', STUB_CLAUDE: 'exit' })
-    assert.equal(r.status, 0, sb.logText())
-    assert.equal(sb.logText(), 'claude-remote-control: network not up; skipped\n')
-    assert.equal(sb.claudeArgs(), null)
-    assert.equal(existsSync(sb.marker), false)
-    assert.deepEqual(sb.calls().filter((c) => c.startsWith('himalaya')), [])
-    assert.equal(readFileSync(sb.statefile, 'utf8'), 'up\n')
-    assert.equal(statSync(sb.statefile).mtimeMs, 1000000)
-  }))
-
-test('wrapper: an earlier failure marker survives a network-down run', () =>
-  withWrapper({}, (sb) => {
-    writeFileSync(sb.marker, 'earlier failure\n')
-    assert.equal(sb.run({ STUB_WAIT_RC: '1', STUB_CLAUDE: 'exit' }).status, 0, sb.logText())
-    assert.equal(readFileSync(sb.marker, 'utf8'), 'earlier failure\n')
-  }))
-
-test('wrapper: network status unknown logs exit 2 and starts claude', () =>
-  withWrapper({}, (sb) => {
-    const r = sb.run({ STUB_WAIT_RC: '2', STUB_CLAUDE: 'exit', STUB_CLAUDE_RC: '3' })
-    assert.equal(r.status, 3, sb.logText())
-    assert.match(sb.logText(), /wait-for-network exited 2; continuing/)
-    assert.deepEqual(sb.claudeArgs(), WANT_ARGS)
-  }))
-
-test('wrapper: network up starts claude and a later ENOTFOUND writes the marker', () =>
-  withWrapper({}, (sb) => {
-    const r = sb.run({ STUB_WAIT_RC: '0', STUB_CLAUDE: 'exit', STUB_CLAUDE_RC: '69', STUB_CLAUDE_TEXT: 'Error: getaddrinfo ENOTFOUND api.anthropic.com' })
-    assert.deepEqual(sb.claudeArgs(), WANT_ARGS)
-    const marker = assertFailed(sb, r, /claude remote-control exited \(exit 69\)/, 69)
-    assert.match(marker, /getaddrinfo ENOTFOUND api\.anthropic\.com/)
-  }))
-
 // --- The command it runs ---------------------------------------------------------------
 
 test('wrapper: --permission-mode equals permissions.defaultMode in dot_claude/settings.json (they cannot drift)', () => {
@@ -439,6 +409,43 @@ test('wrapper: renders mail=1 only for homelab true; both renders parse under sh
 })
 
 for (const shell of Object.keys(WRAPPER_SHELLS)) {
+  test(`wrapper (${shell}): network down at login skips claude and preserves homelab mail state`, { skip: shellSkip(shell) }, () =>
+    withWrapper({ homelab: true }, (sb) => {
+      writeFileSync(sb.statefile, 'up\n')
+      utimesSync(sb.statefile, 1000, 1000)
+      const r = sb.run({ STUB_WAIT_RC: '1', STUB_CLAUDE: 'exit' }, shell)
+      assert.equal(r.status, 0, sb.logText())
+      assert.match(sb.logText(), /^wait-for-network: down after 60s \(default route: no, github\.com DNS: no\)\n\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} claude-remote-control: network not up; skipped\n$/)
+      assert.equal(sb.claudeArgs(), null)
+      assert.equal(existsSync(sb.marker), false)
+      assert.deepEqual(sb.calls().filter((c) => c.startsWith('himalaya')), [])
+      assert.equal(readFileSync(sb.statefile, 'utf8'), 'up\n')
+      assert.equal(statSync(sb.statefile).mtimeMs, 1000000)
+    }))
+
+  test(`wrapper (${shell}): an earlier failure marker survives a network-down run`, { skip: shellSkip(shell) }, () =>
+    withWrapper({}, (sb) => {
+      writeFileSync(sb.marker, 'earlier failure\n')
+      assert.equal(sb.run({ STUB_WAIT_RC: '1', STUB_CLAUDE: 'exit' }, shell).status, 0, sb.logText())
+      assert.equal(readFileSync(sb.marker, 'utf8'), 'earlier failure\n')
+    }))
+
+  test(`wrapper (${shell}): network status unknown logs exit 2 and starts claude`, { skip: shellSkip(shell) }, () =>
+    withWrapper({}, (sb) => {
+      const r = sb.run({ STUB_WAIT_RC: '2', STUB_CLAUDE: 'exit', STUB_CLAUDE_RC: '3' }, shell)
+      assert.equal(r.status, 3, sb.logText())
+      assert.match(sb.logText(), /wait-for-network exited 2; continuing/)
+      assert.deepEqual(sb.claudeArgs(), WANT_ARGS)
+    }))
+
+  test(`wrapper (${shell}): network up starts claude and a later ENOTFOUND writes the marker`, { skip: shellSkip(shell) }, () =>
+    withWrapper({}, (sb) => {
+      const r = sb.run({ STUB_WAIT_RC: '0', STUB_CLAUDE: 'exit', STUB_CLAUDE_RC: '69', STUB_CLAUDE_TEXT: 'Error: getaddrinfo ENOTFOUND api.anthropic.com' }, shell)
+      assert.deepEqual(sb.claudeArgs(), WANT_ARGS)
+      const marker = assertFailed(sb, r, /claude remote-control exited \(exit 69\)/, 69)
+      assert.match(marker, /getaddrinfo ENOTFOUND api\.anthropic\.com/)
+    }))
+
   test(`wrapper (${shell}): preflight passes; claude runs in ~/Code with the exact argv; a TERM stops it, exit 0, no marker, no mail`, { skip: shellSkip(shell) }, () =>
     withWrapper({ homelab: true }, async (sb) => {
       const { child, exit } = sb.start({}, shell)

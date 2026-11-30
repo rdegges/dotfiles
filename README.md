@@ -208,8 +208,9 @@ this.
 If the Mac sleeps through a job's time, launchd runs the job once when the Mac
 wakes. Cron skipped these runs.
 
-At wake, Wi-Fi and DNS are often not back yet, so the chezmoi and update jobs
-(and the cf script that the update job runs) first run `~/.cron/wait-for-network.sh`. This script waits up to 60
+Wi-Fi and DNS can take time to return after wake. The chezmoi, update, and
+Claude Remote Control jobs first run `~/.cron/wait-for-network.sh`, as does
+the cf script that the update job runs. The network check waits up to 60
 seconds for a default route and a DNS answer for `github.com`. If the network
 is still down, the job logs `network not up; skipped`, exits 0, and never
 removes or rewrites an existing `.FAILED` marker. If the wait script is missing or cannot check the
