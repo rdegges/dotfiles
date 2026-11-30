@@ -1,10 +1,26 @@
 {{- $role := "legacy" -}}
+{{- $data := pick . "role" "work" "homelab" -}}
 {{- if eq .chezmoi.os "darwin" -}}
-{{- $stored := includeTemplate ".chezmoitemplates/machine-role" . -}}
-{{- if hasPrefix "invalid" $stored }}{{ fail $stored }}{{ end -}}
-{{- $role = promptChoiceOnce . "role" "role" (list "legacy" "services" "agent") "legacy" -}}
-{{- if not (has $role (list "legacy" "services" "agent")) }}{{ fail "invalid data.role" }}{{ end -}}
+{{- $role = includeTemplate ".chezmoitemplates/machine-role" $data -}}
+{{- if not (hasPrefix "invalid" $role) -}}
+{{- $_ := set $data "role" (promptChoiceOnce . "role" "role" (list "legacy" "services" "agent") "legacy") -}}
+{{- $role = includeTemplate ".chezmoitemplates/machine-role" $data -}}
 {{- end -}}
+{{- end -}}
+{{- if hasPrefix "invalid" $role -}}
+{{- /* An error here would prevent init --apply from installing the guard.
+       Preserve the offending data, disable writes, and fail a standalone init
+       in its post hook. On apply the early session hook registers the guard
+       before it reports the same error and stops subsequent scripts. */ -}}
+{{- if ne .chezmoi.command "init" }}{{ fail $role }}{{ end -}}
+[git]
+  autoCommit = false
+  autoPush = false
+{{ dict "data" $data | toToml }}
+[hooks.init.post]
+  command = "/bin/sh"
+  args = ["-c", "echo '{{ $role }}' >&2; exit 1"]
+{{- else -}}
 [git]
   autoCommit = {{ eq $role "legacy" }}
   autoPush = {{ eq $role "legacy" }}
@@ -16,11 +32,10 @@
   work = {{ $work }}
   homelab = {{ $homelab }}
 {{ else -}}
-{{- if index . "work" }}{{ fail "invalid data.work" }}{{ end -}}
-{{- if index . "homelab" }}{{ fail "invalid data.homelab" }}{{ end -}}
 [data]
   work = false
   homelab = false
 {{ end -}}
 {{ if eq .chezmoi.os "darwin" }}  role = {{ $role | quote }}
+{{ end -}}
 {{ end -}}

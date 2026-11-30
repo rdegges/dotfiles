@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { render } from '../roles/render.mjs'
+import { render, source } from '../roles/render.mjs'
 
 const missing = 'The domain/default pair of (/Library/Preferences/com.apple.loginwindow, autoLoginUser) does not exist'
 function fixture(t, data) {
@@ -82,7 +82,37 @@ test('agent checks for a stale guard; invalid roles install protection and fail'
 })
 test('a missing pmset marks a failed login', t => {
   const { run, home } = fixture(t, { role: 'services' })
+  assert.equal(run().status, 0)
   rmSync(join(home, 'bin/pmset'))
   assert.notEqual(run().status, 0)
   assert.ok(existsSync(join(home, '.cron/logs/lock-at-login.FAILED')))
 })
+
+for (const [saved, flags, key] of [
+  ['work = false\nrole = "agnt"', '', 'role'],
+  ['work = false\nrole = { name = "agent" }', '', 'role'],
+  ['work = true', ' --promptChoice role=agent', 'work'],
+]) {
+  test('rejected init --apply installs the guard before other work for ' + saved, t => {
+    const { home, run } = fixture(t, { role: 'agnt' })
+    const src = join(home, 'src')
+    cpSync(join(source, '.chezmoitemplates'), join(src, '.chezmoitemplates'), { recursive: true })
+    const read = name => readFileSync(join(source, name), 'utf8')
+    const hook = 'run_before_00-session-policy.sh.tmpl'
+    writeFileSync(join(src, hook), read(hook))
+    writeFileSync(join(src, '.chezmoi.toml.tmpl'), read('.chezmoi.toml.tmpl').replaceAll('eq .chezmoi.os "darwin"', 'eq .chezmoi.os "linux"'))
+    const lock = '.chezmoitemplates/lock-at-login.sh'
+    writeFileSync(join(src, lock), read(lock).replaceAll(/\/usr\/(s?bin)\/(defaults|sysadminctl|pmset)/g, (_, path, name) => join(home, 'bin', name)))
+    writeFileSync(join(src, 'run_after_forbidden.sh'), '#!/bin/sh\ntouch "$HOME/forbidden"\n')
+    mkdirSync(join(home, '.config/chezmoi'), { recursive: true })
+    writeFileSync(join(home, '.config/chezmoi/chezmoi.toml'), '[data]\n' + saved + '\n')
+    const cmd = 'chezmoi -S "$HOME/src" -D "$HOME" --no-tty --override-data \'{"chezmoi":{"os":"darwin"}}\' init'
+    for (const args of ['', ' --apply']) {
+      const r = run({}, cmd + args + flags)
+      assert.notEqual(r.status, 0)
+      assert.ok(r.stderr.includes('invalid data.' + key), r.stderr)
+      assert.equal(existsSync(join(home, 'loaded')), Boolean(args))
+      assert.equal(existsSync(join(home, 'forbidden')), false)
+    }
+  })
+}

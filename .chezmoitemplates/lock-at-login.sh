@@ -23,6 +23,7 @@ if [[ $rc == 1 && ( $output == "$missing" ||
     exit 0
 fi
 {{ end -}}
+[[ -x /usr/bin/pmset ]] || fail 'lock-at-login: pmset is unavailable'
 if [[ ${1:-} != --check ]]; then
     /usr/bin/pmset displaysleepnow || fail 'lock-at-login: pmset displaysleepnow failed'
 fi
