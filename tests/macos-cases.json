@@ -17,6 +17,10 @@
     "macos bash: run script: {\"role\":\"services\"}: writes SUEnableAutomaticChecks and SUAutomaticallyUpdate = true for Downie's bundle id, reads both back"
   ],
   "tests/cron/claude-remote-control.test.mjs": [
+    "wrapper (macos-sh): network down at login skips claude and preserves homelab mail state",
+    "wrapper (macos-sh): an earlier failure marker survives a network-down run",
+    "wrapper (macos-sh): network status unknown logs exit 2 and starts claude",
+    "wrapper (macos-sh): network up starts claude and a later ENOTFOUND writes the marker",
     "wrapper (macos-sh): preflight passes; claude runs in ~/Code with the exact argv; a TERM stops it, exit 0, no marker, no mail",
     "wrapper (macos-sh): claude exits 3 by itself: marker with the exit code and the last 20 log lines, exit 3",
     "wrapper (macos-sh): claude killed by a signal (exit 137) is a failure with that code",

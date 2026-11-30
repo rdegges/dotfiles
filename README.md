@@ -208,8 +208,9 @@ this.
 If the Mac sleeps through a job's time, launchd runs the job once when the Mac
 wakes. Cron skipped these runs.
 
-At wake, Wi-Fi and DNS are often not back yet, so the chezmoi and update jobs
-(and the cf script that the update job runs) first run `~/.cron/wait-for-network.sh`. This script waits up to 60
+Wi-Fi and DNS can take time to return after wake. The chezmoi, update, and
+Claude Remote Control jobs first run `~/.cron/wait-for-network.sh`, as does
+the cf script that the update job runs. The network check waits up to 60
 seconds for a default route and a DNS answer for `github.com`. If the network
 is still down, the job logs `network not up; skipped`, exits 0, and never
 removes or rewrites an existing `.FAILED` marker. If the wait script is missing or cannot check the
@@ -220,6 +221,7 @@ run succeeded in the last 24 hours (chezmoi) or 72 hours (update, cf), the skip
 writes the marker with `network check failed and no successful run in N hours`.
 Right after this change deploys, no stamp exists yet. Thus the first skip can
 show one "no successful run" banner, and the next successful run clears it.
+The Remote Control job never writes a marker when it skips; see [Remote Control server](#remote-control-server-personal-macs).
 
 - To list the loaded jobs, run `launchctl print gui/$UID | grep com.rdegges`.
 - To run a job now, run `launchctl kickstart gui/$UID/com.rdegges.<job>`.
@@ -406,7 +408,13 @@ interactive session (see [AI coding tools](#ai-coding-tools)).
   start Claude Code directly in your home directory, trust acceptance is held
   for the current session only and is not written to disk, so the prompt
   reappears on each launch." The server has no terminal for that prompt.
-- `~/.cron/claude-remote-control.sh` starts the server. First, it makes sure
+- `~/.cron/claude-remote-control.sh` first waits for a default route and an
+  address for `github.com` from the system resolver. If the network is down,
+  the script logs the skip and exits. It preserves any existing marker and mail
+  state. If the helper cannot check the network, the script logs its exit code
+  and continues. A lookup for `api.anthropic.com` can still fail after the
+  check passes. If Claude exits with `ENOTFOUND`, the script writes the failure marker.
+- Before it starts the server, the script makes sure
   that `claude` is on PATH, that the LocalHostName is a plain host name, that
   `~/Code` exists, and that `~/.claude.json` marks `~/Code` as trusted. It
   reads that file and never writes it.

@@ -16,6 +16,11 @@
 // stdin, a panic on an empty stdin), launchctl, and find, with the wrapper itself run by
 // Debian sh (dash), bash --posix, and the macOS runner's /bin/sh, started the way the plist starts it
 // (`exec ... >> log 2>&1`):
+// - when the network is down, the log keeps the helper's diagnostic and one
+//   timestamped skip line. The wrapper exits 0, preserves any failure marker
+//   and mail state, and neither starts claude nor sends mail. If the helper
+//   exits 2, the wrapper logs the status and starts claude. If the network is
+//   up and claude later exits with ENOTFOUND, the wrapper writes the marker;
 // - the wrapper starts claude in ~/Code with exactly
 //   `remote-control --name <LocalHostName> --spawn same-dir --permission-mode
 //   bypassPermissions`, and that mode equals permissions.defaultMode in
@@ -277,10 +282,14 @@ function wrapperSandbox({ homelab = false, trusted = { Code: true }, code = true
   }
   const calls = join(base, 'calls')
   writeFileSync(calls, '')
+  const wait = join(base, 'wait-for-network')
+  writeFileSync(wait, '#!/bin/sh\n' +
+    'if [ "${STUB_WAIT_RC:-0}" = 1 ]; then printf "%s\\n" "wait-for-network: down after 60s (default route: no, github.com DNS: no)"; fi\n' +
+    'exit "${STUB_WAIT_RC:-0}"\n', { mode: 0o755 })
   const logs = join(home, '.cron', 'logs')
   mkdirSync(logs, { recursive: true })
   const log = join(logs, 'claude-remote-control.log')
-  const env = (extra) => ({ HOME: home, PATH: `${bin}:${SYS_PATH}`, CALLS: calls, STATE: state, TMPDIR: tmp, CLAUDE_REMOTE_CONTROL_SETTLE: '30', ...extra })
+  const env = (extra) => ({ HOME: home, PATH: `${bin}:${SYS_PATH}`, CALLS: calls, STATE: state, TMPDIR: tmp, WAIT_FOR_NETWORK: wait, CLAUDE_REMOTE_CONTROL_SETTLE: '30', ...extra })
   // The plist's command: the wrapper becomes this process and appends to its log.
   const argv = ['-c', 'exec "$0" >> "$HOME/.cron/logs/claude-remote-control.log" 2>&1', script]
   // Another shell variant: the same redirect, with the wrapper run by that shell.
@@ -399,7 +408,114 @@ test('wrapper: renders mail=1 only for homelab true; both renders parse under sh
   }
 })
 
+// The tests above and below set WAIT_FOR_NETWORK to a stub. These leave it
+// unset, as launchd does, so the wrapper runs its default path
+// ~/.cron/wait-for-network.sh (HOME has a space here): the real helper from
+// dot_cron, deployed there, with stub route and dscacheutil in front on PATH.
+// Debian sh and bash --posix only: the macos-sh variants of these are not
+// registered in tests/macos-cases.json.
+const NET_STUBS = {
+  route: '#!/bin/sh\necho "route $*" >> "$CALLS"\n' +
+    'if [ "${STUB_NET:-up}" != up ]; then echo "route: writing to routing socket: not in table" >&2; exit 0; fi\n' +
+    'printf "   route to: default\\n  gateway: 192.168.1.1\\n  interface: en0\\n"\n',
+  dscacheutil: '#!/bin/sh\necho "dscacheutil $*" >> "$CALLS"\n' +
+    'if [ "${STUB_NET:-up}" != up ]; then exit 0; fi\n' +
+    'printf "name: github.com\\nip_address: 140.82.112.3\\n\\n"\n',
+}
+
+function deployWaitHelper(sb) {
+  writeFileSync(join(sb.home, '.cron', 'wait-for-network.sh'), read('dot_cron/executable_wait-for-network.sh'), { mode: 0o755 })
+  for (const [name, body] of Object.entries(NET_STUBS)) writeFileSync(join(sb.bin, name), body, { mode: 0o755 })
+}
+
+const LOG_TS = '\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}'
+
+for (const shell of ['sh', 'bash --posix']) {
+  test(`wrapper (${shell}): WAIT_FOR_NETWORK unset: the deployed ~/.cron/wait-for-network.sh finds no network, so claude never starts`, () =>
+    withWrapper({}, (sb) => {
+      deployWaitHelper(sb)
+      writeFileSync(sb.marker, 'earlier failure\n')
+      const r = sb.run({ WAIT_FOR_NETWORK: undefined, WAIT_FOR_NETWORK_TIMEOUT: '0', STUB_NET: 'down', STUB_CLAUDE: 'exit' }, shell)
+      assert.equal(r.status, 0, sb.logText())
+      assert.match(sb.logText(), new RegExp(`^wait-for-network: down after 0s \\(default route: no, github\\.com DNS: no\\)\\n${LOG_TS} claude-remote-control: network not up; skipped\\n$`))
+      assert.deepEqual(sb.calls().filter((c) => /^(route|dscacheutil) /.test(c)), ['route -n get default', 'dscacheutil -q host -a name github.com'])
+      assert.equal(sb.claudeArgs(), null)
+      assert.equal(readFileSync(sb.marker, 'utf8'), 'earlier failure\n')
+    }))
+
+  test(`wrapper (${shell}): WAIT_FOR_NETWORK unset: the deployed helper finds the network up, quietly, and claude starts`, () =>
+    withWrapper({}, (sb) => {
+      deployWaitHelper(sb)
+      const r = sb.run({ WAIT_FOR_NETWORK: undefined, STUB_NET: 'up', STUB_CLAUDE: 'exit', STUB_CLAUDE_RC: '3' }, shell)
+      assert.equal(r.status, 3, sb.logText())
+      assert.match(sb.logText(), new RegExp(`^${LOG_TS} claude-remote-control: starting \\(pid \\d+\\)\\n`), 'the helper wrote to the log when the network was up')
+      assert.ok(sb.calls().includes('dscacheutil -q host -a name github.com'), 'the deployed helper did not run')
+      assert.deepEqual(sb.claudeArgs(), WANT_ARGS)
+    }))
+
+  test(`wrapper (${shell}): WAIT_FOR_NETWORK unset and no ~/.cron/wait-for-network.sh: logs exit 127 and starts claude`, () =>
+    withWrapper({}, (sb) => {
+      const r = sb.run({ WAIT_FOR_NETWORK: undefined, STUB_CLAUDE: 'exit', STUB_CLAUDE_RC: '3' }, shell)
+      assert.equal(r.status, 3, sb.logText())
+      assert.match(sb.logText(), new RegExp(`claude-remote-control: wait-for-network exited 127; continuing\\n${LOG_TS} claude-remote-control: starting \\(pid`))
+      assert.deepEqual(sb.claudeArgs(), WANT_ARGS)
+    }))
+
+  // A bootout (TERM) while the helper still waits: the wrapper has no trap yet,
+  // so the shell's default action ends it; claude must never start.
+  test(`wrapper (${shell}): a TERM while the network check waits ends the wrapper; claude never starts, no marker`, () =>
+    withWrapper({}, async (sb) => {
+      const wait = join(sb.base, 'slow-wait')
+      writeFileSync(wait, '#!/bin/sh\necho $$ > "$STATE/linger.pid"\nexec sleep 30\n', { mode: 0o755 })
+      const { child, exit } = sb.start({ WAIT_FOR_NETWORK: wait }, shell)
+      await until(() => existsSync(join(sb.state, 'linger.pid')), 'the network check to start')
+      child.kill('SIGTERM')
+      await exited(exit, 5000)
+      await sleep(500)
+      assert.equal(sb.claudeArgs(), null, sb.logText())
+      assert.equal(existsSync(sb.marker), false)
+      assert.doesNotMatch(sb.logText(), /starting \(pid/)
+    }))
+}
+
 for (const shell of Object.keys(WRAPPER_SHELLS)) {
+  test(`wrapper (${shell}): network down at login skips claude and preserves homelab mail state`, { skip: shellSkip(shell) }, () =>
+    withWrapper({ homelab: true }, (sb) => {
+      writeFileSync(sb.statefile, 'up\n')
+      utimesSync(sb.statefile, 1000, 1000)
+      const r = sb.run({ STUB_WAIT_RC: '1', STUB_CLAUDE: 'exit' }, shell)
+      assert.equal(r.status, 0, sb.logText())
+      assert.match(sb.logText(), /^wait-for-network: down after 60s \(default route: no, github\.com DNS: no\)\n\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} claude-remote-control: network not up; skipped\n$/)
+      assert.equal(sb.claudeArgs(), null)
+      assert.equal(existsSync(sb.marker), false)
+      assert.deepEqual(sb.calls().filter((c) => c.startsWith('himalaya')), [])
+      assert.equal(readFileSync(sb.statefile, 'utf8'), 'up\n')
+      assert.equal(statSync(sb.statefile).mtimeMs, 1000000)
+    }))
+
+  test(`wrapper (${shell}): an earlier failure marker survives a network-down run`, { skip: shellSkip(shell) }, () =>
+    withWrapper({}, (sb) => {
+      writeFileSync(sb.marker, 'earlier failure\n')
+      assert.equal(sb.run({ STUB_WAIT_RC: '1', STUB_CLAUDE: 'exit' }, shell).status, 0, sb.logText())
+      assert.equal(readFileSync(sb.marker, 'utf8'), 'earlier failure\n')
+    }))
+
+  test(`wrapper (${shell}): network status unknown logs exit 2 and starts claude`, { skip: shellSkip(shell) }, () =>
+    withWrapper({}, (sb) => {
+      const r = sb.run({ STUB_WAIT_RC: '2', STUB_CLAUDE: 'exit', STUB_CLAUDE_RC: '3' }, shell)
+      assert.equal(r.status, 3, sb.logText())
+      assert.match(sb.logText(), /wait-for-network exited 2; continuing/)
+      assert.deepEqual(sb.claudeArgs(), WANT_ARGS)
+    }))
+
+  test(`wrapper (${shell}): network up starts claude and a later ENOTFOUND writes the marker`, { skip: shellSkip(shell) }, () =>
+    withWrapper({}, (sb) => {
+      const r = sb.run({ STUB_WAIT_RC: '0', STUB_CLAUDE: 'exit', STUB_CLAUDE_RC: '69', STUB_CLAUDE_TEXT: 'Error: getaddrinfo ENOTFOUND api.anthropic.com' }, shell)
+      assert.deepEqual(sb.claudeArgs(), WANT_ARGS)
+      const marker = assertFailed(sb, r, /claude remote-control exited \(exit 69\)/, 69)
+      assert.match(marker, /getaddrinfo ENOTFOUND api\.anthropic\.com/)
+    }))
+
   test(`wrapper (${shell}): preflight passes; claude runs in ~/Code with the exact argv; a TERM stops it, exit 0, no marker, no mail`, { skip: shellSkip(shell) }, () =>
     withWrapper({ homelab: true }, async (sb) => {
       const { child, exit } = sb.start({}, shell)
@@ -436,7 +552,9 @@ test('wrapper: still running after the settle time: the old marker is removed an
     const { child, exit } = sb.start({ CLAUDE_REMOTE_CONTROL_SETTLE: '1' })
     await until(() => existsSync(sb.stamp), '.ok')
     assert.equal(existsSync(sb.marker), false)
-    assert.match(sb.logText(), /claude-remote-control: ok: running for 1s/)
+    // healthy() touches .ok and then logs the line, so .ok can exist for a
+    // moment before the line does: wait for it rather than read the log once.
+    await until(() => /claude-remote-control: ok: running for 1s/.test(sb.logText()), 'the ok log line')
     child.kill('SIGTERM')
     assert.equal((await exited(exit)).code, 0)
     assert.equal(existsSync(sb.marker), false)
@@ -1194,6 +1312,25 @@ for (const [name, extra, managed] of [['false', { work: false }, true], ['true',
       for (const p of GATED) assert.equal(files.includes(p), managed, p)
       const s = execTemplate(read(RESTART), { data: { ...DARWIN, ...extra } })
       assert.equal(s === '', !managed, s.slice(0, 200))
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+}
+
+// The wrapper calls ~/.cron/wait-for-network.sh first; a role that gets the
+// wrapper without the helper would log exit 127 on every start and never wait.
+for (const [name, extra] of [['work false', { work: false }], ['agent', { role: 'agent', work: false }],
+  ['homelab', { work: false, homelab: true }]]) {
+  test(`gate: ${name}: chezmoi manages ~/.cron/wait-for-network.sh wherever it manages the wrapper`, () => {
+    const home = mkdtempSync(join(tmpdir(), 'crc-gate-'))
+    try {
+      const data = JSON.stringify({ ...DARWIN, ...extra })
+      const r = spawnSync('chezmoi', ['--source', SOURCE, '--destination', home, '--override-data', data, 'managed', '--include=files'], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: home } })
+      assert.equal(r.status, 0, r.stderr)
+      const files = r.stdout.split('\n')
+      assert.ok(files.includes('.cron/claude-remote-control.sh'), 'control: the wrapper is managed here')
+      assert.ok(files.includes('.cron/wait-for-network.sh'), files.filter((f) => f.startsWith('.cron/')).join('\n'))
     } finally {
       rmSync(home, { recursive: true, force: true })
     }
