@@ -1492,7 +1492,7 @@ test('port or preset probe: after the ladder fails, listed candidates only, a si
   assert.match(b, /the match count is still 1, and that the line count of the file did not change/)
   assert.match(b, /Read that one key back from the running Gluetun container by its name\. The Gluetun-side check counts only after the new value shows/)
   assert.match(b, /If the Gluetun-side check passes, the candidate succeeded: keep it, try no more candidates, and do not write the original value back\. Then, because the check passed, reattach qBittorrent: run "Start qBittorrent safely"\. Report its outcome \("started", "stopped again", or "not started"\) separately, as ladder step 7 does/)
-  assert.match(b, /Write the original value back only when every candidate failed the Gluetun-side check\. Then recreate Gluetun the same way, keep the marker open, and report it/)
+  assert.match(b, /Write the original value back only when every candidate failed the Gluetun-side check\. Then recreate Gluetun the same way, keep the marker open, record in the run folder that every candidate failed the Gluetun-side check, and report it/)
   assert.match(b, /Record the original value in the run folder before step 2 writes the edit\. Record it in the report and in memory at the end/)
   inOrder(raw, ['Keep qBittorrent stopped', 'Change only the value', 'match count is still 1', '--pull never <gluetun service>', 'Read that one key back',
     'Do the Gluetun-side check', 'reattach qBittorrent: run "Start qBittorrent safely"', 'Write the original value back only when', 'Record the original value'], 'the probe steps')
@@ -2199,7 +2199,8 @@ test('positive control: with `NetworkMode` on the current Gluetun, each route st
   assert.match(defOf('Leak:'), /the family result is equal in any IP family that counts/)
   assert.match(defOf('Safe:'), /at least one IP family that counts is different/)
   assert.match(defOf('Unproven:'), /at least one is unknown/)
-  assert.match(checksPara(), /Each check passes on Safe and is cannot evaluate on Unproven\. Any other result is a fault\./)
+  // An unreadable input sits between the two sentences: it is cannot evaluate, so "Any other result" stays a real fault.
+  assert.match(checksPara(), /Each check passes on Safe and is cannot evaluate on Unproven\. If a value that the check needs cannot be read \(the state of Gluetun, `tunnel_up`, or `NetworkMode`\), the check is cannot evaluate, unless a value that was read already makes it a fault\. Any other result is a fault\./)
   assert.match(step1Flat(), /If no IP family counts, the leak check is cannot evaluate\./)
 })
 
@@ -2262,3 +2263,26 @@ test('the probe never repeats across runs after every candidate failed the Gluet
   assert.match(gate, /- No kept run folder records a probe in which every candidate failed the Gluetun-side check\. If one does, make no probe, and put the key under "Needs your decision"\./)
   assert.ok(gate.indexOf('Try at most 2 candidates in a run') < gate.indexOf('No kept run folder records a probe'), 'the cross-run gate is not after the candidate bullet')
 })
+
+// --- Unreadable inputs, marker stop times, and the probe record ----------------
+//
+// A value that cannot be read must not fall through to "Any other result is a
+// fault": a fault starts the ladder, and ladder step 1 stops qBittorrent.
+test('an unreadable Gluetun state, tunnel_up, or NetworkMode is cannot evaluate, not a fault', () => {
+  const fixes = subsection(section('Step 5'), 'Stack fixes').replace(/\s+/g, ' ')
+  assert.match(fixes, /If a value that the check needs cannot be read \(the state of Gluetun, `tunnel_up`, or `NetworkMode`\), the check is cannot evaluate, unless a value that was read already makes it a fault\. Any other result is a fault\./)
+})
+
+test('every marker holds a stop time, the latest one counts, and a marker with no stop time starts nothing', () => {
+  const fixes = subsection(section('Step 5'), 'Stack fixes').replace(/\s+/g, ' ')
+  assert.match(fixes, /Each step that stops qBittorrent and writes a marker writes the time of that stop into it, as its stop time/)
+  assert.match(fixes, /If more than one marker is open, the latest stop time counts/)
+  assert.match(fixes, /If an open marker has no stop time, do not start qBittorrent: put it under "Needs your decision"/)
+})
+
+test('the probe records the result that the cross-run probe gate reads', () => {
+  const fixes = subsection(section('Step 5'), 'Stack fixes').replace(/\s+/g, ' ')
+  assert.match(fixes, /record in the run folder that every candidate failed the Gluetun-side check, and report it/)
+  assert.match(fixes, /No kept run folder records a probe in which every candidate failed the Gluetun-side check/)
+})
+
