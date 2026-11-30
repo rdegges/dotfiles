@@ -2286,3 +2286,38 @@ test('the probe records the result that the cross-run probe gate reads', () => {
   assert.match(fixes, /No kept run folder records a probe in which every candidate failed the Gluetun-side check/)
 })
 
+
+// --- Tester additions, round 5: a counting family set that is all "no route" ----
+//
+// With `NetworkMode` on the current Gluetun and no counting family equal: Safe
+// needs at least one family that is different, and Unproven needs zero counting
+// families or at least one unknown. So when every counting family is "no route",
+// neither applies, and Leak does not apply either. The round-3 dind check in this
+// file shows the input is real: after a Gluetun `docker restart`, a running
+// qBittorrent keeps a `NetworkMode` on the current Gluetun ID but has only
+// loopback, so `ip -4 route show default` (and `-6`) print nothing, which is the
+// "no route" evidence in every family. On a host where only IPv4 counts (the
+// owner's host, per the brief), one missing default route is enough. The checks
+// still fall through to "Any other result is a fault", so no start or stop goes
+// wrong today; the defect is that Step 1 judges the route "with these three
+// names", the rework claimed to make them cover every input, and this input has
+// no name. Any fix passes: name the case in a definition, or add a catch-all
+// sentence to the route-state paragraph.
+test('every counting family "no route" (a qBittorrent left with only loopback) lands in one named route state', () => {
+  // Premise: if a definition changes, revisit the reasoning above.
+  assert.match(defOf('Safe:'), /at least one IP family that counts is different/)
+  const s1 = step1Flat()
+  const para = s1.slice(s1.indexOf('**The route states.**'), s1.indexOf('**The one early write.**'))
+  assert.ok(para.length > 100, 'the route-state paragraph moved; update this test')
+  // Safe's own "each other ... different or no route" needs a different family, so it does not count here.
+  // defOf runs to the next asterisk, so Unproven also carries the "Safe is stricter" sentence,
+  // which says only that no route is not a Leak: it names no state for this input either.
+  const states = ['Leak:', 'Safe:', 'Unproven:'].map(defOf).join(' ')
+    .replace('each other IP family that counts is different or no route', '')
+    .replace(/Safe is stricter than no Leak:[^.]*\./, '')
+  const named = /no route/i.test(states)
+  const catchAll = /\b(any other (route|result|input|case)|none of the (three|names|states)|otherwise|every other (route|input|case))\b/i.test(para)
+  assert.ok(named || catchAll,
+    'with `NetworkMode` on the current Gluetun and every counting family "no route", Step 1 gives no route state: ' +
+    'Safe needs a different family, Unproven needs an unknown one (or none counting), and Leak needs an equal one')
+})
