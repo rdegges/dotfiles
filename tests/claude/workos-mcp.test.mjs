@@ -116,14 +116,14 @@ case "$1 $2" in
 esac
 `
 
-function sandbox({ claude = true, homeName = 'home' } = {}) {
+function sandbox({ role, claude = true, homeName = 'home' } = {}) {
   assert.ok(SCRIPT_TEXT, 'the script did not render for darwin + work=false')
   const base = mkdtempSync(join(tmpdir(), 'workos-mcp-'))
   const home = join(base, homeName)
   const bin = join(home, '.local/bin')
   mkdirSync(bin, { recursive: true })
   const script = join(base, 'add-workos-mcp.sh')
-  writeFileSync(script, SCRIPT_TEXT)
+  writeFileSync(script, role ? execTemplate({ role, work: false, chezmoi: { os: 'darwin' } }) : SCRIPT_TEXT)
   if (claude) {
     writeFileSync(join(bin, 'claude'), STUB)
     chmodSync(join(bin, 'claude'), 0o755)
@@ -298,6 +298,7 @@ test('chezmoi apply runs the script after install-claude-code, and only once whi
     const home = join(base, 'home')
     mkdirSync(src)
     mkdirSync(home)
+    cpSync(join(SOURCE, '.chezmoitemplates'), join(src, '.chezmoitemplates'), { recursive: true })
     cpSync(join(SOURCE, TEMPLATE), join(src, TEMPLATE))
     writeFileSync(join(base, 'stub'), STUB)
     writeFileSync(
@@ -360,4 +361,12 @@ for (const work of [false, true]) {
       assert.ok(t.includes('`cf auth login`; never run it yourself.\n' + expected), 'WorkOS bullet moved away from the Cloudflare bullet')
     })
   }
+}
+
+for (const role of ['services', 'agent']) {
+  test(role + ' does not call any registration or credential command', () => withSandbox({ role }, sb => {
+    const r = sb.run()
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(sb.calls(), [])
+  }))
 }

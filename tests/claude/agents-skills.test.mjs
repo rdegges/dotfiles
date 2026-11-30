@@ -24,6 +24,7 @@
 // prove that Codex loads the linked skills (that needs a live Codex session),
 // or how an apply with a TTY behaves.
 
+import { render } from '../roles/render.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -183,3 +184,23 @@ for (const work of [false, true]) {
     assert.deepEqual(hits, [])
   })
 }
+
+test('agent installs pinned Node before skills and propagates errors from either installer', () => withHome(home => {
+  const script = render('run_onchange_install-tool-versions.sh.tmpl', { role: 'agent' })
+  mkdirSync(join(home, '.agents'))
+  writeFileSync(join(home, '.agents/skills.txt'), 'fixture/skills\n')
+  writeFileSync(join(home, '.tool-versions'), 'nodejs 1.2.3\n')
+  const calls = join(home, 'calls')
+  for (const tool of ['asdf', 'npx']) {
+    writeFileSync(join(home, tool), '#!/bin/sh\nprintf "%s\\n" "' + tool + ' $*" >> "$HOME/calls"\n[ "$FAIL" != "' + tool + '" ]\n', { mode: 0o755 })
+  }
+  for (const fail of ['', 'asdf', 'npx']) {
+    writeFileSync(calls, '')
+    const r = spawnSync('/bin/bash', [], { input: script, encoding: 'utf8', env: { HOME: home, PATH: home + ':/usr/bin:/bin', FAIL: fail } })
+    assert.equal(r.status === 0, !fail, r.stderr)
+    const commands = readFileSync(calls, 'utf8').trim().split('\n')
+    const expected = ['asdf plugin add nodejs', 'asdf install nodejs 1.2.3']
+    if (fail !== 'asdf') expected.push('npx skills add fixture/skills -g -y')
+    assert.deepEqual(commands, expected)
+  }
+}))

@@ -40,13 +40,13 @@
 // It says nothing about the desktop app (it never sources dot_zshenv), about
 // a real rm tool call, or about managed settings on the work Mac.
 
+import { render } from '../roles/render.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-
 const SOURCE = new URL('../../', import.meta.url).pathname
 const SETTINGS = JSON.parse(readFileSync(join(SOURCE, 'dot_claude/settings.json'), 'utf8'))
 const ENV = SETTINGS.env ?? {}
@@ -55,7 +55,7 @@ const REFUSED = 'no settings file can set this key'
 const RM_GUARD_KEY = 'CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS'
 const RM_GUARD_NOTICE = `${RM_GUARD_KEY} is set, so dangerous rm commands`
 const RM_GUARD_INERT = `${RM_GUARD_KEY} has no effect on dangerous rm commands in this session`
-const ZSHENV = readFileSync(join(SOURCE, 'dot_zshenv'), 'utf8')
+const ZSHENV = render('dot_zshenv.tmpl')
 const EXPORT_LINE = `export ${RM_GUARD_KEY}=1`
 
 function claudeBin() {

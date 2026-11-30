@@ -196,3 +196,17 @@ test(`claude -p with the repo's settings.json runs no Remote Control bridge init
   const vault = runPrint(SETTINGS, ['--settings', VAULT_PROFILE])
   assert.deepEqual(bridgeLines(vault), [], `claude -p --settings vault-agent-settings.json logged bridge lines`)
 })
+
+test('agent retains the main and vault Remote Control profiles', () => {
+  const home = mkdtempSync(join(tmpdir(), 'remote-control-role-'))
+  try {
+    for (const target of ['.claude/settings.json', '.claude/vault-agent-settings.json']) {
+      const r = spawnSync('chezmoi', ['--source', SOURCE, '--destination', home, '--override-data',
+        JSON.stringify({ role: 'agent', work: false }), 'cat', join(home, target)], { encoding: 'utf8', env: { HOME: home, PATH: process.env.PATH } })
+      assert.equal(r.status, 0, r.stderr)
+      assert.equal(JSON.parse(r.stdout)[KEY], true)
+    }
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})

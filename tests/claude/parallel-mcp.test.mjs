@@ -29,9 +29,10 @@
 // add-json on an existing user entry fails with "already exists in user
 // config", and a failed or empty-token helper connects anonymously).
 
+import { render } from '../roles/render.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -141,7 +142,7 @@ case "$name $1 $2" in
 esac
 `
 
-function sandbox({ claude = true, opencode = true, op = true, keyFile = true } = {}) {
+function sandbox({ role, claude = true, opencode = true, op = true, keyFile = true } = {}) {
   assert.ok(SCRIPT_TEXT, 'the script did not render for darwin + work=false')
   const base = mkdtempSync(join(tmpdir(), 'parallel-mcp-'))
   const home = join(base, 'home dir')
@@ -151,7 +152,7 @@ function sandbox({ claude = true, opencode = true, op = true, keyFile = true } =
   mkdirSync(pathBin)
   mkdirSync(join(home, 'project'))
   const script = join(base, 'setup-parallel-mcp.sh')
-  writeFileSync(script, SCRIPT_TEXT)
+  writeFileSync(script, role ? execTemplate({ role, work: false, chezmoi: { os: 'darwin' } }) : SCRIPT_TEXT)
   const keyPath = join(home, '.config/parallel/api-key')
   if (keyFile) {
     mkdirSync(join(home, '.config/parallel'), { recursive: true })
@@ -339,9 +340,10 @@ for (const present of [true, false]) {
         mkdirSync(join(home, '.config/parallel'), { recursive: true })
         writeFileSync(join(home, '.config/parallel/api-key'), `${KEY}\n`)
       }
+      writeFileSync(join(home, '.zshenv'), render('dot_zshenv.tmpl'))
       // bash, not zsh: the suite's Docker image has no zsh, and this line uses
       // only syntax both shells read the same way.
-      const r = spawnSync('bash', ['-c', `source ${JSON.stringify(join(SOURCE, 'dot_zshenv'))}; printf '[%s]\\n' "\${PARALLEL_API_KEY-unset}"`], {
+      const r = spawnSync('bash', ['-c', `source ${JSON.stringify(join(home, '.zshenv'))}; printf '[%s]\\n' "\${PARALLEL_API_KEY-unset}"`], {
         encoding: 'utf8',
         env: { HOME: home, PATH: '/usr/bin:/bin' },
       })
@@ -506,6 +508,7 @@ test('chezmoi apply: runs after install-claude-code, writes the key 0600, and do
     const home = join(base, 'home')
     const pathBin = join(base, 'pathbin')
     for (const d of [src, home, pathBin]) mkdirSync(d)
+    cpSync(join(SOURCE, '.chezmoitemplates'), join(src, '.chezmoitemplates'), { recursive: true })
     writeFileSync(join(src, TEMPLATE), readFileSync(join(SOURCE, TEMPLATE), 'utf8'))
     writeFileSync(join(base, 'stub'), STUB)
     for (const name of ['op', 'opencode']) {
@@ -552,7 +555,7 @@ for (const present of [true, false]) {
   test(`zsh: .zshenv ${present ? 'hands PARALLEL_API_KEY to child processes' : 'leaves PARALLEL_API_KEY unset and prints nothing'}`, { skip: hasZsh ? false : 'zsh not installed (see the run command at the top)' }, () => {
     const home = mkdtempSync(join(tmpdir(), 'parallel-zsh-'))
     try {
-      writeFileSync(join(home, '.zshenv'), readFileSync(join(SOURCE, 'dot_zshenv'), 'utf8'))
+      writeFileSync(join(home, '.zshenv'), render('dot_zshenv.tmpl'))
       if (present) {
         mkdirSync(join(home, '.config/parallel'), { recursive: true })
         writeFileSync(join(home, '.config/parallel/api-key'), `${KEY}\n`)
@@ -647,4 +650,12 @@ for (const os of ['darwin', 'linux']) {
       }
     })
   }
+}
+
+for (const role of ['services', 'agent']) {
+  test(role + ' does not call any registration or credential command', () => withSandbox({ role }, sb => {
+    const r = sb.run()
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(sb.calls(), [])
+  }))
 }
