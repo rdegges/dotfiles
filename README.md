@@ -91,7 +91,7 @@ For a later agent update, obtain a new reviewed ID and set `pin` in Bash. Run th
 
 | Services | Agent |
 |---|---|
-| Install licensed Permute 3 manually. Homebrew currently ships Permute 4. Activate Downie 4. | DeepSeek Harness comes from the `deepseek-harness` cask. Check that `/Applications/Herdr.app` exists. |
+| Install licensed Permute 3 manually. Homebrew currently ships Permute 4. Activate Downie 4. | Homebrew installs ChatGPT and DeepSeek Harness from the `chatgpt` and `deepseek-harness` casks. Check that `/Applications/Herdr.app` exists. |
 | Install Transloader, ControllerForHomeKit and AdGuard for Safari from the Mac App Store. Configure iCloud, HomeKit, Tailscale and required app Login Items. | Obtain Apple's signed Xcode `.xip` on a trusted Mac. Transfer it directly, expand it and place Xcode in Applications. Keep the NAS disconnected. |
 | The Tailscale cask installs a privileged package. Approve it at the console. | Docker Desktop can request administrator authorization for links in `/usr/local` and optional privileged helpers. |
 | Open a new interactive shell to see red `.FAILED` markers. Read the corresponding log in `~/.cron/logs`. For a failed unattended bundle, rerun `chezmoi apply` at the console. A successful retry clears the job marker. | Run `sudo xcode-select --switch /Applications/Xcode.app/Contents/Developer` and `sudo xcodebuild -runFirstLaunch`. If Xcode requests license acceptance, read it and run `sudo xcodebuild -license` interactively. Check `xcodebuild -version` and start a simulator. |
