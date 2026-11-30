@@ -7,13 +7,14 @@
 //
 // What a pass proves: the skill hardcodes the user's stack (Jellyfin as the
 // server and a primary player, Infuse as a primary player, Seerr for requests, qBittorrent and
-// SABnzbd as the download clients, and Sonarr, Radarr, Prowlarr, Bazarr as the *arr apps), with
+// SABnzbd as the download clients, Sonarr, Radarr, Prowlarr, Bazarr as the *arr apps, and
+// Gluetun, the queue cleaner, and the remux-on-import tool as helpers), with
 // one row per app and no other server, player, request, or download app named;
 // it holds no IP, tailnet domain, URL, LAN host name, host:port, or API-key
 // shape (this repo is public), and, only when PRIVATE_HOSTS_FILE is set, none
 // of the host names listed in that file; it sends the agent to memory or the
-// user for them; it stays read-only before
-// Step 5, and in Steps 1-4 it reads SABnzbd only through allow-listed read
+// user for them; it stays read-only before Step 5 except for one early write
+// (a `docker stop` of qBittorrent on a VPN leak, with a marker), and in Steps 1-4 it reads SABnzbd only through allow-listed read
 // calls, with the config read limited to two misc keys. The skill acts with no
 // question only under the act rule (evidence, one answer, recoverable), the
 // resume-point rule, and the standing-answer rules; it can delete only through
@@ -25,7 +26,12 @@
 // removals while a client fault holds; the track policy keeps one default
 // audio, at most one default subtitle, and no forced foreign subtitle, and
 // settles uncertain tracks only by the stated thresholds; Step 6 re-checks
-// every fix before "done". With ffmpeg and mkvtoolnix installed, it also proves the
+// every fix before "done". The stack health checks each have three outcomes
+// (pass, fault, cannot evaluate, never counted as a pass); the VPN ladder,
+// the port or preset probe, seed removal, usenet-first write-back, the
+// starvation restart, and the webhook restore each state their order, their
+// conditions, and their rollback; every restart and start is on one closed
+// list, and every recreate pulls no image. With ffmpeg and mkvtoolnix installed, it also proves the
 // skill's selector rule (mkvpropedit track:N = ffprobe stream index + 1) on a
 // real MKV with a font attachment, and the track-tag pitfall on a real MKV: a
 // per-track LANGUAGE=und tag overrides the header language in ffprobe, and
@@ -34,7 +40,7 @@
 // touches only that track (its statistics tags go with it). No step anywhere
 // calls a SABnzbd write mode. A pass proves only that the text states these
 // rules. It says nothing about the live Jellyfin, Seerr, SABnzbd, Prowlarr,
-// Bazarr, or *arr APIs (field names, endpoints, defaults), or whether an agent
+// Bazarr, Gluetun, qBittorrent, or *arr APIs (field names, endpoints, defaults), or whether an agent
 // obeys the text; that needs a supervised run against the real library.
 
 import { test } from 'node:test'
@@ -99,6 +105,9 @@ const STACK = {
   Bazarr: /subtitle/i,
   qBittorrent: /download client/i,
   SABnzbd: /usenet download client/i,
+  Gluetun: /vpn/i,
+  Cleanuparr: /clean|queue/i,
+  Muxarr: /remux/i,
 }
 
 test('stack table: exactly the user\'s apps, one row each, each with its role', () => {
@@ -123,7 +132,7 @@ test('no app outside the stack is named (the skill is not generic)', () => {
 
 test('description names every stack app the skill acts on, and the arg forms', () => {
   const d = frontmatter(skill).description
-  for (const app of ['Jellyfin', 'Infuse', 'Seerr', 'Sonarr', 'Radarr', 'qBittorrent', 'SABnzbd', 'Bazarr']) {
+  for (const app of ['Jellyfin', 'Infuse', 'Seerr', 'Sonarr', 'Radarr', 'qBittorrent', 'SABnzbd', 'Bazarr', 'Gluetun']) {
     assert.ok(d.includes(app), `description does not name ${app}`)
   }
   assert.match(d, /\/audit-media/)
@@ -228,11 +237,26 @@ test('Step 1 gets the setup from memory or one question, never a guess', () => {
 
 // --- Read-only before Step 5; the fix sections of Step 5 ----------------------
 
-test('Steps 1-4 are read-only: the rule is stated and no mutating command appears', () => {
-  assert.match(section('Step 1'), /Use read-only commands until Step 5/)
-  const early = ['Step 1', 'Step 2', 'Step 3', 'Step 4'].map(section).join('\n')
-  const mutating = /mkvpropedit|mkvmerge|removeFromClient|blocklist=|\b(rm|mv)\s|-X\s*(POST|PUT|DELETE|PATCH)|\bDELETE\b|pkill|docker (restart|stop|rm)/g
-  assert.deepEqual(early.match(mutating) ?? [], [])
+const EARLY_WRITE = '**The one early write.**'
+const earlySteps = () => ['Step 1', 'Step 2', 'Step 3', 'Step 4'].map(section).join('\n')
+const earlyWrite = () => {
+  const paras = earlySteps().split(/\n\s*\n/).filter((p) => p.includes(EARLY_WRITE))
+  assert.equal(paras.length, 1, `Steps 1-4 hold ${paras.length} "${EARLY_WRITE}" paragraphs, not 1`)
+  return paras[0]
+}
+
+test('Steps 1-4 are read-only except the one early write, which only stops qBittorrent', () => {
+  assert.match(section('Step 1'), /Use read-only commands until Step 5\. The one early write below is the only exception\./)
+  const mutating = /mkvpropedit|mkvmerge|removeFromClient|blocklist=|\b(rm|mv)\s|-X\s*(POST|PUT|DELETE|PATCH)|\bDELETE\b|pkill|docker (restart|stop|rm|start|up|compose|kill)|setPreferences/g
+  const ew = earlyWrite()
+  assert.deepEqual(ew.match(mutating), ['docker stop'])
+  assert.match(ew, /If the route is a Leak while qBittorrent runs, apply the standing stop rule/)
+  const leakDef = flat(section('Step 1')).match(/\*\*Leak:\*\*[^*]*/)
+  assert.ok(leakDef, 'Step 1 does not define Leak')
+  for (const f of ['`NetworkMode`', 'the family result is equal']) assert.ok(leakDef[0].includes(f), `the Leak definition does not name ${f}`)
+  assert.match(flat(section('Step 1')), /\*\*equal:\*\* the exit IP equals `wan_ip`/)
+  const rest = earlySteps().split(/\n\s*\n/).filter((p) => !p.includes(EARLY_WRITE)).join('\n\n')
+  assert.deepEqual(rest.match(mutating) ?? [], [])
 })
 
 const queueFixes = () => subsection(section('Step 5'), 'Queue fixes')
@@ -727,7 +751,7 @@ const act = () => section('When to act and when to ask')
 const flat = (s) => s.replace(/\s+/g, ' ')
 
 const DELETE_TAGS = ['replaced', 'rule-b', 'queue-removal', 'not-wanted', 'download-leftover',
-  'empty-folder', 'mp4-original', 'remux-temp', 'failed-replacement', 'housekeeping']
+  'empty-folder', 'mp4-original', 'remux-temp', 'failed-replacement', 'housekeeping', 'seed-expired']
 
 test('act rule: three conditions, recoverable defined, and the only question before the report', () => {
   const a = flat(act())
@@ -772,7 +796,7 @@ test('standing answers: the user\'s words name the class; date, class, and wordi
   assert.match(s7, /under the standing-answer rules/)
 })
 
-test('closed delete list: exactly the ten tags, and any other delete goes to the user', () => {
+test('closed delete list: exactly the eleven tags, and any other delete goes to the user', () => {
   const body = subsection(act(), 'The deletes this skill can do')
   assert.match(body, /^\| Tag \| Delete \| Ruled by \|$/m)
   const tags = body.split('\n').filter((l) => l.startsWith('| `')).map((l) => l.split('|')[1].trim().replace(/^`|`$/g, ''))
@@ -785,16 +809,25 @@ test('closed delete list: every Step 5 fix bullet that deletes, removes, rotates
   // Synonyms too: a new bullet that says "trash", "purge", or `rm` deletes just the same.
   const verbs = /\b(delete|remove|removeFromClient|rotate|recycle|trash|purge|wipe|unlink|drop|rm)\b/i
   const s5 = section('Step 5')
+  // The one named undo outside the list: the webhook restore takes back the
+  // notification it created. Only that exact clause, in only that bullet, is exempt.
+  const UNDO = 'delete the notification that this run created'
   let checked = 0
-  for (const t of ['Queue fixes', 'Library fixes', 'Housekeeping']) {
-    for (const b of bullets(subsection(s5, t))) {
+  for (const t of ['Stack fixes', 'Queue fixes', 'Library fixes', 'Housekeeping']) {
+    for (const raw of bullets(subsection(s5, t))) {
+      const b = raw.startsWith('**Webhook restore.**') ? raw.replace(UNDO, '') : raw
       if (!verbs.test(b)) continue
       checked++
       const used = [...b.matchAll(/`([a-z0-9-]+)`/g)].map((m) => m[1]).filter((x) => DELETE_TAGS.includes(x))
       assert.ok(used.length > 0, `${t}: a bullet deletes or removes with no tag from the closed list: ${b.slice(0, 100)}`)
     }
   }
-  assert.ok(checked >= 8, `only ${checked} delete bullets found; the scan is not seeing Step 5`)
+  assert.ok(checked >= 9, `only ${checked} delete bullets found; the scan is not seeing Step 5`)
+  assert.equal(s5.split(UNDO).length - 1, 1, 'the webhook undo clause is not stated exactly once in Step 5')
+  assert.ok(bullets(subsection(s5, 'Stack fixes')).some((b) => b.startsWith('**Webhook restore.**') && b.includes(UNDO)),
+    'the webhook undo clause is not in the Webhook restore bullet')
+  assert.match(flat(subsection(act(), 'The deletes this skill can do')),
+    /One undo is not on this list, because it deletes no user data: "Webhook restore" in "Stack fixes" can delete the notification that this run created, when its test fails\./)
   // A tag in parentheses is a delete label: it must be on the list.
   for (const m of s5.matchAll(/\(`([a-z0-9-]+)`\)/g)) assert.ok(DELETE_TAGS.includes(m[1]), `Step 5 uses the unlisted tag \`${m[1]}\``)
 })
@@ -973,7 +1006,10 @@ test('undo data: the record for each class, queue removals labeled a record, and
   assert.match(u, /Make no config backup by default/)
   const classes = u.split('\n').filter((l) => l.startsWith('| ') && !l.startsWith('| Class |') && !l.startsWith('|-')).map((l) => l.split('|')[1].trim())
   assert.deepEqual(classes, ['Flag or tag edit', 'Rename or move', 'Manual Import', 'Unmanaged add', 'Jellyfin match apply', 'Seerr reset',
-    'Orphans, broken sidecars, empty-folder files', 'Replacement', 'Queue removal', '`rule-b` delete', 'Standing answers'])
+    'Orphans, broken sidecars, empty-folder files', 'Replacement', 'Queue removal', '`rule-b` delete', '`seed-expired` removal',
+    'Compose or `.env` edit', 'Standing answers'])
+  assert.match(u, /\| `seed-expired` removal \|[^\n]*Label it a \*\*record\*\*, not undo data\./)
+  assert.match(u, /\| Compose or `\.env` edit \| Key name and old value, never a credential\. Also record it in memory\. \|/)
   assert.match(u, /\| `rule-b` delete \| Path, size, and the evidence\. Label it a \*\*record\*\*, not undo data\. \|/)
   assert.match(u, /\| Replacement \| Recycle-bin path, and the paths of both files \|/)
   assert.match(u, /\| Queue removal \|[^\n]*Label it a \*\*record\*\*, not undo data\./)
@@ -1049,7 +1085,7 @@ test('every tag on the closed delete list is used by a rule outside the list its
 
 test('Step 5 fix bullets take no hard-limit action: no restart, no re-encode, no monitoring turned on, no item removed or unmonitored', () => {
   assert.match(flat(hardLimits()), /^\s*Do these only after the user answers, and put each one under "Needs your decision"/)
-  assert.match(flat(hardLimits()), /There are only two exceptions: the two delete cases in "The only copy", and the API-key copy in "Money and credentials"/)
+  assert.match(flat(hardLimits()), /There are only these exceptions: the two delete cases in "The only copy", the API-key copy in "Money and credentials", the restarts and starts that "Restart any container" lists, and the one compose edit in "Outside the stack, and host-level changes"/)
   const s5 = section('Step 5')
   const fixes = ['Queue fixes', 'Library fixes', 'Housekeeping'].flatMap((t) => bullets(subsection(s5, t)))
   const banned = [/\brestart/i, /\bre-?encode/i, /\bturn on monitoring|\bset (it )?monitored|\bmonitor (it|the item)\b/i,
@@ -1057,11 +1093,11 @@ test('Step 5 fix bullets take no hard-limit action: no restart, no re-encode, no
   for (const b of fixes) for (const re of banned) assert.doesNotMatch(b, re, b.slice(0, 120))
 })
 
-test('Step 5 subsections come in the order the step states: queue fixes, then library fixes, then housekeeping', () => {
+test('Step 5 subsections come in the order the step states: stack fixes, queue fixes, library fixes, then housekeeping', () => {
   const s5 = section('Step 5')
-  assert.match(s5, /Do the queue fixes first, then the library fixes, then the housekeeping/)
+  assert.match(s5, /Do the stack fixes first, then the queue fixes, then the library fixes, then the housekeeping/)
   const order = [...s5.matchAll(/^### (.+)$/gm)].map((m) => m[1].trim())
-  const pos = ['Queue fixes', 'Library fixes', 'Housekeeping'].map((h) => order.indexOf(h))
+  const pos = ['Stack fixes', 'Queue fixes', 'Library fixes', 'Housekeeping'].map((h) => order.indexOf(h))
   assert.ok(pos.every((p) => p >= 0), `Step 5 headings: ${order.join(', ')}`)
   assert.deepEqual([...pos].sort((a, b) => a - b), pos, `Step 5 headings out of order: ${order.join(', ')}`)
 })
@@ -1111,3 +1147,1326 @@ test('a `rule-b` delete goes to the recycle bin or leaves a record (path, size, 
 test('the housekeeping reproduce test runs only helper scripts that are read-only', () => {
   assert.match(flat(subsection(section('Step 5'), 'Housekeeping')), /read-only|only (a|the) read helper|dry[- ]run/i)
 })
+
+// --- Stack health: the VPN, seeding, usenet first, indexers, and helpers ------
+//
+// Each test below pins one rule of the stack health checks and the stack fixes.
+// A pass proves only that the text states the rule. It does not prove that
+// `tunnel_up`, `forwarded_port`, `current_network_interface`, the NetworkMode
+// format, or the Gluetun updater exist on the running versions.
+
+const STACK_CHECKS = ['VPN leak', 'VPN tunnel', 'VPN port', 'Seed lifecycle', 'Stalled torrents', 'Usenet first', 'Usenet servers',
+  'Indexers', 'Subtitle providers', 'Searches and imports', 'Helper jobs', 'Disk and containers']
+
+const stackHealth = () => subsection(section('Step 4'), 'Stack health')
+function stackHealthRows() {
+  const rows = {}
+  for (const line of stackHealth().split('\n')) {
+    if (!line.startsWith('| ') || line.startsWith('| Check |')) continue
+    const cells = line.split('|').slice(1, -1).map((c) => c.trim())
+    assert.equal(cells.length, 4, `a Stack health row has ${cells.length} cells: ${line.slice(0, 80)}`)
+    assert.ok(!(cells[0] in rows), `${cells[0]} has two rows in Stack health`)
+    rows[cells[0]] = { pass: cells[1], fault: cells[2], cannot: cells[3] }
+  }
+  return rows
+}
+const stackFixes = () => subsection(section('Step 5'), 'Stack fixes')
+const stackFix = (title) => {
+  const b = bullets(stackFixes()).find((x) => x.startsWith(`**${title}`))
+  assert.ok(b, `no "${title}" bullet in Stack fixes`)
+  return b
+}
+// Raw text of one top-level bullet, nested lines kept, for order and count checks.
+const rawBullet = (body, title) => {
+  const b = body.split(/^- /m).find((x) => x.startsWith(`**${title}`))
+  assert.ok(b, `no "${title}" bullet`)
+  return b
+}
+const inOrder = (text, parts, what) => {
+  let at = -1
+  for (const p of parts) {
+    const i = text.indexOf(p, at + 1)
+    assert.ok(i > at, `"${p}" is missing or out of order in ${what}`)
+    at = i
+  }
+}
+
+test('stack table: Gluetun, the queue cleaner, and the remux tool have rows; the body uses role names only', () => {
+  const rows = stackRows()
+  assert.match(rows.Gluetun.job, /VPN tunnel for qBittorrent/)
+  assert.match(rows.qBittorrent.use, /`torrents\/delete` with `deleteFiles=true`/)
+  for (const app of ['Cleanuparr', 'Muxarr']) {
+    assert.equal(skill.split(app).length - 1, 1, `${app} is named outside its stack row`)
+  }
+  assert.match(skill, /the queue cleaner/)
+  assert.match(skill, /the remux-on-import tool/)
+})
+
+test('description names Gluetun and the stack health areas, under the limit', () => {
+  const d = frontmatter(skill).description
+  assert.match(d, /Gluetun VPN tunnel/)
+  assert.match(d, /torrent seeding and cleanup/)
+  assert.match(d, /usenet-first settings/)
+  assert.match(d, /indexer and provider health in Prowlarr, SABnzbd, and Bazarr/)
+  assert.ok(d.length <= 1024, `description is ${d.length} characters`)
+})
+
+test('target state: VPN, usenet first, seed then remove, and working indexers and providers', () => {
+  const t = flat(section('The target state'))
+  assert.match(t, /\*\*VPN\.\*\* All torrent traffic goes through the Gluetun tunnel\. If the tunnel is down, no torrent traffic flows\./)
+  assert.match(t, /\*\*Usenet first\.\*\*/)
+  assert.match(t, /\*\*Seed, then remove\.\*\* A complete torrent seeds until its seed limit/)
+  assert.match(t, /\*\*Indexers and providers work\.\*\* An expired account or a rejected login goes to the user first/)
+})
+
+test('scope: each scope includes the stack health checks, and no health argument exists', () => {
+  const scope = section('Scope')
+  assert.match(scope, /Each scope includes the stack health checks/)
+  assert.doesNotMatch(scope, /^- `health`/m)
+  assert.doesNotMatch(frontmatter(skill).description, /'health'/)
+})
+
+test('leak check: it runs before every other host read, and reads exit_ip only inside the current Gluetun namespace', () => {
+  const s1 = flat(section('Step 1'))
+  assert.match(s1, /\*\*The leak check\.\*\* Do it as soon as you know how to reach the host, before every other read on the host/)
+  assert.match(s1, /Read the `NetworkMode` of qBittorrent \(`docker inspect --format '\{\{\.HostConfig\.NetworkMode\}\}'`\) and the ID of the current Gluetun container \(`docker inspect --format '\{\{\.Id\}\}'`\)/)
+  assert.match(s1, /Read the exit IP in each IP family that counts, inside Gluetun \(`docker exec`\)\. Read it only when `NetworkMode` is `container:<current Gluetun ID>`\. An IP family that does not count is not read and not judged/)
+  assert.match(s1, /Read `wan_ip` in IPv4 and in IPv6: the public IP of the host, from the recorded IP-echo services, outside the tunnel/)
+  assert.match(s1, /the route through Gluetun|routes through the network namespace of Gluetun/)
+})
+
+test('the one early write: the exact triggers, the route-on-record condition, and the marker', () => {
+  const ew = flat(earlyWrite())
+  assert.match(ew, /stop the qBittorrent container at once \(`docker stop`\)/)
+  const s1 = flat(section('Step 1'))
+  assert.match(s1, /\*\*Leak:\*\* `NetworkMode` is `host`, `bridge`, `default`, a named network, or `container:<ID>` of a running container that is not the current Gluetun\. Or the family result is equal in any IP family that counts/)
+  assert.match(s1, /The `NetworkMode` part applies only when memory records that qBittorrent routes through the network namespace of Gluetun\. If that is not on record, it is a missing fact for the Step 1 question/)
+  assert.match(ew, /If the route is a Leak while qBittorrent runs, apply the standing stop rule of "Stack fixes" now/)
+  assert.match(ew, /write the marker `qbittorrent-stopped-by-audit` to the run folder/)
+  assert.match(ew, /This is the only write before Step 5\. Start qBittorrent again only in Step 5, after the VPN checks pass/)
+})
+
+test('leak check: a gone Gluetun container and a failed read are cannot evaluate, with no stop and every torrent action held', () => {
+  const s1 = flat(section('Step 1'))
+  assert.match(s1, /If `NetworkMode` is `container:<ID>` of a container that no longer exists, or of a stopped container that is not Gluetun, qBittorrent is offline\. That is not a Leak, and the result is cannot evaluate\. Do not stop qBittorrent\. If qBittorrent runs, the VPN ladder reattaches it in Step 5\. If it is stopped and no open marker exists, report it\. The audit does not start it/)
+  assert.match(s1, /If the leak check cannot be evaluated, do not stop qBittorrent\. Hold the torrent actions as "Stack fixes" says, and put the item first in the report/)
+  assert.match(flat(stackFixes()), /If the leak check gave cannot evaluate, hold the queue and seed torrent actions until the qBittorrent-side check passes\. Put the item first in the report\. The hold does not stop qBittorrent, and it does not block the VPN ladder/)
+})
+
+test('the qbittorrent-stopped-by-audit marker: written on each stop, closed with a start time, and in the report', () => {
+  const marker = '`qbittorrent-stopped-by-audit`'
+  assert.match(flat(section('Step 1')), /Write no file before Step 5, except the marker of the one early write/)
+  assert.match(stackFix('Start qBittorrent safely.'), /If the qBittorrent-side check passes, keep qBittorrent running, and write the start time into the marker\. The outcome is "started"/)
+  const earlier = stackFix('qBittorrent stopped by an earlier audit.')
+  assert.ok(earlier.includes(`${marker} marker with no start time (an open marker). A marker that holds a start time no longer counts`))
+  assert.match(earlier, /If qBittorrent is stopped, first read its start time/)
+  assert.match(earlier, /Otherwise, do the Gluetun-side check\. If it passes, run "Start qBittorrent safely"\. If it fails, use the VPN ladder/)
+  assert.doesNotMatch(earlier, /docker start/, 'the marker bullet starts qBittorrent itself')
+  assert.ok(stackFix('VPN ladder.').includes(`stop qBittorrent (\`docker stop\`), and write the ${marker} marker`))
+  assert.ok(hardLimit('Restart any container.').includes(`The start of a qBittorrent that has the ${marker} marker, only through the "Start qBittorrent safely" procedure`))
+  assert.match(flat(section('Step 7')), /qBittorrent is still stopped by the audit, and why/)
+})
+
+test('Stack health table: exact header, exactly the twelve checks, four non-empty cells, and what each pass proves', () => {
+  assert.match(stackHealth(), /^\| Check \| Pass \| Fault \| Cannot evaluate \|$/m)
+  const rows = stackHealthRows()
+  assert.deepEqual(Object.keys(rows), STACK_CHECKS)
+  for (const [name, r] of Object.entries(rows)) {
+    for (const [col, v] of Object.entries(r)) {
+      assert.ok(v.length > 0, `${name}: empty ${col} cell`)
+      assert.doesNotMatch(v, /^unchanged\.?$/i, `${name}: the ${col} cell says nothing`)
+    }
+    assert.match(r.pass, /Proves: /, `${name}: the Pass cell does not say what a pass proves`)
+  }
+  assert.ok(!('VPN servers' in rows), 'the VPN servers row was cut')
+})
+
+test('Stack health rules: fault wins, cannot evaluate is never a pass, outcomes not runs, and qBittorrent rows after the early write', () => {
+  const r = flat(stackHealth())
+  assert.match(r, /Each check gives one result: pass, fault, or cannot evaluate/)
+  assert.match(r, /If a row matches both Pass and Fault, the result is fault/)
+  assert.match(r, /Cannot evaluate is reported, with the reason\. It is never counted as a pass/)
+  assert.match(flat(section('Step 7')), /Cannot evaluate is never counted as a pass/)
+  assert.match(r, /Each row judges an outcome\. Only the Helper jobs row judges if a helper ran/)
+  assert.match(r, /After the early write, each row that reads qBittorrent \(VPN tunnel, VPN port, Seed lifecycle, Stalled torrents\) is cannot evaluate\. Step 6 checks these rows again when qBittorrent runs again\. Cannot evaluate stays only if qBittorrent does not come back/)
+})
+
+test('every backticked field in a Stack health row is read in Step 1 or Step 3 (no verdict on an unread input)', () => {
+  const VALUES = new Set(['connected', 'firewalled', 'disconnected'])
+  const reads = section('Step 1') + section('Step 3')
+  let seen = 0
+  for (const [name, r] of Object.entries(stackHealthRows())) {
+    for (const cell of [r.pass, r.fault, r.cannot]) {
+      for (const m of cell.matchAll(/`([A-Za-z][A-Za-z_]*)`/g)) {
+        if (VALUES.has(m[1])) continue
+        seen++
+        assert.ok(reads.includes(`\`${m[1]}\``), `${name} uses \`${m[1]}\`, which Step 1 and Step 3 never read`)
+      }
+    }
+  }
+  assert.ok(seen >= 20, `only ${seen} fields found; the scan is not seeing the table`)
+  for (const f of ['wan_ip', 'NetworkMode']) assert.ok(section('Step 1').includes(`\`${f}\``), `Step 1 does not read \`${f}\``)
+  assert.match(section('Step 1'), /Read the exit IP in each IP family that counts/)
+})
+
+test('VPN leak row: an absent exit_ip is not a leak, and what the pass does not prove includes the kill switch', () => {
+  const r = stackHealthRows()['VPN leak']
+  assert.match(r.pass, /^The route is not a Leak, and no IP family that counts is unknown, as Step 1 defines them\./)
+  assert.match(flat(section('Step 1')), /Safe is stricter than no Leak: unknown and no route are not a Leak, but only Safe lets qBittorrent start/)
+  assert.match(r.pass, /Does not prove: that no leak occurred before, that DNS does not leak, that the kill switch holds when the tunnel drops, or anything about an IP family that does not count/)
+  assert.match(r.fault, /The route is a Leak\. The early write applies the standing stop rule/)
+  assert.match(r.cannot, /`NetworkMode` points at a container that no longer exists/)
+})
+
+test('VPN tunnel row: Docker healthy proves nothing; the repeated server failure after the ladder recommends a region change', () => {
+  const r = stackHealthRows()['VPN tunnel']
+  assert.match(r.pass, /^The Gluetun-side check and the qBittorrent-side check in "Stack fixes" pass \(the second reads from inside qBittorrent\), and `current_network_interface` is the tunnel interface/)
+  assert.match(r.fault, /^A check is a fault, or `current_network_interface` is not the tunnel interface/)
+  assert.match(r.cannot, /^A value cannot be read, or a check is cannot evaluate, and no condition is a fault/)
+  assert.match(r.pass, /Docker "healthy" proves nothing/)
+  assert.match(r.fault, /If the VPN ladder in "Stack fixes" fails, and the ladder shows the same failure in the Gluetun log for each server tried, recommend a region change under "Needs your decision"/)
+})
+
+test('VPN port row: forwarded = listen and connected; firewalled is a fault; dht_nodes stays in the client-fault rule', () => {
+  const r = stackHealthRows()['VPN port']
+  assert.match(r.pass, /`forwarded_port` equals `listen_port`, and `connection_status` is `connected`/)
+  assert.match(r.fault, /`firewalled`/)
+  assert.doesNotMatch(Object.values(r).join(' '), /dht_nodes/)
+  assert.match(clientFaultRule(), /`dht_nodes` is 0/)
+  assert.match(flat(stackHealth()), /If memory records no port forwarding, leave out the VPN port row, and give the reason/)
+})
+
+test('Seed lifecycle row judges the outcome only: past the effective limit (1 day past a time limit, or at a ratio limit)', () => {
+  const r = stackHealthRows()['Seed lifecycle']
+  assert.match(r.pass, /no imported, complete torrent is past its effective limit under the seed-limit rules in "Stack fixes"/)
+  assert.match(r.pass, /The effective limit is the limit of the torrent \(`seeding_time_limit`, `ratio_limit`\), else the global one/)
+  assert.match(r.fault, /more than 1 day past its effective time limit \(by `seeding_time`\), or its `ratio` is at least its effective ratio limit/)
+  assert.doesNotMatch(r.pass, /\bran\b|cleanup|cleaner/i)
+  assert.match(r.fault, /If no seed limit is set, report it as a decision for the user/)
+})
+
+test('Stalled torrents row applies only with no queue cleaner, and needs a recorded age limit', () => {
+  const r = stackHealthRows()['Stalled torrents']
+  assert.match(r.fault, /recorded age limit/)
+  assert.match(r.fault, /If no age limit is on record, report the torrent/)
+  assert.match(flat(stackHealth()), /If memory records a queue cleaner, leave out the Stalled torrents row, with the reason "covered by Helper jobs"/)
+  const stalled = queueFix('Stalled.')
+  assert.match(stalled, /Apply the client-fault rule/)
+  assert.match(stalled, /Stalled torrents row of "Stack health" is a fault for the incomplete torrent \(`progress` < 1\), remove and block it \(`queue-removal`\)/)
+})
+
+test('Usenet first row: untagged default profile only, bypass fields printed, and what it does not prove', () => {
+  const r = stackHealthRows()['Usenet first']
+  assert.match(r.pass, /In the untagged default delay profile, `preferredProtocol` is usenet and `torrentDelay` is more than 0/)
+  assert.match(r.pass, /`autoRedownloadFailed` is on/)
+  assert.match(r.pass, /The row prints `bypassIfHighestQuality` and the custom-format-score bypass/)
+  assert.match(r.pass, /Does not prove: that a release that meets a bypass condition waits for usenet/)
+  assert.match(flat(stackHealth()), /A Usenet first fault is a fault in "Stack health", and it goes under "Needs your decision" with the recommended value, unless memory records the target value\. List the tagged delay profiles as information only/)
+})
+
+test('Usenet servers row is written out in full', () => {
+  const r = stackHealthRows()['Usenet servers']
+  assert.match(r.pass, /No active server \(`serveractive`\) has a `servererror`, and no warning `text` names a server/)
+  assert.match(r.fault, /Classify it under "Classify a service failure"/)
+  assert.match(r.cannot, /The status read fails/)
+})
+
+test('Indexers and Subtitle providers: a pass is every failure classed as Limit; a fault is any other class', () => {
+  const rows = stackHealthRows()
+  for (const name of ['Indexers', 'Subtitle providers']) {
+    assert.match(rows[name].pass, /classifies as Limit, with its reset time/, `${name} Pass`)
+    assert.match(rows[name].fault, /^A failure classifies as Outage, Account, Local, or Unknown\.$/, `${name} Fault`)
+  }
+})
+
+test('Helper jobs row: "ran" means within 2 times the recorded interval; no interval is cannot evaluate; no search job goes to the user', () => {
+  const r = stackHealthRows()['Helper jobs']
+  assert.match(r.pass, /each ran within 2 times their recorded interval/)
+  assert.match(r.cannot, /no interval is on record for a helper/)
+  assert.match(r.fault, /If no scheduled search job is on record, or it failed its last cycle, the item goes under "Needs your decision"/)
+})
+
+test('Step 3 reads the stack inputs, prints only filtered Gluetun log lines, and never prints a notification URL', () => {
+  const s3 = flat(section('Step 3'))
+  assert.match(s3, /Print only the lines that match error, warning, retry, or port-forward patterns, and never the settings block/)
+  assert.match(s3, /The compose file, the `\.env` file, and a full `docker inspect` hold the VPN login/)
+  assert.match(s3, /Print only the name and the kind of each one, and if it points at the remux-on-import tool\. Never print the URL or the fields/)
+  assert.match(s3, /The count of monitored, released items with no file: the total count of `wanted\/missing`, and no item list/)
+  for (const f of ['`tunnel_up`', '`forwarded_port`', '`current_network_interface`', '`listen_port`', '`max_seeding_time`', '`max_ratio`',
+    '`seeding_time`', '`downloadFailed`', '`autoRedownloadFailed`', '`ExitCode`', '`RestartCount`']) {
+    assert.ok(s3.includes(f), `Step 3 does not read ${f}`)
+  }
+})
+
+test('failure classes: the evidence for each, Unknown is a fault, an outage moves up after 2 audits, and apikey values are removed', () => {
+  const c = flat(subsection(section('Step 4'), 'Classify a service failure'))
+  assert.match(c, /\*\*Limit:\*\* the message of the app says that a query or grab limit was reached, or that a provider is throttled, with a reset time\. This is no fault/)
+  assert.match(c, /\*\*Account:\*\* the message names a login, an API key, an account, or a subscription, or the HTTP status is 401\. It goes first in "Needs your decision"/)
+  assert.match(c, /\*\*Outage:\*\* timeouts, 5xx errors, DNS errors, or a bare 403 on one service while the others work/)
+  assert.match(c, /If it persists across 2 audits, put it under "Needs your decision"/)
+  assert.match(c, /\*\*Local:\*\* every service fails at once/)
+  assert.match(c, /\*\*Unknown:\*\* any other failure\. It is a fault\. Report it with the exact error, under the redaction rule in Step 1/)
+  // The redaction rule moved to Step 1, so that it covers every printed error.
+  assert.doesNotMatch(c, /`apikey=`/)
+  const s1 = flat(section('Step 1'))
+  assert.match(s1, /Before you print an error text, in any step, remove each key, each `apikey=` value, and each query string from it\. This rule covers every printed error, the webhook test failure included/)
+  assert.match(stackFix('Webhook restore.'), /report it under the redaction rule in Step 1/)
+})
+
+test('client-fault rule: the stack fixes come first, in front of the unchanged hold phrases', () => {
+  const rule = clientFaultRule()
+  const fix = rule.toLowerCase().indexOf('fix the client through the stack fixes first')
+  assert.ok(fix >= 0, 'the rule does not send the client to the stack fixes first')
+  assert.ok(fix < rule.indexOf('report the client fault and do not remove or blocklist these torrents while it holds'), 'the stack-fix phrase is not in front of the torrent hold')
+  assert.ok(fix < rule.indexOf('report it, and do not remove or blocklist failed SABnzbd jobs while it holds'), 'the stack-fix phrase is not in front of the SABnzbd hold')
+})
+
+test('hard limits: VPN provider, kill switch, and region changes go to the user', () => {
+  const vpn = hardLimit('VPN provider, region, and kill switch.')
+  assert.match(vpn, /A change of VPN provider/)
+  assert.match(vpn, /Any change that turns off the firewall or the kill switch of Gluetun/)
+  assert.match(vpn, /A change of VPN region/)
+  assert.match(stackFix('Port or encryption-preset probe.'), /A candidate never changes the region/)
+})
+
+test('restart and start exceptions are one closed list of five, all in "Stack fixes"', () => {
+  const raw = rawBullet(hardLimits(), 'Restart any container.')
+  const b = flat(raw)
+  assert.match(b, /Also start no stopped container/)
+  assert.match(b, /The exceptions are all in "Stack fixes", and this is the full list/)
+  const items = raw.match(/^\s+- .+$/gm) ?? []
+  assert.equal(items.length, 5, `the restart and start list has ${items.length} items, not 5`)
+  for (const re of [/The Gluetun restart in the VPN ladder, and the Gluetun recreate in the port or preset probe/, /The "Start qBittorrent safely" procedure \(start, restart, or recreate of qBittorrent\), called from the VPN ladder, the probe, the Leak fix, or the marker fix/,
+    /One starvation restart of each app in a run, through the app's own API/, /The start of a qBittorrent that has the `qbittorrent-stopped-by-audit` marker, only through the "Start qBittorrent safely" procedure/,
+    /The start of Gluetun inside the VPN ladder, only when its `ExitCode` is not 0, 137, or 143/]) assert.match(b, re)
+  assert.match(stackFix('Report only.'), /Start no stopped container other than the starts that "Restart any container" lists/)
+})
+
+test('the ExitCode exception: Gluetun starts only after a crash, never after a stop or an out-of-memory kill', () => {
+  const ladder = stackFix('VPN ladder.')
+  assert.match(ladder, /If Gluetun is stopped, read its `ExitCode` \(`docker inspect --format '\{\{\.State\.ExitCode\}\}'`\)\. If the code is not 0, 137, or 143, Gluetun crashed: start it \(`docker start`\)/)
+  assert.match(ladder, /For these three codes, do not start Gluetun\. Put it under "Needs your decision", and end the ladder here\. Keep qBittorrent stopped and the marker open\. No later step starts or restarts that Gluetun/)
+  assert.ok(section('Step 3').includes('`ExitCode`'), 'Step 3 does not read `ExitCode`')
+})
+
+test('VPN ladder: qBittorrent stops first, then refresh in the running container, restart, the Gluetun-side check, a gated reattach, and the leak check', () => {
+  const raw = rawBullet(stackFixes(), 'VPN ladder.')
+  inOrder(raw, ['stop qBittorrent (`docker stop`)', 'Refresh the server list with the updater inside the running Gluetun container (`docker exec`)',
+    'Restart Gluetun (`docker restart`)', 'Wait for the tunnel', 'Then do the Gluetun-side check', 'Only if step 5 passed, reattach qBittorrent: run "Start qBittorrent safely"', 'Judge the result'], 'the VPN ladder')
+  const b = flat(raw)
+  assert.match(b, /Never `docker run` an image/)
+  assert.match(b, /If memory records no refresh command, skip this step, and record cannot evaluate for it/)
+  // The ladder no longer picks a qBittorrent start of its own: the procedure owns it.
+  assert.doesNotMatch(b, /kept its container ID|on qBittorrent|<qbittorrent service>/)
+  assert.match(b, /If the ladder fails, qBittorrent stays stopped, or step c of "Start qBittorrent safely" stopped it again \(`docker stop`\), and the marker stays open: report it/)
+  assert.match(b, /Steps 2 to 4 run only while the Gluetun-side check still fails\. Once the ladder starts, steps 5 to 7 always run, in order, unless step 2 ends the ladder/)
+  assert.match(b, /The ladder fails only when step 5 fails, or when step c of the procedure finds a fault\. It never fails on `current_network_interface` alone\. If step c is cannot evaluate, the ladder does not fail: the outcome is "stopped again"/)
+  const checks = flat(stackFixes())
+  assert.match(checks, /\*\*The Gluetun-side check:\*\* `tunnel_up` is true, and fresh reads inside Gluetun meet Safe in each IP family that counts\. The `NetworkMode` part of Safe and of Unproven does not apply\. If Gluetun is stopped, or `tunnel_up` is false, the check is a fault, even when a read is unknown\. It can run while qBittorrent is stopped/)
+  assert.match(checks, /\*\*The qBittorrent-side check:\*\* a fresh `NetworkMode` read and fresh reads inside qBittorrent, in each IP family that counts, show that the route of qBittorrent is Safe/)
+})
+
+test('the leak case starts the ladder; the Leak and marker bullets start qBittorrent only through the procedure, after the Gluetun-side check', () => {
+  assert.match(flat(stackFix('VPN ladder.')), /Use it when the VPN leak row is a fault, the VPN tunnel row is a fault \(except "Interface only"\), or Gluetun is stopped/)
+  assert.match(stackFix('Leak.'), /The VPN leak fault starts the VPN ladder\. qBittorrent starts again only through "Start qBittorrent safely", from ladder step 6/)
+  const marker = stackFix('qBittorrent stopped by an earlier audit.')
+  assert.match(marker, /do the Gluetun-side check\. If it passes, run "Start qBittorrent safely"/)
+  for (const t of ['Leak.', 'qBittorrent stopped by an earlier audit.']) {
+    const b = stackFix(t)
+    assert.doesNotMatch(b, /the tunnel check/, `${t} still needs the tunnel check, which reads the stopped qBittorrent`)
+    // A caller states none of the procedure's steps.
+    assert.doesNotMatch(b, /docker (start|restart)|up -d|read `current_network_interface`/, `${t} repeats a step of the procedure`)
+  }
+})
+
+test('port or preset probe: after the ladder fails, listed candidates only, a single-line edit, read-back, and restore on failure', () => {
+  const raw = rawBullet(stackFixes(), 'Port or encryption-preset probe.')
+  const b = flat(raw)
+  assert.match(b, /This is the only compose or `\.env` edit of this skill/)
+  assert.match(b, /The VPN ladder ran steps 2 to 4 in this run, and the Gluetun-side check in step 5 was still a fault\. Cannot evaluate never starts the probe\. Never probe when the ladder ended at step 2 or failed only at the qBittorrent-side check/)
+  assert.match(b, /Memory or the vault lists candidate values for the key\. Try at most 2 candidates in a run\. If no candidates are listed, report it, and make no probe/)
+  assert.match(b, /The candidate stays inside the same provider/)
+  assert.match(b, /Its name does not match `PASS`, `SECRET`, `TOKEN`, `KEY`, `AUTH`, or `CREDENTIAL`, in any case/)
+  assert.match(b, /The key matches exactly one line in the file\. Count with `grep -c`: it prints only the count, never the line/)
+  assert.match(b, /Change only the value on that one line\. Never read out or print the credentials\. Make no copy of the file/)
+  assert.match(b, /the match count is still 1, and that the line count of the file did not change/)
+  assert.match(b, /Read that one key back from the running Gluetun container by its name\. The Gluetun-side check counts only after the new value shows/)
+  assert.match(b, /If the Gluetun-side check passes, the candidate succeeded: keep it, try no more candidates, and do not write the original value back\. Record in the run folder that the probe ended with a passing candidate\. Then, because the check passed, reattach qBittorrent: run "Start qBittorrent safely"\. Report its outcome \("started", "stopped again", or "not started"\) separately, as ladder step 7 does/)
+  assert.match(b, /When this run has no candidate left to try \(every listed candidate was tried, or 2 were tried in this run\), and each one failed the Gluetun-side check, write the original value back\. Then recreate Gluetun the same way, keep the marker open, record in the run folder that the probe ended with no passing candidate, and report it/)
+  assert.match(b, /Record the original value in the run folder and in memory before step 2 writes the edit, and in the report at the end/)
+  inOrder(raw, ['Keep qBittorrent stopped', 'Change only the value', 'match count is still 1', '--pull never <gluetun service>', 'Read that one key back',
+    'Wait for the tunnel as ladder step 5 says', 'Then do the Gluetun-side check', 'reattach qBittorrent: run "Start qBittorrent safely"', 'When this run has no candidate left to try', 'Record the original value'], 'the probe steps')
+})
+
+test('every recreate uses --no-deps --pull never; the skill pulls no image; each compose edit is recorded in memory', () => {
+  const ups = [...skill.matchAll(/up (?:-d|--no-start)([^`\n]*)/g)].map((m) => m[1])
+  // Two recreates exist: qBittorrent (stopped, inside "Start qBittorrent safely") and Gluetun (the probe).
+  assert.equal(ups.length, 2, `${ups.length} recreate commands found, not 2`)
+  // No recreate of qBittorrent can leave it running: the only form is `up --no-start`.
+  const qbt = [...skill.matchAll(/up (-d|--no-start)[^`\n]*<qbittorrent service>/g)].map((m) => m[1])
+  assert.deepEqual(qbt, ['--no-start'])
+  assert.match(skill, /If compose cannot recreate it stopped, do not recreate it: keep qBittorrent stopped, keep the marker open/)
+  for (const u of ups) assert.match(u, /^ --no-deps --pull never </, `a recreate does not use --no-deps --pull never:${u}`)
+  assert.doesNotMatch(skill, /docker pull|--pull (always|missing)/)
+  const out = hardLimit('Outside the stack, and host-level changes.')
+  assert.match(out, /Image updates belong to update-homelab: this skill pulls no image and changes no image tag\. Its only compose edit is the VPN port or preset under "Stack fixes"/)
+  assert.match(out, /Each container recreate in this skill uses `--no-deps --pull never <service>`/)
+  assert.match(out, /Record each compose or `\.env` edit in memory, so that the next update-homelab baseline knows about it/)
+  assert.match(section('Step 7'), /each compose or `\.env` edit with its old value/)
+})
+
+test('port mismatch: only after the Gluetun-side and qBittorrent-side checks pass, the recorded mechanism first, and one "Left as is" line', () => {
+  const b = stackFix('Port mismatch.')
+  assert.match(b, /Do this only after the Gluetun-side check and the qBittorrent-side check pass/)
+  assert.match(b, /If memory records a port-forward mechanism, report its failure first/)
+  assert.match(b, /only when no mechanism exists, or when it failed\. Record the old value\. Read `connection_status` again after the write/)
+  assert.match(b, /add one "Left as is" line that recommends the port-forward up-command of Gluetun\. Do not repeat it as a decision item in each run/)
+})
+
+test('seed lifecycle fix: `seed-expired`, the library-file confirmation, both removal paths, and the report reason', () => {
+  const b = stackFix('Seed lifecycle.')
+  assert.match(b, /Remove each imported, complete torrent that is past its effective limit under these seed-limit rules \(`seed-expired`\)/)
+  assert.match(b, /First make sure that every video file of the torrent is safe/)
+  assert.match(b, /Each video file has an import record with the download ID of the torrent/)
+  assert.match(b, /Each video file has a library copy at the imported path, outside the save path of the torrent/)
+  assert.match(b, /The size of each copy is the same\. If the remux-on-import tool changed the file after the import, the ffprobe duration agrees within 1 s instead/)
+  assert.match(b, /If a video file of the torrent has no proven copy, skip the torrent and report it/)
+  assert.match(b, /If another torrent in qBittorrent has the same content path \(cross-seed\), skip the torrent and report it/)
+  assert.ok(section('Step 3').includes('`content_path`'), 'Step 3 does not read `content_path`')
+  assert.match(b, /With a queue row, remove the torrent through the Sonarr or Radarr queue \(`removeFromClient=true`, `blocklist=false`\)/)
+  assert.match(b, /With no queue row, use qBittorrent `torrents\/delete` with `deleteFiles=true`/)
+  assert.match(b, /The report says "the cleanup failed" or "the cleanup does not cover this torrent"/)
+  assert.match(b, /If no seed limit is set, report it as a decision for the user/)
+  assert.match(flat(queueFixes()), /"Seed lifecycle" in "Stack fixes" removes such a torrent only after its seed limit/)
+})
+
+test('usenet first fix: recorded-only write-back, untagged default profile only, and the answer becomes the recorded value', () => {
+  const b = stackFix('Usenet first.')
+  assert.match(b, /Check only the untagged default delay profile/)
+  assert.match(b, /If memory records the target value, write it back\. Give the old and the new value in the report/)
+  assert.match(b, /If memory records no value, put the fault under "Needs your decision" with the recommended value/)
+  assert.match(b, /The answer of the user becomes the recorded value: record it in memory/)
+  assert.match(section('Step 7'), /each answer that becomes a recorded value/)
+})
+
+test('starvation: one restart per app per run through the app API; item-scoped searches only, one at a time', () => {
+  const b = stackFix('Starvation.')
+  assert.match(b, /Restart each app at most one time in a run, through its own `system\/restart` API, not through Docker/)
+  assert.match(b, /queue again only item-scoped searches, with explicit episode or movie IDs/)
+  assert.match(b, /Queue them one at a time, each after the last one finishes/)
+  assert.match(b, /Never queue a backlog-wide missing or cutoff search again: the scheduled search job owns those/)
+  assert.match(b, /If starvation comes back in the same run, report it, and name the class of the indexers behind the slow searches/)
+})
+
+test('webhook restore: a recorded config with no key, a live tool, a test call, and the rollback of a failed create', () => {
+  const b = stackFix('Webhook restore.')
+  assert.match(b, /restore it only when all of these are true: - Memory records its config\. - The recorded config holds no key and no secret URL\. - The container of the tool runs and answers\./)
+  assert.match(b, /Read the key live from the source app, under "Money and credentials"/)
+  assert.match(b, /After the create, call the notification test endpoint of the app\. If the test fails, delete the notification that this run created, and report it/)
+  assert.match(flat(section('Step 1')), /The recorded config holds no key and no secret URL/)
+})
+
+test('missing items: a read-only count, no sweep, and "Needs your decision" when no scheduled search job runs', () => {
+  const b = stackFix('Scheduled search job.')
+  assert.match(b, /If no scheduled search job is on record, or it failed its last cycle, put it under "Needs your decision", with a recommendation to set one up/)
+  assert.match(b, /Give the count of monitored, released items with no file/)
+  assert.match(b, /Never start a missing-items search instead/)
+  assert.match(stackFix('Report only.'), /Never rerun a failed helper job/)
+  assert.match(flat(section('Step 7')), /Give the count of monitored, released items with no file/)
+})
+
+test('Step 6: stack checks again; qBittorrent starts only through the "Start qBittorrent safely" procedure', () => {
+  const s6 = flat(section('Step 6'))
+  assert.match(s6, /After the stack fixes, do each Stack health check again that was a fault, and check again each setting that you changed\. qBittorrent starts only through "Start qBittorrent safely" in "Stack fixes"/)
+  assert.match(s6, /After the early write, do the checks of the rows that read qBittorrent again when qBittorrent runs again/)
+})
+
+test('Step 7: a Stack health list first, one line per check, and the stop and leak lines before the result', () => {
+  const s7 = flat(section('Step 7'))
+  assert.match(s7, /Then give four short lists/)
+  assert.match(s7, /\*\*Stack health:\*\* one line per check, with its result: pass, fault and the action, or cannot evaluate and the reason/)
+  inOrder(s7, ['qBittorrent is still stopped by the audit', 'The leak check gave cannot evaluate', 'Then give the result in one sentence', '**Stack health:**', '**Fixed:**'], 'Step 7')
+  assert.match(s7, /Account failures go first/)
+})
+
+test('pitfalls: Gluetun healthy with no tunnel, an offline qBittorrent is not a leak, the hidden indexer cause, restart vs recreate', () => {
+  const p = flat(section('Known pitfalls'))
+  assert.match(p, /Gluetun can show "healthy" in Docker when the tunnel is down/)
+  assert.match(p, /attached to a Gluetun container that no longer exists is offline\. That is not a leak/)
+  assert.match(p, /"Indexer unavailable due to failures" hides the cause\. A local query cap gives the same message as an outage/)
+  assert.match(p, /`docker restart` does not apply a change in the compose file or the `\.env` file/)
+})
+
+test('the skill names no ruling ID (the rules stand on their own text)', () => {
+  assert.doesNotMatch(skill, /\b[BPM]\d{1,2}\b/)
+})
+
+// --- Tester additions: cross-rule invariants of the stack fixes ---------------
+//
+// The tests above pin each rule's wording. These check that the rules agree
+// with each other: every restart or start sits in a bullet the closed list
+// covers, no Step 5 write leaks into Steps 1-4, and each VPN path ends in a
+// state the skill's own limits allow. A failure names the rule pair that
+// conflicts; it does not prescribe the wording of the fix.
+
+const RESTART_CMD = /docker (start|restart)\b|\bup -d\b|system\/restart/g
+
+test('every restart, start, or recreate command in Step 5 is in a Stack fixes bullet that the closed restart list covers', () => {
+  const allowed = ['Start qBittorrent safely.', 'qBittorrent stopped by an earlier audit.', 'VPN ladder.', 'Port or encryption-preset probe.', 'Starvation.']
+  let seen = 0
+  for (const b of bullets(stackFixes())) {
+    const hits = b.match(RESTART_CMD) ?? []
+    if (!hits.length) continue
+    seen += hits.length
+    assert.ok(allowed.some((t) => b.startsWith(`**${t}`)), `a Stack fixes bullet restarts or starts outside the closed list: ${b.slice(0, 80)} (${hits.join(', ')})`)
+  }
+  assert.ok(seen >= 5, `only ${seen} restart or start commands found in Stack fixes; the scan is not seeing them`)
+  const s5 = section('Step 5')
+  for (const t of ['Queue fixes', 'The client-fault rule', 'Library fixes', 'Housekeeping']) {
+    assert.deepEqual(subsection(s5, t).match(RESTART_CMD) ?? [], [], `${t} restarts or starts a container`)
+  }
+  for (const s of ['Step 6', 'Step 7']) assert.deepEqual(section(s).match(RESTART_CMD) ?? [], [], `${s} restarts or starts a container`)
+})
+
+test('Steps 1-4 hold no Step 5 write: no app restart, torrent delete, preference write, recreate, or server-list refresh', () => {
+  const early = earlySteps()
+  assert.deepEqual(early.match(/system\/restart|torrents\/delete|deleteFiles|setPreferences|\bup -d\b|docker (start|restart|run)\b|Refresh the server list/g) ?? [], [])
+})
+
+// DEFECT PROOF. The early write stops qBittorrent on a leak. The Stack health
+// rules then make the VPN tunnel row "cannot evaluate", and the VPN ladder
+// runs only on a VPN tunnel fault or a stopped Gluetun. So on the main leak
+// case (tunnel down, exit_ip = wan_ip) no repair path is triggered, while the
+// Leak bullet assumes that "the VPN ladder runs". Any fix must connect the
+// leak fault (or the early write) to the ladder, in either bullet.
+test('a VPN leak (the early write) leads into the VPN ladder, not only a VPN tunnel fault', () => {
+  const ladderTrigger = flat(stackFix('VPN ladder.')).split(/ 1\. /)[0]
+  const leak = flat(stackFix('Leak.'))
+  const linked = /leak|early write/i.test(ladderTrigger) || /\b(run|do|start|use) the VPN ladder\b/i.test(leak)
+  assert.ok(linked, `the ladder trigger is only: "${ladderTrigger}"; the Leak bullet never starts the ladder`)
+})
+
+// DEFECT PROOF. Ladder step 2 says: for ExitCode 0, 137, or 143, do not start
+// Gluetun. But the ladder goes on while the check still fails, and step 4 is
+// `docker restart`, which starts a stopped container. So a user-stopped
+// Gluetun is started anyway, against "Also start no stopped container".
+test('VPN ladder: after the do-not-start branch (ExitCode 0, 137, 143), no later step starts Gluetun', () => {
+  const raw = rawBullet(stackFixes(), 'VPN ladder.')
+  const step2 = flat(raw.slice(raw.search(/^\s+2\. /m), raw.search(/^\s+3\. /m)))
+  assert.match(step2, /do not start Gluetun/)
+  const ends = /\b(stop|end|leave|skip|exit)\b[^.]*\b(ladder|the rest|steps 3)|do not (go on|continue)|stop here/i
+  assert.match(step2, ends, `step 2 does not end the ladder, so step 4 (\`docker restart\`) starts the stopped Gluetun: "${step2}"`)
+})
+
+// DEFECT PROOF. Ladder step 6 and probe step 6 start qBittorrent (reattach)
+// before the leak check from its side (step 7 / step 6). If that check fails,
+// the text says "leave qBittorrent stopped", but qBittorrent is running at
+// that point. The failure branch must stop it again.
+test('VPN ladder and probe: a failed leak check after the reattach stops qBittorrent again', () => {
+  // One sentence each: on flattened text, [^\n]* ran to the end of the bullet, so a
+  // "stop qBittorrent" in any later sentence satisfied the probe's failure branch.
+  // Retargeted in round 4: the probe judges a candidate only on the Gluetun-side check,
+  // and reattaches only after that check passed, so its failure branch runs before any
+  // reattach. It must say that qBittorrent stays stopped; the procedure's own "stopped
+  // again" outcome covers a failed check after the reattach.
+  for (const [title, failRe, stopRe] of [['VPN ladder.', /If the ladder fails,[^.]*\./, /\bstop qBittorrent\b|docker stop/i],
+    ['Port or encryption-preset probe.', /If the Gluetun-side check fails,[^.]*\./, /qBittorrent stays stopped, because the procedure runs only after a pass/]]) {
+    const b = flat(rawBullet(stackFixes(), title))
+    assert.ok(b.indexOf('Reattach qBittorrent') >= 0 || b.indexOf('reattach qBittorrent') >= 0, `${title} does not reattach qBittorrent`)
+    const fail = b.match(failRe)
+    assert.ok(fail, `${title} has no failure branch`)
+    assert.match(fail[0], stopRe, `${title}: the failure branch does not keep or stop qBittorrent: "${fail[0]}"`)
+  }
+  assert.match(stackFix('Start qBittorrent safely.'), /If it does not pass \(a fault or cannot evaluate\), stop qBittorrent \(`docker stop`\) to undo this start, keep the marker open, write the time of this stop into it as its stop time, and report the result\. The outcome is "stopped again"/)
+})
+
+// DEFECT PROOF. qBittorrent reports `seeding_time` in seconds, while
+// `seeding_time_limit` and `max_seeding_time` are minutes; -2 on a torrent
+// means "use the global limit", and -1 means "no limit" (the global prefs give
+// -1 when a limit is off). The skill states none of this. Read naively, every
+// torrent is "past" a limit of -1, and a seconds-vs-minutes compare removes
+// torrents 60 times too early, through `deleteFiles=true`.
+test('Seed lifecycle states the qBittorrent units and the -1 / -2 sentinels before it compares a torrent with its limit', () => {
+  const text = flat(stackHealthRows()['Seed lifecycle'].pass + ' ' + stackFix('Seed lifecycle.'))
+  assert.match(text, /-1/, 'no rule says that -1 means no limit')
+  assert.match(text, /-2/, 'no rule says that -2 means the global limit')
+  assert.match(text, /minute/i, 'no rule gives the unit of the time limits (minutes)')
+  assert.match(text, /second/i, 'no rule gives the unit of `seeding_time` (seconds)')
+})
+
+// DEFECT PROOF. `deleteFiles=true` removes every file of the torrent. The
+// confirmation checks "the library file" (one). In a season pack where one
+// episode failed import, that file's only copy is in the torrent, and the
+// "only copy" hard limit is broken. Any fix must confirm each video file.
+test('Seed lifecycle confirms a library copy for each video file of the torrent, not one file', () => {
+  const b = stackFix('Seed lifecycle.')
+  assert.match(b, /\b(each|every|all)\b[^.]*\b(video )?files?\b[^.]*\b(torrent|pack)\b|\bseason pack\b|\bmulti-file\b/i,
+    `the confirmation names one library file only: "${b.slice(b.indexOf('First make sure'), b.indexOf('With a queue row'))}"`)
+})
+
+// DEFECT PROOF. The Stalled torrents row has no completeness condition. A
+// complete torrent that seeds alone (`num_complete` 0) and is idle matches it,
+// and the "Stalled." queue fix then removes and blocklists a good release.
+// A "dead torrent that holds a download slot" is an incomplete one.
+test('Stalled torrents row judges incomplete torrents only', () => {
+  const r = stackHealthRows()['Stalled torrents']
+  for (const [col, v] of [['Pass', r.pass], ['Fault', r.fault]]) {
+    assert.match(v, /incomplete|not complete|downloading|`progress`|progress (is )?(below|under|less than)/i, `the ${col} cell can match a complete, seeding torrent: "${v}"`)
+  }
+})
+
+// Formerly PROPOSED CONTRACT todos; the rework made them rules.
+test('every `docker inspect` reads named fields only (`--format`); a plain inspect is never run (a full inspect holds the VPN login)', () => {
+  assert.match(flat(section('Step 1')), /Read container values only by name, with `docker inspect --format`\. Never run a plain `docker inspect`: a full inspect holds the VPN login/)
+  const uses = [...skill.matchAll(/`docker inspect([^`]*)`/g)].map((m) => m[1])
+  assert.ok(uses.length >= 4, `only ${uses.length} docker inspect uses found`)
+  // A bare `docker inspect` is allowed only where the text names it as the thing never to run.
+  for (const m of skill.matchAll(/`docker inspect`/g)) {
+    const around = skill.slice(Math.max(0, m.index - 40), m.index + 40)
+    assert.match(around, /plain `docker inspect`|full `docker inspect`|full inspect/, `a bare \`docker inspect\` call: ...${around}...`)
+  }
+  // `docker inspect --format` alone names the rule; a call names exactly one field.
+  for (const u of uses.filter((x) => x.trim() && x !== ' --format')) assert.match(u, /^ --format '\{\{\.[A-Za-z.]+\}\}'$/, `docker inspect without one named field:${u}`)
+  assert.ok(uses.filter((x) => /\{\{/.test(x)).length >= 3, 'fewer than 3 named-field inspect calls')
+  assert.match(stackFix('VPN ladder.'), /`docker inspect --format '\{\{\.State\.ExitCode\}\}'`/)
+})
+
+test('the port or preset probe tries the next listed candidate, and restores the original value only after the last one fails', () => {
+  const b = flat(rawBullet(stackFixes(), 'Port or encryption-preset probe.'))
+  assert.match(b, /If the Gluetun-side check fails, the candidate fails, and qBittorrent stays stopped, because the procedure runs only after a pass\. Try the next listed candidate with steps 2 to 7/)
+  assert.ok(b.indexOf('Try the next listed candidate') < b.indexOf('When this run has no candidate left to try'), 'the restore comes before the next candidate')
+  assert.match(b, /Judge each candidate only on the Gluetun-side check/)
+})
+
+test('an interface-only fault does not run the ladder and does not stop qBittorrent; it is a qBittorrent setting for the user', () => {
+  const b = stackFix('Interface only.')
+  assert.match(b, /Gluetun-side check and the qBittorrent-side check pass/)
+  assert.match(b, /only false condition of the VPN tunnel row is `current_network_interface`/)
+  assert.match(b, /do not use the VPN ladder, and do not stop qBittorrent/)
+  assert.match(b, /"Needs your decision" as a qBittorrent setting/)
+  assert.match(flat(stackFix('VPN ladder.')), /\(except "Interface only"\)/)
+})
+
+test('no IP is printed: the report and the stack fixes give only "equal" or "different", and the marker holds no IP', () => {
+  assert.match(flat(section('Step 7')), /For `wan_ip` and each exit IP, the report gives only the family result, under the IP rule in Step 1\. It never prints an IP or a part of one/)
+  assert.match(flat(section('Step 1')), /Give only the family result \(equal, different, no route, or unknown\) for each IP compare\. Never print an IP or a part of one\. This IP rule covers the `wan_ip` and exit IP reads of the leak check, Step 5, and the report/)
+  assert.match(flat(stackFixes()), /Both checks obey the IP rule in Step 1/)
+  assert.match(flat(earlyWrite()), /with the time and the trigger, but never an IP/)
+})
+
+test('edge cases: a stopped non-Gluetun NetworkMode target, rotation keeps an open marker, and a stop lasts only until a restart', () => {
+  assert.match(flat(section('Step 1')), /of a container that no longer exists, or of a stopped container that is not Gluetun, qBittorrent is offline\. That is not a Leak, and the result is cannot evaluate/)
+  assert.match(stackHealthRows()['VPN leak'].cannot, /or at a stopped container that is not Gluetun/)
+  // The gone or stopped target takes the normal ladder; the procedure fixes NetworkMode.
+  assert.doesNotMatch(flat(stackFixes()), /then steps 5 to 7/)
+  const rot = bullets(subsection(section('Step 5'), 'Housekeeping')).find((b) => b.startsWith('**Run folders.**'))
+  assert.match(rot, /Never delete a run folder that holds an open `qbittorrent-stopped-by-audit` marker/)
+  assert.match(flat(section('Step 7')), /If the restart policy of the container is not `no` or `unless-stopped`, say that a `docker stop` can last only until Docker or the host restarts/)
+})
+
+test('seed-limit rules: units, the -2 and -1 values, the enabled flags, the ratio rule, and recorded versus live limits', () => {
+  const b = stackFix('Seed lifecycle.')
+  assert.match(b, /`seeding_time` is in seconds, and `seeding_time_limit` and `max_seeding_time` are in minutes\. Convert before you compare/)
+  assert.match(b, /On a torrent, -2 means "use the global limit", and -1 means "no limit"\. A -1 torrent is never seed-expired/)
+  assert.match(b, /A global limit counts only when `max_seeding_time_enabled` or `max_ratio_enabled` is on/)
+  assert.match(b, /The ratio rule is `ratio >= limit`\. The "1 day past" grace applies only to the time limit/)
+  assert.match(b, /If memory records a limit that is different from the live one, use the later of the two, and report the drift/)
+})
+
+// --- Tester additions, round 2 -------------------------------------------------
+
+test('Searches and imports row: a 2 h search hold while the refresh command waits is starvation; unreadable commands are cannot evaluate', () => {
+  const r = stackHealthRows()['Searches and imports']
+  assert.match(r.pass, /No search command in Sonarr or Radarr runs for more than 2 h while the command that refreshes the monitored downloads waits/)
+  assert.match(r.fault, /Search commands hold the command slots for more than 2 h, and the refresh command waits \(starvation\)/)
+  assert.match(r.cannot, /The commands cannot be read/)
+  // The fault feeds the one fix that may restart an app.
+  assert.match(stackFix('Starvation.'), /at most one time in a run/)
+  assert.ok(section('Step 3').includes('The commands, with their start times'), 'Step 3 does not read the commands and their start times')
+})
+
+test('Disk and containers row: RestartCount growth against the recorded count, free space above the pause limit and 10%, and no record is cannot evaluate', () => {
+  const r = stackHealthRows()['Disk and containers']
+  assert.match(r.pass, /its `RestartCount` did not grow since the count that the last audit recorded/)
+  assert.match(r.pass, /more than the SABnzbd pause limit that memory records, and more than 10% of the volume/)
+  assert.match(r.fault, /A container is stopped or restarts in a loop, or free space is less than one of the limits/)
+  assert.match(r.cannot, /memory records no pause limit or restart counts/)
+  // The baseline the row compares with must be written by each run, or the row stays cannot evaluate forever.
+  assert.match(flat(section('Step 7')), /the restart count of each container/)
+  assert.match(flat(section('Step 1')), /the restart count of each container at the last audit/)
+  // Report only: the row never leads to a start.
+  assert.match(stackFix('Report only.'), /a stopped container, a restart loop, or low disk: report it/)
+})
+
+// DEFECT PROOF. The early write fires when qBittorrent's `NetworkMode` is
+// `host`, `bridge`, a named network, or another running container, while
+// Gluetun itself is fine. Then the Gluetun-side check passes at once, ladder
+// steps 2-4 are skipped, and step 6 reattaches qBittorrent: Gluetun "kept its
+// container ID", so the text says `docker restart` on qBittorrent. A restart
+// keeps the old `NetworkMode`, so qBittorrent comes back on the home network
+// and resumes its torrents until step 7 catches the leak and stops it again.
+// The Leak bullet ("Then start qBittorrent (ladder step 6)") takes the same
+// path. Invariant (target state 4): qBittorrent is never started while its
+// network namespace is not the current Gluetun. Any fix must make the start
+// or reattach depend on qBittorrent's `NetworkMode` (for example: recreate it
+// from compose, or send the misroute to the user and keep it stopped).
+test('a misrouted qBittorrent (NetworkMode not the current Gluetun) is never started or restarted by the ladder or the Leak fix', () => {
+  // Retargeted after the rework: the dead-target sentence is gone, and the start
+  // logic moved into "Start qBittorrent safely", which the ladder and the Leak fix call.
+  const deadTarget = /If `NetworkMode` points at a container that no longer exists, or at a stopped container that is not Gluetun, do step 1, then steps 5 to 7\./
+  const ladder = flat(rawBullet(stackFixes(), 'VPN ladder.'))
+  const leak = stackFix('Leak.')
+  const calls = /Start qBittorrent safely/.test(ladder) && /Start qBittorrent safely/.test(leak)
+  const text = ladder.replace(deadTarget, '') + ' ' + leak + ' ' + (calls ? stackFix('Start qBittorrent safely.') : '')
+  assert.match(text, /NetworkMode|network[_ ]mode|current Gluetun ID|namespace of (the current )?Gluetun/i,
+    'neither the ladder nor the Leak fix checks where qBittorrent is attached before it starts it; ' +
+    'on the NetworkMode trigger, step 6 `docker restart`s qBittorrent onto the home network')
+})
+
+// DEFECT PROOF. The probe runs when "the full VPN ladder failed", and the
+// ladder fails when step 5 (Gluetun-side) OR step 7 (qBittorrent-side) fails.
+// Step 7 can fail while step 5 passes only when qBittorrent is not in the
+// Gluetun namespace (the misroute above) or did not start: a Gluetun port or
+// preset cannot cause it. Then the probe edits the compose or `.env` VPN value
+// up to 2 times, and each candidate reattaches the misrouted qBittorrent
+// again. Invariant: the only compose edit of the skill runs only for a fault
+// that the edited value can cause.
+test('the port or preset probe needs a Gluetun-side failure, not only a failed ladder', () => {
+  const raw = rawBullet(stackFixes(), 'Port or encryption-preset probe.')
+  const cut = raw.indexOf('Then do these steps')
+  assert.ok(cut > 0, 'the probe has no "Then do these steps" line; update this test')
+  const conditions = flat(raw.slice(0, cut))
+  assert.match(conditions, /Gluetun-side check|step 5|tunnel_up|tunnel (does|did) not come up/i,
+    `the probe conditions accept a ladder that failed only at step 7 (qBittorrent side): "${conditions.slice(0, 200)}"`)
+})
+
+// --- Round 3: one start procedure ---------------------------------------------
+//
+// Every start path calls "Start qBittorrent safely", and only that bullet starts,
+// restarts, or recreates qBittorrent. A pass proves only that the text says so.
+
+const procedure = () => stackFix('Start qBittorrent safely.')
+
+test('only "Start qBittorrent safely" starts, restarts, or recreates qBittorrent; it comes before the Leak bullet', () => {
+  const titles = bullets(stackFixes()).map((b) => (b.match(/^\*\*([^*]+)\*\*/) ?? [])[1])
+  assert.ok(titles.indexOf('Start qBittorrent safely.') >= 0 && titles.indexOf('Start qBittorrent safely.') < titles.indexOf('Leak.'), `order: ${titles.join(' | ')}`)
+  assert.match(procedure(), /This procedure is the only text that can start, restart, or recreate qBittorrent/)
+  // Outside the procedure, no start, restart, or recreate names qBittorrent.
+  let seen = 0
+  for (const line of skill.split('\n')) {
+    if (line.includes('**Start qBittorrent safely.**') || /^\s+- \*\*[a-d]\.\*\*/.test(line)) continue
+    for (const sentence of line.split(/(?<=\.) /)) {
+      if (!/docker (start|restart)\b|\bup (-d|--no-start)\b/.test(sentence)) continue
+      seen++
+      assert.doesNotMatch(sentence, /qBittorrent|qbittorrent service/, `a start or recreate outside the procedure names qBittorrent: ${sentence.trim().slice(0, 120)}`)
+    }
+  }
+  assert.ok(seen >= 3, `only ${seen} start or recreate sentences outside the procedure; the scan is not seeing them`)
+})
+
+test('the procedure re-reads NetworkMode before any start, and keeps a misrouted qBittorrent stopped', () => {
+  const p = procedure()
+  assert.match(p, /Run it only when the Gluetun-side check passed in this run, and an open `qbittorrent-stopped-by-audit` marker exists\. With no open marker, qBittorrent was stopped outside the audit: never start it/)
+  const firstStart = p.indexOf('start qBittorrent with `docker start`')
+  assert.ok(p.indexOf('`NetworkMode`') >= 0 && p.indexOf('`NetworkMode`') < firstStart, 'the procedure starts qBittorrent before it reads `NetworkMode`')
+  assert.match(p, /If `NetworkMode` is `container:<current Gluetun ID>`, start qBittorrent/)
+  assert.match(p, /If not, recreate it stopped/)
+  assert.match(p, /Then read `NetworkMode` again\. If it is now `container:<current Gluetun ID>`, start qBittorrent/)
+  assert.match(p, /If it is still not, keep qBittorrent stopped, keep the marker open, put it under "Needs your decision" as a compose routing fault/)
+  assert.doesNotMatch(p, /This is the only result that stops qBittorrent again|docker restart/)
+  assert.match(p, /It starts only a stopped qBittorrent\. It has exactly three outcomes, and every caller handles all three: "started", "stopped again", and "not started"/)
+  assert.match(p, /If it is wrong, do not stop qBittorrent\. Put it under "Needs your decision" as a qBittorrent setting/)
+})
+
+test('the dead-target short path is gone; the gone or stopped target takes the normal ladder', () => {
+  assert.doesNotMatch(skill, /then steps 5 to 7/)
+  assert.match(flat(section('Step 1')), /That is not a Leak, and the result is cannot evaluate\. Do not stop qBittorrent/)
+})
+
+test('the probe runs only after a Gluetun-side failure at ladder step 5, and records the original value before the edit', () => {
+  const b = flat(rawBullet(stackFixes(), 'Port or encryption-preset probe.'))
+  assert.match(b, /ran steps 2 to 4[^.]*step 5 was still a fault/)
+  assert.match(b, /Never probe when the ladder ended at step 2 or failed only at the qBittorrent-side check/)
+  assert.match(b, /original value in the run folder and in memory before step 2 writes the edit/)
+})
+
+test('marker lifecycle: the ladder never starts a qBittorrent the user stopped; a running qBittorrent with an open marker is checked and closed', () => {
+  const ladder = flat(stackFix('VPN ladder.'))
+  assert.match(ladder, /If qBittorrent is already stopped, write no new marker/)
+  assert.match(ladder, /already stopped and no open marker exists, the ladder repairs Gluetun but never starts qBittorrent/)
+  assert.match(ladder, /report that qBittorrent was stopped before the audit/)
+  const m = stackFix('qBittorrent stopped by an earlier audit.')
+  assert.match(m, /If qBittorrent runs, a person or a different tool started it\. First write the start time into the marker, with the note "started outside the audit"/)
+  assert.match(m, /The audit will not start this qBittorrent after a later stop by the user/)
+  assert.match(m, /Then do the qBittorrent-side check\. If it passes, nothing more is needed\. If it fails, the VPN ladder runs: on a Leak, the standing stop rule stops qBittorrent first; otherwise ladder step 1 stops it\. Each of those stops writes a new marker/)
+  // No branch leaves an open marker on a running qBittorrent.
+  assert.doesNotMatch(m, /leave qBittorrent running and the marker open/)
+  // The early write also leaves a qBittorrent that was stopped before the audit alone.
+  assert.match(flat(earlyWrite()), /If qBittorrent is already stopped, do not stop it, and write no new marker: the audit never starts a qBittorrent that was stopped with no open marker/)
+  assert.match(stackFix('Interface only.'), /If qBittorrent runs with no open marker/)
+})
+
+test('the IP rule is in Step 1, where the leak check reads wan_ip and exit_ip', () => {
+  const s1 = section('Step 1')
+  const rule = s1.indexOf('Never print an IP')
+  assert.ok(rule >= 0, 'Step 1 has no IP print rule')
+  assert.ok(rule < s1.indexOf('**The leak check.**'), 'the IP rule comes after the leak-check reads')
+  assert.match(flat(s1), /family result \(equal, different, no route, or unknown\)/)
+})
+
+test('seed limits: the later limit counts only when both are set; an off or -1 limit removes nothing', () => {
+  assert.match(stackFix('Seed lifecycle.'), /Use the later of the two only when both the live limit and the recorded limit are set\. If either one is off or -1, no seed limit is set: report it as a decision for the user, and remove nothing/)
+})
+
+test('Step 3 prints only the named qBittorrent preference fields', () => {
+  assert.match(flat(section('Step 3')), /Print only these fields\. Never print the full preferences: they hold passwords/)
+})
+
+// --- Tester additions, round 3: the start-path trace ---------------------------
+//
+// Trace of every path that can start qBittorrent, built from the text: the early
+// write and the Leak bullet hand off to the VPN ladder; the ladder (step 6), the
+// probe (step 6), and the earlier-audit marker bullet each call "Start qBittorrent
+// safely" after a Gluetun-side pass. The first test pins that trace. The DEFECT
+// PROOFS below each name a state that the trace reaches and the text leaves wrong
+// or undefined. A compose check in an isolated docker:dind (Compose v5.8.0) backs
+// two of them: after a Gluetun `docker restart`, a running qBittorrent keeps a
+// `NetworkMode` that still names the current Gluetun ID but loses every interface
+// except loopback; and `up --no-start --no-deps` recreates a misrouted
+// qBittorrent, running or stopped, into the `created` state.
+
+test('start-path trace: the only callers of the procedure are the ladder, the probe, and the marker bullet, each after a Gluetun-side pass', () => {
+  const callers = []
+  for (const b of bullets(stackFixes())) {
+    if (b.startsWith('**Start qBittorrent safely.**')) continue
+    const title = (b.match(/^\*\*([^*]+)\*\*/) ?? [])[1]
+    for (const m of b.matchAll(/run "Start qBittorrent safely"/g)) {
+      callers.push(title)
+      const before = b.slice(Math.max(0, m.index - 80), m.index)
+      assert.match(before, /\bpass(es|ed)\b/, `${title} calls the procedure with no pass gate right before it: ...${before}`)
+    }
+  }
+  assert.deepEqual([...new Set(callers)].sort(), ['Port or encryption-preset probe.', 'VPN ladder.', 'qBittorrent stopped by an earlier audit.'])
+  // The Leak bullet reaches the procedure only through the ladder.
+  assert.match(stackFix('Leak.'), /from ladder step 6/)
+  // The closed restart list names the same callers.
+  assert.match(hardLimit('Restart any container.'), /called from the VPN ladder, the probe, the Leak fix, or the marker fix/)
+})
+
+// DEFECT PROOF. The early write stops qBittorrent when `exit_ip` equals `wan_ip`
+// "in either IP family", and the leak check reads IPv6 when the host has it. But
+// the two checks that gate the restart ("The Gluetun-side check" and "The
+// qBittorrent-side leak check") compare one exit IP with `wan_ip`, with no IP
+// family. On a host with IPv6, a tunnel that carries IPv4 while IPv6 leaves the
+// home line (the classic IPv6 leak) passes both checks on IPv4, and the procedure
+// starts qBittorrent into the same leak that stopped it. Invariant: a check that
+// gates a start is never weaker than the trigger that stopped qBittorrent.
+test('the Gluetun-side check and the qBittorrent-side leak check compare each IP family that the leak check reads', () => {
+  const sf = flat(stackFixes())
+  // Retargeted in round 4: the guidance renames "the qBittorrent-side leak check" to "the qBittorrent-side check".
+  for (const name of ['The Gluetun-side check:', 'The qBittorrent-side check:']) {
+    const at = sf.indexOf(`**${name}**`)
+    assert.ok(at >= 0, `no "${name}" definition`)
+    const def = sf.slice(at, sf.indexOf(' - **', at + 5) > 0 ? sf.indexOf(' - **', at + 5) : at + 400)
+    assert.match(def + ' ' + (sf.match(/Both checks [^.]*\./) ?? [''])[0], /IP famil|IPv6|each family|both families/i,
+      `"${name}" gates a qBittorrent start but compares one IP, while the early write stops on a leak in either family: "${def.slice(0, 200)}"`)
+  }
+})
+
+// DEFECT PROOF. Probe step 6 says the probe succeeded only "If its leak check
+// passes", and step 7 handles only "If a check fails". "Start qBittorrent safely"
+// has two more outcomes that run no leak check: (1) it keeps qBittorrent stopped
+// as a compose routing fault, and (2) with no open marker (the user stopped
+// qBittorrent before the audit, so ladder step 1 wrote none) it never starts
+// qBittorrent. In both, the candidate made the Gluetun-side check pass, yet the
+// probe has no result for it. Read literally (success needs the leak check), the
+// probe tries the next candidate on a working tunnel, then writes the original,
+// failing value back: it reverts its own fix. The text must give the probe a
+// result for a Gluetun-side pass that ends with no qBittorrent start.
+test('the probe gives a result when the Gluetun-side check passes but the procedure does not start qBittorrent', () => {
+  const b = flat(rawBullet(stackFixes(), 'Port or encryption-preset probe.'))
+  const defined = /routing fault|no open marker|(does|did) not start qBittorrent|without a qBittorrent start|ends? (the procedure )?with qBittorrent stopped/i.test(b) ||
+    /Gluetun-side check pass(es|ed)[^.]*(keep|succeed|success|candidate)/i.test(b)
+  const tail = b.slice(b.indexOf('6. '), b.indexOf('8. '))
+  assert.ok(defined, `the probe defines success only through the qBittorrent-side leak check: "${tail}"`)
+})
+
+// DEFECT PROOF. The VPN tunnel row says a pass "Proves: ... qBittorrent is bound
+// to it", but every input of the row is read from Gluetun or from Docker config:
+// `tunnel_up` (inside Gluetun), `NetworkMode` (inspect), `current_network_interface`
+// (a qBittorrent preference), and `exit_ip` (inside Gluetun). The dind check above
+// shows the gap: after a Gluetun `docker restart` (which this skill and the
+// Gluetun auto-healer both do), a running qBittorrent keeps the matching
+// `NetworkMode` and keeps its preference, but has only loopback. The row passes,
+// the ladder never runs, and the client-fault rule only reports `disconnected`.
+// Invariant: a pass that claims qBittorrent is bound to the tunnel must rest on
+// a read from qBittorrent's side (or on a start-order compare of the containers).
+test('VPN tunnel row: the "qBittorrent is bound to it" proof rests on a read from qBittorrent\'s side, not only Gluetun and Docker config', () => {
+  const r = stackHealthRows()['VPN tunnel']
+  assert.match(r.pass, /qBittorrent is bound to it/)
+  assert.match(r.pass, /inside qBittorrent|qBittorrent-side|from qBittorrent|StartedAt|started (after|before)|start time/i,
+    `the row proves a binding from Gluetun-side reads only: "${r.pass}"`)
+})
+
+// DEFECT PROOF. Step 1 says that a qBittorrent attached to a gone or stopped
+// non-Gluetun container is offline and that "Step 5 reattaches it". The only Step 5
+// path for it is the VPN ladder (the VPN tunnel row is a fault). Ladder step 1:
+// if qBittorrent "is already stopped and no open marker exists, the ladder
+// repairs Gluetun but never starts qBittorrent". The dind check shows the stopped
+// form is real: a `docker restart` of a qBittorrent whose Gluetun was removed
+// fails and leaves it exited (the same happens on a host reboot). So for a stopped
+// offline qBittorrent, Step 1 promises a reattach that Step 5 forbids. Either
+// text may change; they must agree.
+// Modified in round 4 (tester): the old body returned early unless the exact
+// words "Step 5 reattaches it" were present. The text now says "the VPN ladder
+// reattaches it in Step 5", so the test passed while asserting nothing. It now
+// asserts the agreement itself: every reattach promise in the offline paragraph
+// is conditioned on a running qBittorrent, and the stopped, no-marker case is
+// left alone, as ladder step 1 says.
+test('Step 1\'s offline "Step 5 reattaches it" agrees with the ladder, which never starts a qBittorrent that was stopped with no marker', () => {
+  const paras = section('Step 1').split(/\n\s*\n/).filter((p) => p.includes('qBittorrent is offline'))
+  assert.equal(paras.length, 1, `Step 1 has ${paras.length} "qBittorrent is offline" paragraphs, not 1`)
+  const sentences = flat(paras[0]).split(/(?<=\.) /)
+  const promises = sentences.filter((s) => /reattach/i.test(s))
+  assert.ok(promises.length >= 1, 'the offline paragraph no longer says how qBittorrent is reattached; update this test')
+  for (const s of promises) {
+    assert.match(s, /^If qBittorrent runs\b/, `an offline reattach promise is not conditioned on a running qBittorrent: "${s}"`)
+  }
+  assert.ok(sentences.some((s) => /^If it is stopped and no open marker exists\b/.test(s)), 'the offline paragraph has no branch for a stopped qBittorrent with no open marker')
+  assert.ok(sentences.some((s) => /^The audit does not start it\.$/.test(s)), 'the offline paragraph does not say that the audit leaves a stopped, unmarked qBittorrent alone')
+  assert.match(flat(stackFix('VPN ladder.')), /already stopped and no open marker exists, the ladder repairs Gluetun but never starts qBittorrent/)
+})
+
+// --- Round 4: route states, one stop rule, three outcomes ----------------------
+//
+// Leak and Safe are defined once in Step 1; one standing rule stops qBittorrent on
+// a Leak; the start procedure has three named outcomes. A pass proves only that
+// the text says so.
+
+test('"IP family that counts" is in the Safe definition and both checks; only Step 1 defines Leak, Safe, Unproven, and the family rules', () => {
+  const s1 = flat(section('Step 1'))
+  assert.equal(s1.split('An IP family counts only when the host itself gets an answer').length - 1, 1, 'the counting rule is not stated exactly once in Step 1')
+  const safe = s1.match(/\*\*Safe:\*\*[^*]*/)
+  assert.ok(safe && safe[0].includes('IP family that counts'), 'the Safe definition does not name the IP families that count')
+  const sf = flat(stackFixes())
+  for (const name of ['The Gluetun-side check:', 'The qBittorrent-side check:']) {
+    const def = (sf.match(new RegExp(`\\*\\*${name}\\*\\*[^*]*`)) ?? [''])[0]
+    assert.ok(def.includes('each IP family that counts'), `"${name}" does not name each IP family that counts`)
+  }
+  for (const t of ['**Leak:**', '**Safe:**', '**Unproven:**']) assert.equal(s1.split(t).length - 1, 1, `Step 1 does not define ${t} exactly once`)
+  const outside = skill.replace(section('Step 1'), '')
+  assert.doesNotMatch(outside, /\*\*(Leak|Safe|Unproven):\*\*/, 'a route state is defined outside Step 1')
+  for (const t of ['present and different', 'first 48 bits']) assert.ok(!outside.includes(t), `"${t}" appears outside Step 1`)
+  assert.match(s1, /Safe is stricter than no Leak/)
+})
+
+test('a qBittorrent stop is only in the standing stop rule (with the early write), ladder step 1, and the procedure undo of its own start', () => {
+  // Imperative stops of qBittorrent; "do not stop" and "keep qBittorrent stopped" are not stops.
+  const stopRe = /(?<!not )\bstop (the )?qBittorrent( container)?\b/i
+  const allowed = [
+    /^\*\*The standing stop rule\.\*\*/, // the one rule
+    /^\*\*The one early write\.\*\*/, // the rule applied before Step 5
+    /^1\. Before the first step, if qBittorrent runs, stop qBittorrent/, // ladder step 1, a repair step
+    /^- \*\*c\.\*\* Do the qBittorrent-side check\. If it does not pass \(a fault or cannot evaluate\), stop qBittorrent \(`docker stop`\) to undo this start/, // the procedure's "stopped again"
+  ]
+  let seen = 0
+  for (const para of skill.split(/\n(?=\s*(?:- |\d+\. |\*\*)|\n)/)) {
+    const t = para.trim()
+    if (!stopRe.test(t)) continue
+    seen++
+    assert.ok(allowed.some((re) => re.test(t)), `a qBittorrent stop outside the allowed places: ${t.slice(0, 140)}`)
+  }
+  assert.ok(seen >= 4, `only ${seen} qBittorrent stops found; the scan is not seeing them`)
+  assert.match(flat(stackFixes()), /This rule is the only text that stops qBittorrent for a Leak/)
+  assert.match(flat(stackFixes()), /Two other stops exist, and neither is a leak response: ladder step 1, which is a repair step, and step c of "Start qBittorrent safely", which undoes its own start/)
+  assert.match(stackFix('VPN ladder.'), /This stop is a repair step, not a leak response/)
+  assert.match(stackFix('qBittorrent stopped by an earlier audit.'), /on a Leak, the standing stop rule stops qBittorrent first; otherwise ladder step 1 stops it/)
+  assert.match(flat(section('Step 6')), /If a recheck finds a Leak while qBittorrent runs, the standing stop rule applies/)
+})
+
+test('every caller of "Start qBittorrent safely" handles all three outcomes', () => {
+  const outcomes = ['"started"', '"stopped again"', '"not started"']
+  const p = procedure()
+  for (const o of outcomes) assert.ok(p.includes(`The outcome is ${o}`), `the procedure never ends with ${o}`)
+  const ladder = flat(stackFix('VPN ladder.'))
+  for (const o of outcomes) assert.ok(ladder.includes(o), `ladder step 7 does not handle ${o}`)
+  const probe = flat(stackFix('Port or encryption-preset probe.'))
+  assert.match(probe, /Report its outcome \("started", "stopped again", or "not started"\) separately/)
+  const marker = stackFix('qBittorrent stopped by an earlier audit.')
+  assert.match(marker, /After "started", nothing more is needed\. After "stopped again" or "not started", qBittorrent stays stopped and the marker stays open/)
+  assert.match(stackFix('Leak.'), /ladder step 7 handles its outcome/)
+  assert.match(flat(section('Step 6')), /Report the outcome of each call: "started", "stopped again", or "not started"/)
+})
+
+// --- Round 5: three route states and three-valued checks ------------------------
+//
+// The ruling on the IPv6 and missed-read gaps: a family counts only when the host
+// gets an answer in it, each family gives one of four results, and Unproven is
+// cannot evaluate. A pass proves only that the text states these rules.
+
+const step1Flat = () => flat(section('Step 1'))
+const defOf = (label) => (step1Flat().match(new RegExp(`\\*\\*${label}\\*\\*[^*]*`)) ?? [''])[0]
+
+test('Q1 trace: Safe needs one different family and lets the others be different or no route', () => {
+  const safe = defOf('Safe:')
+  assert.match(safe, /at least one IP family that counts is different/)
+  assert.match(safe, /different or no route/)
+})
+
+test('Q2 trace: reading an IP retries with two services, and Unproven blocks starts but never stops a running qBittorrent', () => {
+  const s1 = step1Flat()
+  const reading = s1.slice(s1.indexOf('**Reading an IP.**'), s1.indexOf('**The family results.**'))
+  for (const t of ['at most 3 tries', 'at least 2 echo services', 'missing only when all 3 tries miss']) assert.ok(reading.includes(t), `"Reading an IP" lacks "${t}"`)
+  const unproven = defOf('Unproven:')
+  for (const t of ['never a fault', 'blocks every start', 'stops no other qBittorrent']) assert.ok(unproven.includes(t), `Unproven lacks "${t}"`)
+})
+
+test('fail-closed family: a family that memory records but the host cannot reach makes the leak check cannot evaluate', () => {
+  assert.match(step1Flat(), /If memory records that the host reaches the internet in a family, and the host gets no answer in it, the leak check is cannot evaluate/)
+})
+
+test('IPv6 equality compares the first 48 bits', () => {
+  assert.match(defOf('equal:'), /first 48 bits/)
+})
+
+test('no-route evidence is a missing default route or an immediate local error; a timeout is unknown', () => {
+  const nr = defOf('no route:')
+  assert.match(nr, /no default route/)
+  assert.match(nr, /fails at once with a local error/)
+  assert.match(defOf('unknown:'), /a timeout/)
+})
+
+test('the two checks are three-valued: cannot evaluate never starts anything and stops qBittorrent only in step c', () => {
+  const sf = flat(stackFixes())
+  for (const t of ['A check fails only on a fault', 'never starts the VPN ladder, ladder steps 2 to 4, or the probe', 'It stops qBittorrent only in step c']) {
+    assert.ok(sf.includes(t), `Stack fixes lacks "${t}"`)
+  }
+})
+
+test('probe and ladder: cannot evaluate never starts the probe, stops it with the candidate kept, and does not fail the ladder', () => {
+  const probe = flat(rawBullet(stackFixes(), 'Port or encryption-preset probe.'))
+  assert.match(probe, /was still a fault\. Cannot evaluate never starts the probe/)
+  assert.match(probe, /cannot evaluate, stop the probe: keep the candidate/)
+  assert.match(flat(stackFix('VPN ladder.')), /If step 5 is cannot evaluate, the ladder does not fail/)
+})
+
+test('table: the VPN tunnel row rests on both checks, the VPN leak row needs no unknown family, and fault beats cannot evaluate', () => {
+  const rows = stackHealthRows()
+  assert.ok(!rows['VPN tunnel'].pass.includes('`exit_ip` is present'), 'the VPN tunnel Pass still has the bare exit_ip read')
+  for (const n of ['Gluetun-side check', 'qBittorrent-side check']) assert.ok(rows['VPN tunnel'].pass.includes(n), `the VPN tunnel Pass lacks the ${n}`)
+  assert.match(rows['VPN leak'].pass, /no IP family that counts is unknown/)
+  assert.match(flat(stackHealth()), /If a row matches both Fault and Cannot evaluate, the result is fault/)
+})
+
+test('marker bullet: both branches say what cannot evaluate does', () => {
+  const raw = rawBullet(stackFixes(), 'qBittorrent stopped by an earlier audit.')
+  const branches = raw.split(/\n\s+- /).slice(1).map(flat)
+  assert.equal(branches.length, 2, `the marker bullet has ${branches.length} branches`)
+  for (const b of branches) assert.match(b, /cannot evaluate/, `a marker branch has no cannot-evaluate sentence: ${b.slice(0, 80)}`)
+})
+
+test('privacy: no IPv4 or IPv6 literal anywhere in the skill', () => {
+  assert.doesNotMatch(skill, /\b\d{1,3}(\.\d{1,3}){3}\b/, 'an IPv4 literal')
+  // Three or more hex groups joined by colons, or a "::" next to a hex group, is an IPv6 shape.
+  assert.doesNotMatch(skill, /\b[0-9a-f]{1,4}(:[0-9a-f]{1,4}){2,7}\b|\b[0-9a-f]{1,4}::|::[0-9a-f]{1,4}\b/i, 'an IPv6 literal')
+})
+
+// --- Tester additions, round 4: the case where no route state applies ----------
+//
+// Step 1 judges a family only when it counts, and the checks map Safe to pass,
+// Unproven to cannot evaluate, and "any other result" to fault. With
+// `NetworkMode` on the current Gluetun, Leak needs an equal family, Safe needs a
+// different one, and Unproven needs an unknown one. So when no IP family counts
+// (both echo services miss three times on the host, or the host line blips),
+// none of the three names applies: Step 1 calls that leak check cannot evaluate,
+// but the two checks fall through to fault (or, read as "meet Safe in each of
+// zero families", to a vacuous pass). A fault there starts the VPN ladder (stop
+// qBittorrent, refresh, restart Gluetun) and then the probe (up to two `.env`
+// edits and Gluetun recreates), which the ruling forbids on cannot evaluate; a
+// vacuous pass starts qBittorrent with no family judged. A pass of the tests
+// below proves only that the text closes the case.
+
+const checksPara = () => {
+  const sf = flat(stackFixes())
+  const from = sf.indexOf('These fixes use two checks.')
+  const to = sf.indexOf('Both checks obey the IP rule in Step 1.')
+  assert.ok(from >= 0 && to > from, 'the two-checks paragraph moved; update this test')
+  return sf.slice(from, to)
+}
+
+test('positive control: with `NetworkMode` on the current Gluetun, each route state needs at least one counting family', () => {
+  // Pins the premise of the defect proofs below: if a state stops needing one, they must be revisited.
+  assert.match(defOf('Leak:'), /the family result is equal in any IP family that counts/)
+  assert.match(defOf('Safe:'), /at least one IP family that counts is different/)
+  assert.match(defOf('Unproven:'), /at least one is unknown/)
+  // An unreadable input sits between the two sentences: it is cannot evaluate, so "Any other result" stays a real fault.
+  assert.match(checksPara(), /Each check passes on Safe and is cannot evaluate on Unproven\. If a value that the check needs cannot be read \(the state of Gluetun, `tunnel_up`, or `NetworkMode`\), the check is cannot evaluate, unless a value that was read already makes it a fault\. Any other result is a fault\./)
+  assert.match(step1Flat(), /If no IP family counts, the leak check is cannot evaluate\./)
+})
+
+// DEFECT PROOF. Invariant (the ruling, and "A check fails only on a fault"): a
+// check whose inputs could not be read is cannot evaluate, never a fault and
+// never a pass. Step 1 already says so for the leak check; the checks that gate
+// the ladder, the probe, and every start do not.
+test('the Gluetun-side and qBittorrent-side checks are cannot evaluate, not a fault, when no IP family counts', () => {
+  const where = defOf('Unproven:') + ' ' + checksPara()
+  // "no IP family that counts is equal" (in Unproven) is not this case: the phrase must end the clause.
+  assert.match(where, /\bno (IP )?family counts\b|\bno (IP )?family that counts(?! is)\b|\bzero (IP )?families\b|leak check (is|was|gave) cannot evaluate[^.]*(each|both|the) checks?[^.]*cannot evaluate|(each|both|the) checks? (is|are) cannot evaluate[^.]*leak check (is|was|gave) cannot evaluate/i,
+    'with zero counting families neither Safe nor Unproven applies, so "Any other result is a fault" makes both checks a fault: ' +
+    'a host blip or two silent echo services then runs the VPN ladder and the probe (compose edits) on unreadable inputs')
+})
+
+// DEFECT PROOF. Invariant (the round-3 class): a check that gates a start is
+// never weaker than the leak check. Step 1 makes the leak check cannot evaluate
+// when memory records a family that the host cannot reach. The checks judge only
+// families that "count" (the host got an answer), so with the recorded family
+// silent and another family answering, a check can pass Safe on the other family
+// alone, and "Start qBittorrent safely" starts qBittorrent with the family that
+// the host is known to use never judged.
+test('the start-gating checks carry the leak check\'s fail-closed rule for a recorded family with no answer', () => {
+  const counting = (step1Flat().match(/An IP family counts only when[^.]*\./) ?? [''])[0]
+  const carried = /memory records|recorded/i.test(counting) ||
+    /memory records|recorded famil|leak check (is|was|gave) cannot evaluate/i.test(checksPara() + ' ' + defOf('Safe:') + ' ' + defOf('Unproven:'))
+  assert.ok(carried, `the fail-closed rule for a recorded family lives only in the leak check; the checks judge only "${counting}"`)
+})
+
+// --- Round 6: every input lands in one route state --------------------------------
+//
+// One test per guidance step 3-8 of the fourth gate round, each pinning the exact
+// new sentence. A pass proves only that the text states the rule.
+
+test('the Gluetun-side check is a fault when Gluetun is stopped, and the NetworkMode part of Unproven does not apply there', () => {
+  assert.match(flat(stackFixes()), /The `NetworkMode` part of Safe and of Unproven does not apply\. If Gluetun is stopped, or `tunnel_up` is false, the check is a fault, even when a read is unknown\./)
+})
+
+test('table rule: a row that matches both Pass and Cannot evaluate is cannot evaluate', () => {
+  assert.match(flat(stackHealth()), /If a row matches both Fault and Cannot evaluate, the result is fault\. If a row matches both Pass and Cannot evaluate, the result is cannot evaluate\./)
+})
+
+test('a start time goes into every open marker', () => {
+  assert.match(stackFix('qBittorrent stopped by an earlier audit.'), /When a step writes a start time into the marker, it writes it into every open marker\./)
+})
+
+test('the stopped branch compares State.StartedAt with the marker stop time, and step c records its own stop time', () => {
+  const m = flat(rawBullet(stackFixes(), 'qBittorrent stopped by an earlier audit.'))
+  assert.match(m, /If qBittorrent is stopped, first read its start time \(`docker inspect --format '\{\{\.State\.StartedAt\}\}'`\)\. If it is later than the stop time in the open marker, a person or a different tool started qBittorrent after the audit stopped it: write the start time into the marker, with the note "started outside the audit", do not start qBittorrent, and report it\. Otherwise, do the Gluetun-side check\./)
+  assert.match(procedure(), /keep the marker open, write the time of this stop into it as its stop time, and report the result/)
+})
+
+test('the running branch says which rule stops qBittorrent when its check fails', () => {
+  assert.match(stackFix('qBittorrent stopped by an earlier audit.'), /If it fails, the VPN ladder runs: on a Leak, the standing stop rule stops qBittorrent first; otherwise ladder step 1 stops it\. Each of those stops writes a new marker\./)
+})
+
+test('the probe never repeats across runs after every candidate failed the Gluetun-side check', () => {
+  const raw = rawBullet(stackFixes(), 'Port or encryption-preset probe.')
+  const gate = flat(raw.slice(0, raw.indexOf('Then do these steps')))
+  assert.match(gate, /- No kept run folder records a probe that ended with no passing candidate, a probe that stopped on cannot evaluate, or an original value with no recorded ending\. If one does, make no probe, and put the key under "Needs your decision" with each original value that those records hold\./)
+  assert.ok(gate.indexOf('Try at most 2 candidates in a run') < gate.indexOf('No kept run folder records a probe'), 'the cross-run gate is not after the candidate bullet')
+})
+
+// --- Unreadable inputs, marker stop times, and the probe record ----------------
+//
+// A value that cannot be read must not fall through to "Any other result is a
+// fault": a fault starts the ladder, and ladder step 1 stops qBittorrent.
+test('an unreadable Gluetun state, tunnel_up, or NetworkMode is cannot evaluate, not a fault', () => {
+  const fixes = subsection(section('Step 5'), 'Stack fixes').replace(/\s+/g, ' ')
+  assert.match(fixes, /If a value that the check needs cannot be read \(the state of Gluetun, `tunnel_up`, or `NetworkMode`\), the check is cannot evaluate, unless a value that was read already makes it a fault\. Any other result is a fault\./)
+})
+
+test('every marker holds a stop time, the latest one counts, and a marker with no stop time starts nothing', () => {
+  const fixes = subsection(section('Step 5'), 'Stack fixes').replace(/\s+/g, ' ')
+  assert.match(fixes, /Each step that stops qBittorrent and writes a marker writes the stop time into it: the `State\.FinishedAt` of qBittorrent/)
+  assert.match(fixes, /If more than one marker is open, the latest stop time counts/)
+  assert.match(fixes, /If an open marker has no stop time, do not start qBittorrent: put it under "Needs your decision"/)
+})
+
+test('the probe records the result that the cross-run probe gate reads', () => {
+  const fixes = subsection(section('Step 5'), 'Stack fixes').replace(/\s+/g, ' ')
+  assert.match(fixes, /record in the run folder that the probe ended with no passing candidate, and report it/)
+  assert.match(fixes, /record in the run folder that the probe stopped on cannot evaluate/)
+  assert.match(fixes, /No kept run folder records a probe that ended with no passing candidate, a probe that stopped on cannot evaluate, or an original value with no recorded ending/)
+})
+
+
+// --- Tester additions, round 5: a counting family set that is all "no route" ----
+//
+// With `NetworkMode` on the current Gluetun and no counting family equal: Safe
+// needs at least one family that is different, and Unproven needs zero counting
+// families or at least one unknown. So when every counting family is "no route",
+// neither applies, and Leak does not apply either. The round-3 dind check in this
+// file shows the input is real: after a Gluetun `docker restart`, a running
+// qBittorrent keeps a `NetworkMode` on the current Gluetun ID but has only
+// loopback, so `ip -4 route show default` (and `-6`) print nothing, which is the
+// "no route" evidence in every family. The checks
+// still fall through to "Any other result is a fault", so no start or stop goes
+// wrong today; the defect is that Step 1 judges the route "with these three
+// names", the rework claimed to make them cover every input, and this input has
+// no name. Any fix passes: name the case in a definition, or add a catch-all
+// sentence to the route-state paragraph.
+test('every counting family "no route" (a qBittorrent left with only loopback) lands in one named route state', () => {
+  // Premise: if a definition changes, revisit the reasoning above.
+  assert.match(defOf('Safe:'), /at least one IP family that counts is different/)
+  const s1 = step1Flat()
+  const para = s1.slice(s1.indexOf('**The route states.**'), s1.indexOf('**The one early write.**'))
+  assert.ok(para.length > 100, 'the route-state paragraph moved; update this test')
+  // Safe's own "each other ... different or no route" needs a different family, so it does not count here.
+  // defOf runs to the next asterisk, so Unproven also carries the "Safe is stricter" sentence,
+  // which says only that no route is not a Leak: it names no state for this input either.
+  const states = ['Leak:', 'Safe:', 'Unproven:'].map(defOf).join(' ')
+    .replace('each other IP family that counts is different or no route', '')
+    .replace(/Safe is stricter than no Leak:[^.]*\./, '')
+  const named = /no route/i.test(states)
+  const catchAll = /\b(any other (route|result|input|case)|none of the (three|names|states)|otherwise|every other (route|input|case))\b/i.test(para)
+  assert.ok(named || catchAll,
+    'with `NetworkMode` on the current Gluetun and every counting family "no route", Step 1 gives no route state: ' +
+    'Safe needs a different family, Unproven needs an unknown one (or none counting), and Leak needs an equal one')
+})
+
+// --- Round 7: start preconditions in step a, the tunnel wait, probe records -------
+//
+// One test per guidance step 1-8 of the fifth gate round, each pinning the exact
+// new sentence. A pass proves only that the text states the rule.
+
+test('Step 1 names every other route: none of the three names, not a Leak, and a fault for each check', () => {
+  assert.match(step1Flat(), /Any other route, for example `NetworkMode` on the current Gluetun with every IP family that counts no route, is none of the three names\. It is not a Leak, and each check in "Stack fixes" is a fault on it\./)
+})
+
+test('step a refuses a start when a marker has no stop time or qBittorrent started after the latest stop', () => {
+  assert.match(procedure(), /Also run it only when every open marker has a stop time, and the start time of qBittorrent \(`docker inspect --format '\{\{\.State\.StartedAt\}\}'`\) is not later than the latest stop time\. If either is not true, do not start qBittorrent, keep the marker open, and report it\. The outcome is "not started"\./)
+})
+
+test('marker times come from the Docker host clock: FinishedAt for a stop, StartedAt for a start', () => {
+  assert.match(flat(stackFixes()), /Each step that stops qBittorrent and writes a marker writes the stop time into it: the `State\.FinishedAt` of qBittorrent \(`docker inspect --format '\{\{\.State\.FinishedAt\}\}'`\), read right after the stop\. Write each start time the same way, from `State\.StartedAt`, so that every time in the marker comes from the clock of the Docker host\./)
+})
+
+test('ladder step 5 and probe step 6 wait at most 2 minutes for the tunnel before the Gluetun-side check', () => {
+  assert.match(flat(stackFix('VPN ladder.')), /5\. Wait for the tunnel: read `tunnel_up` every 10 seconds until it is true, for at most 2 minutes\. Then do the Gluetun-side check\./)
+  assert.match(flat(stackFix('Port or encryption-preset probe.')), /6\. Wait for the tunnel as ladder step 5 says\. Then do the Gluetun-side check\./)
+})
+
+test('the probe writes the original value back when the run has no candidate left, and records both endings for the gate', () => {
+  const b = flat(stackFix('Port or encryption-preset probe.'))
+  assert.match(b, /When this run has no candidate left to try \(every listed candidate was tried, or 2 were tried in this run\), and each one failed the Gluetun-side check, write the original value back\. Then recreate Gluetun the same way, keep the marker open, record in the run folder that the probe ended with no passing candidate, and report it\./)
+  assert.match(b, /keep qBittorrent stopped and the marker open, record in the run folder that the probe stopped on cannot evaluate, and put the key under "Needs your decision"/)
+  assert.match(b, /No kept run folder records a probe that ended with no passing candidate, a probe that stopped on cannot evaluate, or an original value with no recorded ending\. If one does, make no probe, and put the key under "Needs your decision" with each original value that those records hold\./)
+})
+
+test('ladder step 7 names the unknown family or the unreadable value, in both places', () => {
+  const b = flat(stackFix('VPN ladder.'))
+  assert.equal(b.split('the report names the unknown IP family, or the value that could not be read').length - 1, 2)
+  assert.doesNotMatch(b.replace(/the report names the unknown IP family, or the value that could not be read/g, ''), /names the unknown IP family/)
+})
+
+test('the early write never starts a qBittorrent that was stopped with no open marker', () => {
+  assert.match(flat(earlyWrite()), /the audit never starts a qBittorrent that was stopped with no open marker\./)
+})
+
+test('the report names the restart-policy limit only for policies that restart a stopped container', () => {
+  assert.match(flat(section('Step 7')), /If the restart policy of the container is not `no` or `unless-stopped`, say that a `docker stop` can last only until Docker or the host restarts\./)
+})
+
+// --- Marker times and the tunnel wait: scope and unreadable values -------------
+test('the marker time rule covers every stop and start, and an unreadable time starts nothing', () => {
+  const fixes = subsection(section('Step 5'), 'Stack fixes').replace(/\s+/g, ' ')
+  assert.match(fixes, /This rule covers every stop and every start of qBittorrent in this skill, the early write in Step 1 and step c of "Start qBittorrent safely" included/)
+  assert.match(fixes, /If a time that a compare needs cannot be read, do not start qBittorrent, and report it/)
+})
+
+test('a read from the tunnel wait never decides the Gluetun-side check', () => {
+  const fixes = subsection(section('Step 5'), 'Stack fixes').replace(/\s+/g, ' ')
+  assert.match(fixes, /Then do the Gluetun-side check\. The check does its own fresh reads, and judges only those\. A read from the wait never decides the check\./)
+})
+
+
+// --- Tester additions, round 6: Docker facts behind the marker and report rules ---
+//
+// An isolated docker:dind check (Engine 29.10.1, Compose v5.8.0) backs these:
+// - `docker stop` sets State.FinishedAt and keeps State.StartedAt; `docker start`
+//   sets StartedAt later than the last FinishedAt. So "StartedAt later than the
+//   marker stop time" means a start after that stop.
+// - After a daemon restart, a stopped container with `--restart always` runs again,
+//   and so does `--restart on-failure` when the stop ended with a non-zero code
+//   (a SIGKILL after the stop timeout gives 137). `no` and `unless-stopped` stay
+//   stopped. The new StartedAt is later than the stop, so the marker compare sees
+//   that start.
+// - `compose up --no-start` recreates a container with StartedAt and FinishedAt
+//   both 0001-01-01T00:00:00Z (Docker's zero time), and a recreated Gluetun gets a
+//   new ID while a stopped qBittorrent keeps `NetworkMode` on the old one.
+
+test('the restart-policy report line exempts only `no` and `unless-stopped`, never `always` or `on-failure`', () => {
+  const line = flat(section('Step 7')).match(/[^.]*restart policy[^.]*\./)
+  assert.ok(line, 'Step 7 has no restart-policy sentence')
+  const exempt = line[0].match(/is not ([^,]*?), say/)
+  assert.ok(exempt, `the restart-policy sentence names no exempt set: ${line[0]}`)
+  const named = [...exempt[1].matchAll(/`([a-z-]+)`/g)].map((m) => m[1]).sort()
+  assert.deepEqual(named, ['no', 'unless-stopped'],
+    'dind: a stopped container with `always`, or `on-failure` after a non-zero stop code, runs again after a daemon restart')
+})
+
+test('the new catch-all route passes the VPN leak row and fails the VPN tunnel row, so the ladder (not the early write) handles it', () => {
+  // A qBittorrent left with only loopback is "not a Leak": the early write stops
+  // only on a Leak, so ladder step 1 must be the stop. That needs the leak row to
+  // let it through and the tunnel row to fault on it.
+  assert.match(step1Flat(), /It is not a Leak, and each check in "Stack fixes" is a fault on it\./)
+  assert.match(flat(earlyWrite()), /If the route is a Leak while qBittorrent runs/)
+  const rows = section('Step 4').split('\n')
+  const leak = rows.find((l) => l.startsWith('| VPN leak |'))
+  const tunnel = rows.find((l) => l.startsWith('| VPN tunnel |'))
+  assert.ok(leak && tunnel, 'the VPN leak or VPN tunnel row moved')
+  assert.match(leak.split('|')[2], /The route is not a Leak, and no IP family that counts is unknown/)
+  assert.match(tunnel.split('|')[3], /A check is a fault/)
+  assert.match(stackFix('VPN ladder.'), /Use it when the VPN leak row is a fault, the VPN tunnel row is a fault/)
+})
+
+test('every Gluetun start, restart, or recreate in the ladder and the probe is followed by the tunnel wait before the next Gluetun-side check', () => {
+  const sites = [
+    [rawBullet(stackFixes(), 'VPN ladder.'), /Gluetun crashed: start it \(`docker start`\)|Restart Gluetun \(`docker restart`\)/g],
+    [rawBullet(stackFixes(), 'Port or encryption-preset probe.'), /up -d --no-deps --pull never <gluetun service>/g],
+  ]
+  let seen = 0
+  for (const [text, re] of sites) {
+    for (const m of text.matchAll(re)) {
+      seen++
+      const after = text.slice(m.index)
+      const check = after.search(/[Dd]o the Gluetun-side check/)
+      if (check < 0) continue
+      const wait = after.search(/Wait for the tunnel/)
+      assert.ok(wait >= 0 && wait < check, `no tunnel wait between "${m[0]}" and the next Gluetun-side check`)
+    }
+  }
+  assert.ok(seen >= 3, `only ${seen} Gluetun start, restart, or recreate sites found; update this test`)
+})
+
+// Proposal: a probe that a run leaves part done (the session ends after step 2
+// writes a candidate, for example during the 2-minute tunnel wait) records no
+// ending, so the cross-run gate lets the next run probe again. That run's step 8
+// then records the candidate as "the original value", and a later write-back
+// restores the candidate. Memory gets the value only "at the end", and run-folder
+// rotation can delete the only record. Any fix passes, for example: gate on a kept
+// run folder that records an original value with no recorded ending.
+test('a probe with a recorded original value and no recorded ending blocks the next probe', () => {
+  const gate = flat(rawBullet(stackFixes(), 'Port or encryption-preset probe.').split('Then do these steps')[0])
+  assert.match(gate, /original value[^.]*(no|without)[^.]*(ending|result|record)/i)
+})
+
+// --- The probe never loses the original value across runs ----------------------
+//
+// The probe gate is an allow-list: only a recorded ending clears a probe. An
+// original value with no recorded ending (a run that stopped part way) blocks
+// the next probe, and the original value is in memory before the first edit.
+test('probe step 6 records that the probe ended with a passing candidate', () => {
+  const fixes = subsection(section('Step 5'), 'Stack fixes').replace(/\s+/g, ' ')
+  assert.match(fixes, /do not write the original value back\. Record in the run folder that the probe ended with a passing candidate\./)
+})
+
+test('probe step 8 records the original value in the run folder and in memory before the edit', () => {
+  const fixes = subsection(section('Step 5'), 'Stack fixes').replace(/\s+/g, ' ')
+  assert.match(fixes, /Record the original value in the run folder and in memory before step 2 writes the edit, and in the report at the end\./)
+  assert.doesNotMatch(fixes, /in memory at the end/)
+})
+
+test('the probe gate blocks on an original value with no recorded ending, and gives each original value to the user', () => {
+  const fixes = subsection(section('Step 5'), 'Stack fixes').replace(/\s+/g, ' ')
+  assert.match(fixes, /No kept run folder records a probe that ended with no passing candidate, a probe that stopped on cannot evaluate, or an original value with no recorded ending\. If one does, make no probe, and put the key under "Needs your decision" with each original value that those records hold\./)
+})
+
