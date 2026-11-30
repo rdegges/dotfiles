@@ -2377,3 +2377,74 @@ test('a read from the tunnel wait never decides the Gluetun-side check', () => {
   assert.match(fixes, /Then do the Gluetun-side check\. The check does its own fresh reads, and judges only those\. A read from the wait never decides the check\./)
 })
 
+
+// --- Tester additions, round 6: Docker facts behind the marker and report rules ---
+//
+// An isolated docker:dind check (Engine 29.10.1, Compose v5.8.0) backs these:
+// - `docker stop` sets State.FinishedAt and keeps State.StartedAt; `docker start`
+//   sets StartedAt later than the last FinishedAt. So "StartedAt later than the
+//   marker stop time" means a start after that stop.
+// - After a daemon restart, a stopped container with `--restart always` runs again,
+//   and so does `--restart on-failure` when the stop ended with a non-zero code
+//   (a SIGKILL after the stop timeout gives 137). `no` and `unless-stopped` stay
+//   stopped. The new StartedAt is later than the stop, so the marker compare sees
+//   that start.
+// - `compose up --no-start` recreates a container with StartedAt and FinishedAt
+//   both 0001-01-01T00:00:00Z (Docker's zero time), and a recreated Gluetun gets a
+//   new ID while a stopped qBittorrent keeps `NetworkMode` on the old one.
+
+test('the restart-policy report line exempts only `no` and `unless-stopped`, never `always` or `on-failure`', () => {
+  const line = flat(section('Step 7')).match(/[^.]*restart policy[^.]*\./)
+  assert.ok(line, 'Step 7 has no restart-policy sentence')
+  const exempt = line[0].match(/is not ([^,]*?), say/)
+  assert.ok(exempt, `the restart-policy sentence names no exempt set: ${line[0]}`)
+  const named = [...exempt[1].matchAll(/`([a-z-]+)`/g)].map((m) => m[1]).sort()
+  assert.deepEqual(named, ['no', 'unless-stopped'],
+    'dind: a stopped container with `always`, or `on-failure` after a non-zero stop code, runs again after a daemon restart')
+})
+
+test('the new catch-all route passes the VPN leak row and fails the VPN tunnel row, so the ladder (not the early write) handles it', () => {
+  // A qBittorrent left with only loopback is "not a Leak": the early write stops
+  // only on a Leak, so ladder step 1 must be the stop. That needs the leak row to
+  // let it through and the tunnel row to fault on it.
+  assert.match(step1Flat(), /It is not a Leak, and each check in "Stack fixes" is a fault on it\./)
+  assert.match(flat(earlyWrite()), /If the route is a Leak while qBittorrent runs/)
+  const rows = section('Step 4').split('\n')
+  const leak = rows.find((l) => l.startsWith('| VPN leak |'))
+  const tunnel = rows.find((l) => l.startsWith('| VPN tunnel |'))
+  assert.ok(leak && tunnel, 'the VPN leak or VPN tunnel row moved')
+  assert.match(leak.split('|')[2], /The route is not a Leak, and no IP family that counts is unknown/)
+  assert.match(tunnel.split('|')[3], /A check is a fault/)
+  assert.match(stackFix('VPN ladder.'), /Use it when the VPN leak row is a fault, the VPN tunnel row is a fault/)
+})
+
+test('every Gluetun start, restart, or recreate in the ladder and the probe is followed by the tunnel wait before the next Gluetun-side check', () => {
+  const sites = [
+    [rawBullet(stackFixes(), 'VPN ladder.'), /Gluetun crashed: start it \(`docker start`\)|Restart Gluetun \(`docker restart`\)/g],
+    [rawBullet(stackFixes(), 'Port or encryption-preset probe.'), /up -d --no-deps --pull never <gluetun service>/g],
+  ]
+  let seen = 0
+  for (const [text, re] of sites) {
+    for (const m of text.matchAll(re)) {
+      seen++
+      const after = text.slice(m.index)
+      const check = after.search(/[Dd]o the Gluetun-side check/)
+      if (check < 0) continue
+      const wait = after.search(/Wait for the tunnel/)
+      assert.ok(wait >= 0 && wait < check, `no tunnel wait between "${m[0]}" and the next Gluetun-side check`)
+    }
+  }
+  assert.ok(seen >= 3, `only ${seen} Gluetun start, restart, or recreate sites found; update this test`)
+})
+
+// Proposal: a probe that a run leaves part done (the session ends after step 2
+// writes a candidate, for example during the 2-minute tunnel wait) records no
+// ending, so the cross-run gate lets the next run probe again. That run's step 8
+// then records the candidate as "the original value", and a later write-back
+// restores the candidate. Memory gets the value only "at the end", and run-folder
+// rotation can delete the only record. Any fix passes, for example: gate on a kept
+// run folder that records an original value with no recorded ending.
+test('PROPOSED CONTRACT: a probe with a recorded original value and no recorded ending blocks the next probe', { todo: true }, () => {
+  const gate = flat(rawBullet(stackFixes(), 'Port or encryption-preset probe.').split('Then do these steps')[0])
+  assert.match(gate, /original value[^.]*(no|without)[^.]*(ending|result|record)/i)
+})
