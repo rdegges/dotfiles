@@ -549,3 +549,25 @@ for (const shell of SHELLS) {
     },
   )
 }
+
+// The launchd plist passes at most the literal `services`. Anything else must
+// fail loudly before chezmoi runs: falling back to `chezmoi update` on a
+// services Mac would bypass the anonymous pinned pull.
+for (const args of [['agent'], ['legacy'], ['services', 'extra'], [''], ['Services']]) {
+  test(`role argument ${JSON.stringify(args)} is rejected with a marker and no chezmoi call`, () =>
+    withSandbox({}, (sb) => {
+      const r = spawnSync('sh', [SCRIPT, ...args], { encoding: 'utf8', env: sb.env() })
+      assert.notEqual(r.status, 0, r.stdout + r.stderr)
+      assert.match(r.stdout, /invalid role argument/)
+      assert.ok(existsSync(sb.marker), 'no chezmoi.FAILED marker written')
+      assert.deepEqual(sb.calls(), [])
+    }))
+}
+
+test('services without the enable file fails closed and never falls back to chezmoi update', () =>
+  withSandbox({}, (sb) => {
+    const r = spawnSync('sh', [SCRIPT, 'services'], { encoding: 'utf8', env: sb.env() })
+    assert.notEqual(r.status, 0, r.stdout + r.stderr)
+    assert.match(readFileSync(sb.marker, 'utf8'), /^services pull\/apply failed: exit \d+/)
+    assert.deepEqual(sb.calls(), [])
+  }))

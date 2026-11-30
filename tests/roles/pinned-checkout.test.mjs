@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { source } from './render.mjs'
@@ -141,3 +141,50 @@ test('a saved dedicated role rejects even bootstrap.sh legacy before generating 
     assert.equal(existsSync(join(f.home, 'keygen')), role === 'legacy')
   }
 })
+
+test('a services pull with no new upstream commit is a clean no-op that still applies', t => {
+  const f = fixture(t)
+  mkdirSync(join(f.home, '.cron/logs'), { recursive: true })
+  assert.equal(f.run(first, { role: 'services' }).status, 0)
+  f.git(f.src, 'remote', 'set-url', 'origin', url)
+  const cm = join(f.base, 'chezmoi')
+  writeFileSync(cm, '#!/bin/sh\necho x >> "' + join(f.base, 'applies') + '"\n', { mode: 0o755 })
+  const pull = () => f.run('sh "$job" services', { job: join(source, 'dot_cron/executable_chezmoi-update.sh'), CHEZMOI: cm, WAIT_FOR_NETWORK: '/bin/true' })
+  for (let i = 0; i < 2; i++) {
+    const r = pull()
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+  }
+  const tip = f.git(f.upstream, 'rev-parse', 'HEAD')
+  assert.equal(f.git(f.src, 'rev-parse', 'HEAD'), tip)
+  assert.equal(f.git(f.src, 'rev-parse', 'refs/remotes/origin/main'), tip)
+  assert.equal(f.git(f.src, 'status', '--porcelain', '--untracked-files=all'), '')
+  assert.equal(readFileSync(join(f.base, 'applies'), 'utf8'), 'x\nx\n')
+  assert.equal(existsSync(join(f.home, '.cron/logs/chezmoi.FAILED')), false)
+})
+
+for (const tamper of ['symlinked source', 'second origin URL', 'symlinked .git']) {
+  test('services pull refuses a ' + tamper + ' and leaves HEAD at the pin', t => {
+    const f = fixture(t)
+    mkdirSync(join(f.home, '.cron/logs'), { recursive: true })
+    assert.equal(f.run(first, { role: 'services' }).status, 0)
+    f.git(f.src, 'remote', 'set-url', 'origin', url)
+    let checkout = f.src
+    if (tamper === 'symlinked source') {
+      checkout = join(f.base, 'elsewhere')
+      renameSync(f.src, checkout)
+      symlinkSync(checkout, f.src)
+    } else if (tamper === 'second origin URL') {
+      f.git(f.src, 'config', '--add', 'remote.origin.url', 'https://example.org/evil.git')
+    } else {
+      renameSync(join(f.src, '.git'), join(f.base, 'gitdir'))
+      symlinkSync(join(f.base, 'gitdir'), join(f.src, '.git'))
+    }
+    const cm = join(f.base, 'chezmoi')
+    writeFileSync(cm, '#!/bin/sh\ntouch "' + join(f.base, 'applied') + '"\n', { mode: 0o755 })
+    const r = f.run('sh "$job" services', { job: join(source, 'dot_cron/executable_chezmoi-update.sh'), CHEZMOI: cm, WAIT_FOR_NETWORK: '/bin/true' })
+    assert.notEqual(r.status, 0, r.stdout + r.stderr)
+    assert.equal(existsSync(join(f.base, 'applied')), false)
+    assert.ok(existsSync(join(f.home, '.cron/logs/chezmoi.FAILED')))
+    assert.equal(f.git(checkout, 'rev-parse', 'HEAD'), f.pin)
+  })
+}

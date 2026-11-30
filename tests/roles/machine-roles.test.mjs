@@ -146,3 +146,42 @@ for (const [data, key] of [[{ role: 'agnt' }, 'role'], [{ role: true }, 'role'],
       'run_onchange_after_zz-restart-claude-remote-control.sh.tmpl']) assert.equal(render(hook, data), '')
   })
 }
+
+// Legacy Macs that never re-ran init have no role key. Their installers must keep
+// warning and continuing; only the agent turns every failure into a failed apply.
+for (const data of [{}, { role: 'legacy' }]) {
+  test('legacy installers keep warn-and-continue ' + JSON.stringify(data), () => {
+    const skills = render('run_onchange_install-claude-skills.sh.tmpl', data)
+    assert.match(skills, /npx skills add "\$source" -g -y 2>&1 \|\| echo "Warning: failed to install \$source"/)
+    assert.equal(skills.match(/^ *exit 0$/gm)?.length, 2)
+    assert.doesNotMatch(skills, /exit 1/)
+    const tools = render('run_onchange_install-tool-versions.sh.tmpl', data)
+    assert.match(tools, /asdf install "\$tool" "\$version" \|\| echo "Warning/)
+    assert.doesNotMatch(tools, /exit 1|npx skills/)
+  })
+}
+test('agent tool-version installer fails on every missing prerequisite and installs skills strictly', () => {
+  const tools = render('run_onchange_install-tool-versions.sh.tmpl', { role: 'agent' })
+  assert.match(tools, /asdf install "\$tool" "\$version" \|\| exit 1/)
+  assert.doesNotMatch(tools, /Warning|exit 0/)
+  assert.match(tools, /npx skills add "\$source" -g -y 2>&1\n/)
+  assert.equal(render('run_onchange_install-claude-skills.sh.tmpl', { role: 'agent' }), '')
+})
+
+// Run the rendered agent installer: a failing skill install must fail the apply.
+test('agent skill installer exits non-zero when one skill fails', t => {
+  const home = mkdtempSync(join(tmpdir(), 'agent-skills-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const bin = join(home, 'bin')
+  mkdirSync(bin)
+  mkdirSync(join(home, '.agents'))
+  writeFileSync(join(home, '.agents/skills.txt'), 'good/skill\nbad/skill\n')
+  writeFileSync(join(home, '.tool-versions'), '')
+  writeFileSync(join(bin, 'asdf'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+  writeFileSync(join(bin, 'npx'), '#!/bin/sh\necho "$*" >> "$HOME/npx"\ncase "$3" in bad/*) exit 7;; esac\n', { mode: 0o755 })
+  const script = render('run_onchange_install-tool-versions.sh.tmpl', { role: 'agent' })
+  const r = spawnSync('bash', [], { input: script, encoding: 'utf8', env: { HOME: home, PATH: bin + ':/usr/bin:/bin' } })
+  assert.notEqual(r.status, 0, r.stdout)
+  assert.doesNotMatch(r.stdout, /installation complete/)
+  assert.equal(readFileSync(join(home, 'npx'), 'utf8'), 'skills add good/skill -g -y\nskills add bad/skill -g -y\n')
+})

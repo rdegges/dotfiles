@@ -384,3 +384,14 @@ for (const role of ['agent', 'services']) {
     assert.deepEqual(sb.calls().map(c => c.replace(sb.home, 'HOME')), expected)
   }))
 }
+
+for (const args of [['legacy'], ['agent', 'services'], [''], ['Agent']]) {
+  test(`update: role argument ${JSON.stringify(args)} exits 2 with a marker before any updater runs`, () =>
+    withUpdate({}, (sb) => {
+      const r = sb.run({}, ['sh'], args)
+      assert.equal(r.status, 2, r.stdout + r.stderr)
+      assert.match(readFileSync(sb.marker, 'utf8'), /update: invalid role argument/)
+      assert.deepEqual(sb.calls(), [])
+      assert.equal(existsSync(sb.stamp), false)
+    }))
+}

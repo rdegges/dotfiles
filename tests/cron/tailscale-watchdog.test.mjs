@@ -1343,3 +1343,13 @@ test('services reports an outage and recovery through the marker with a mail exe
     assert.deepEqual(sb.mails(), [])
     assert.ok(tsCalls(sb).length > 0)
   }))
+
+for (const args of [['--marker-only'], ['--markers-only', 'x'], ['']]) {
+  test(`an unknown argument ${JSON.stringify(args)} exits 2 before touching Tailscale or mail`, () =>
+    withSandbox({ backend: 'NeedsLogin' }, sb => {
+      const r = sb.run({}, { args })
+      assert.equal(r.status, 2, r.stdout + r.stderr)
+      assert.deepEqual(tsCalls(sb), [])
+      assert.deepEqual(sb.mails(), [])
+    }))
+}

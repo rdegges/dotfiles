@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { render, source } from '../roles/render.mjs'
@@ -18,6 +18,8 @@ function fixture(t, data) {
   stub('pmset', 'exit 0')
   stub('plutil', 'exec python3 -c \'import plistlib,sys; plistlib.load(open(sys.argv[1],"rb"))\' "$2"')
   stub('launchctl', [
+    // NOGUI: no Aqua session (an SSH apply before anyone signs in at the console).
+    '[[ -z $NOGUI ]] || { echo "Bad request." >&2; exit 125; }',
     'case $1 in', ' print-disabled) printf \'disabled services = {\\n%s\\n}\\n\' "$DISABLED";;',
     ' print) [[ $2 == gui/*/* ]] || exit 0; [[ -f $HOME/loaded ]] || exit 113;;',
     ' bootstrap) [[ -z $BROKEN ]] || exit 8; touch "$HOME/loaded"; "$HOME/.cron/lock-at-login.sh";;',
@@ -116,3 +118,91 @@ for (const [saved, flags, key] of [
     }
   })
 }
+
+// Existing legacy Macs never re-ran init, so their config has no role key.
+for (const data of [{}, { role: 'legacy' }]) {
+  test('legacy apply with automatic login off never sleeps the display or queries the lock policy ' + JSON.stringify(data), t => {
+    const { run, calls, home } = fixture(t, data)
+    for (let i = 0; i < 2; i++) assert.equal(run().status, 0)
+    assert.equal(calls().match(/launchctl bootstrap/g)?.length, 1)
+    assert.doesNotMatch(calls(), /pmset displaysleepnow|sysadminctl|-currentHost/)
+    assert.equal(existsSync(join(home, '.cron/logs/session-policy.FAILED')), false)
+  })
+}
+
+// README: "For a legacy Mac with automatic login, set an immediate password challenge".
+test('legacy apply with automatic login on fails closed until the password is required immediately', t => {
+  const { run, calls, home } = fixture(t, {})
+  const on = { PROBE: 'rdegges', PROBE_RC: '0' }
+  const r = run({ ...on, POLICY: 'screenLock delay is 300 seconds' })
+  assert.notEqual(r.status, 0)
+  assert.ok(existsSync(join(home, '.cron/logs/session-policy.FAILED')))
+  assert.ok(existsSync(join(home, '.cron/logs/lock-at-login.FAILED')))
+  writeFileSync(join(home, 'calls'), '')
+  assert.equal(run(on).status, 0)
+  assert.doesNotMatch(calls(), /pmset displaysleepnow/, 'a passing --check must not sleep the display')
+  assert.equal(existsSync(join(home, '.cron/logs/session-policy.FAILED')), false)
+})
+
+test('apply restores a tampered lock script and reloads a changed plist', t => {
+  const { run, calls, home } = fixture(t, { role: 'services' })
+  assert.equal(run().status, 0)
+  const script = join(home, '.cron/lock-at-login.sh')
+  const plist = join(home, 'Library/LaunchAgents/com.rdegges.lock-at-login.plist')
+  const [goodScript, goodPlist] = [readFileSync(script, 'utf8'), readFileSync(plist, 'utf8')]
+  writeFileSync(script, '#!/bin/bash\nexit 0\n')
+  writeFileSync(plist, goodPlist.replace('<true/>', '<false/>'))
+  writeFileSync(join(home, 'calls'), '')
+  assert.equal(run().status, 0)
+  assert.equal(readFileSync(script, 'utf8'), goodScript)
+  assert.equal(readFileSync(plist, 'utf8'), goodPlist)
+  assert.match(calls(), /launchctl bootout gui\/\d+\/com\.rdegges\.lock-at-login\nlaunchctl bootstrap/)
+  // No stray staging files are left beside the installed copies.
+  assert.deepEqual(readdirSync(join(home, '.cron')).filter(f => f.startsWith('.lock')), [])
+  assert.deepEqual(readdirSync(join(home, 'Library/LaunchAgents')).filter(f => f.startsWith('.lock')), [])
+})
+
+for (const [override, ok] of [['enabled', true], ['false', true], ['disabled', false], ['true', false]]) {
+  test('an existing "' + override + '" launchd override ' + (ok ? 'permits' : 'blocks') + ' the guard', t => {
+    const { run, home } = fixture(t, { role: 'services' })
+    const r = run({ DISABLED: '\t"com.rdegges.lock-at-login" => ' + override + '\n\t"com.apple.Siri.agent" => disabled' })
+    assert.equal(r.status === 0, ok, r.stderr)
+    assert.equal(existsSync(join(home, 'loaded')), ok)
+  })
+}
+
+test('agent refuses a stale lock script left from another role', t => {
+  const { run, home } = fixture(t, { role: 'agent' })
+  mkdirSync(join(home, '.cron'), { recursive: true })
+  writeFileSync(join(home, '.cron/lock-at-login.sh'), '')
+  assert.notEqual(run().status, 0)
+  assert.ok(existsSync(join(home, '.cron/logs/session-policy.FAILED')))
+  assert.equal(existsSync(join(home, 'loaded')), false)
+})
+
+// PROPOSED CONTRACT (todo, does not fail the suite): the parser accepts only one
+// "disabled services" block. Verify `launchctl print-disabled gui/$(id -u)` on a
+// real Mac: if it also prints a "login item associations = { ... }" block, every
+// non-agent apply fails here even though the guard's label is not disabled.
+test('PROPOSED CONTRACT: a trailing login item associations block does not block the guard', { todo: true }, t => {
+  const { run, home } = fixture(t, { role: 'services' })
+  const r = run({ DISABLED: '\t"com.apple.Siri.agent" => disabled\n}\n\nlogin item associations = {\n\t"com.google.keystone.agent" => "com.google.Chrome"' })
+  assert.equal(r.status, 0, r.stderr)
+  assert.ok(existsSync(join(home, 'loaded')))
+})
+
+// PROPOSED CONTRACT (todo): before this change a legacy `chezmoi apply` over SSH
+// with nobody signed in at the console succeeded. The run_before hook now needs
+// the gui/<uid> domain on every legacy apply, so it aborts the whole apply.
+test('PROPOSED CONTRACT: a legacy apply without an Aqua session is not blocked by the guard hook', { todo: true }, t => {
+  const { run } = fixture(t, {})
+  const r = run({ NOGUI: '1' })
+  assert.equal(r.status, 0, r.stderr)
+})
+
+test('services fails the apply hook with a marker when no Aqua session exists', t => {
+  const { run, home } = fixture(t, { role: 'services' })
+  assert.notEqual(run({ NOGUI: '1' }).status, 0)
+  assert.ok(existsSync(join(home, '.cron/logs/session-policy.FAILED')))
+  assert.equal(existsSync(join(home, 'loaded')), false)
+})
