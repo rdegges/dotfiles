@@ -26,7 +26,7 @@ grep -vE '^[[:space:]]*(#|$)' "$SKILLS_FILE" | while read -r source; do
     source="${source%%[[:space:]]*}"
     [ -z "$source" ] && continue
     echo "Installing skill: $source"
-    npx skills add "$source" -g -y 2>&1{{ if ne (index . "role") "agent" }} || echo "Warning: failed to install $source"{{ end }}
-done
+    npx skills add "$source" -g -y 2>&1{{ if eq (index . "role") "agent" }} || exit 1{{ else }} || echo "Warning: failed to install $source"{{ end }}
+done{{ if eq (index . "role") "agent" }} || exit 1{{ end }}
 
 echo "Claude Code skills installation complete."

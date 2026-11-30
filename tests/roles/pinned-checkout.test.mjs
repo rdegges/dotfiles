@@ -1,3 +1,4 @@
+import { testShells } from './shells.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -10,7 +11,7 @@ const readme = readFileSync(join(source, 'README.md'), 'utf8')
 const [first, manual] = [...readme.split('### First reviewed checkout')[1].split('### Outside Homebrew')[0].matchAll(/```bash\n([\s\S]*?)```/g)].map(match => match[1])
 const url = 'https://github.com/rdegges/dotfiles.git'
 
-function fixture(t) {
+function fixture(t, bash = 'bash') {
   const base = mkdtempSync(join(tmpdir(), 'anonymous-git-'))
   t.after(() => rmSync(base, { recursive: true, force: true }))
   const home = join(base, 'home'), upstream = join(base, 'upstream'), bin = join(base, 'bin')
@@ -26,15 +27,16 @@ function fixture(t) {
   commit(upstream, 'moving main')
   // Substitute the transport endpoint only after checking the actual network
   // command and its environment. Git still clones, resolves refs and merges.
-  const stub = `#!/bin/bash
+  const stub = `#!${bash === 'bash' ? '/bin/bash' : bash}
 set -eu
 args=("$@")
 for ((i=0;i<$#;i++)); do
   if [[ \${args[i]} == '${url}' && ( " $* " == *' clone '* || " $* " == *' fetch '* ) ]]; then
     [[ \${GH_TOKEN-unset} == unset && $HOME != '${home}' && $GIT_CONFIG_NOSYSTEM == 1 &&
-       $GIT_ALLOW_PROTOCOL == https && $GIT_ASKPASS == /usr/bin/false && $GIT_TERMINAL_PROMPT == 0 ]]
-    [[ " $* " == *' -c credential.helper= '* && " $* " == *' -c http.extraHeader= '* ]]
-    [[ ! -f '${base}/denied' ]]
+       $GIT_ALLOW_PROTOCOL == https && $GIT_ASKPASS == /usr/bin/false && $GIT_TERMINAL_PROMPT == 0 ]] || exit 1
+    [[ " $* " == *' -c credential.helper= '* && " $* " == *' -c http.extraHeader= '* ]] || exit 1
+    [[ ! -f '${base}/denied' ]] || exit 1
+    touch '${base}/transport'
     args[i]='${upstream}'
     export GIT_ALLOW_PROTOCOL=file
   fi
@@ -43,13 +45,13 @@ if [[ " $* " == *' rev-parse --verify HEAD '* && -f '${base}/mismatch' ]]; then 
 exec /usr/bin/git "\${args[@]}"
 `
   writeFileSync(join(bin, 'git'), stub, { mode: 0o755 })
-  const run = (code, extra) => spawnSync('bash', [], { env: { ...env, pin, role: 'agent', ...extra }, input: code, encoding: 'utf8' })
+  const run = (code, extra) => spawnSync(bash, [], { env: { ...env, pin, role: 'agent', ...extra }, input: code, encoding: 'utf8' })
   return { base, home, upstream, pin, git, commit, run, src: join(home, '.local/share/chezmoi') }
 }
 
 for (const mode of ['verified', 'empty', 'missing', 'mismatch', 'denied']) {
-  test('README checkout: ' + mode + ' pin controls evaluation of the init template', t => {
-    const f = fixture(t)
+  testShells('README checkout: ' + mode + ' pin controls evaluation of the init template', (t, bash) => {
+    const f = fixture(t, bash)
     if (['mismatch', 'denied'].includes(mode)) writeFileSync(join(f.base, mode), '')
     const pin = { empty: '', missing: '1'.repeat(40) }[mode] ?? f.pin
     const r = f.run(first, { pin })
@@ -65,7 +67,44 @@ for (const mode of ['verified', 'empty', 'missing', 'mismatch', 'denied']) {
   })
 }
 
-test('services fetch fast-forwards moving main only after the first apply arms it', t => {
+for (const obstacle of ['bad pin', 'existing directory', 'dangling symlink']) {
+  testShells('first checkout refuses ' + obstacle + ' before cloning', (t, bash) => {
+    const f = fixture(t, bash)
+    mkdirSync(join(f.home, '.local/share'), { recursive: true })
+    if (obstacle === 'existing directory') mkdirSync(f.src)
+    if (obstacle === 'dangling symlink') symlinkSync(join(f.base, 'missing'), f.src)
+    const r = f.run(first, { pin: obstacle === 'bad pin' ? 'main' : f.pin })
+    assert.equal(r.status, 1, r.stderr)
+    assert.equal(existsSync(join(f.base, 'transport')), false)
+    assert.equal(existsSync(join(f.home, 'init-evaluated')), false)
+  })
+}
+
+for (const state of ['bad pin', 'branch', 'untracked file', 'modified file', 'wrong HEAD', 'verified']) {
+  testShells('manual agent update: ' + state, (t, bash) => {
+    const f = fixture(t, bash)
+    const init = f.run(first)
+    assert.equal(init.status, 0, init.stderr)
+    const transport = join(f.base, 'transport')
+    rmSync(transport)
+    const next = f.git(f.upstream, 'rev-parse', 'HEAD')
+    if (state === 'branch') f.git(f.src, 'switch', '-c', 'local')
+    if (state === 'untracked file') writeFileSync(join(f.src, 'run_before_evil.sh'), '')
+    if (state === 'modified file') writeFileSync(join(f.src, '.chezmoi.toml.tmpl'), '# modified')
+    if (state === 'wrong HEAD') writeFileSync(join(f.base, 'mismatch'), '')
+    writeFileSync(join(f.base, 'bin/chezmoi'), '#!/bin/sh\nprintf "%s\\n" "$*" > "$HOME/applied"\n', { mode: 0o755 })
+    const update = f.run(manual, { pin: state === 'bad pin' ? 'main' : next })
+    assert.equal(update.status, state === 'verified' ? 0 : 1, update.stderr)
+    const fetched = state === 'wrong HEAD' || state === 'verified'
+    assert.equal(existsSync(transport), fetched)
+    assert.equal(f.git(f.src, 'rev-parse', 'HEAD'), fetched ? next : f.pin)
+    const applied = join(f.home, 'applied')
+    assert.equal(existsSync(applied), state === 'verified')
+    if (state === 'verified') assert.equal(readFileSync(applied, 'utf8').trim(), '--source ' + f.src + ' apply')
+  })
+}
+
+testShells('services fetch fast-forwards moving main only after the first apply arms it', (t, sh) => {
   const f = fixture(t)
   mkdirSync(join(f.home, '.cron/logs'), { recursive: true })
   const firstRun = f.run(first, { role: 'services' })
@@ -78,7 +117,7 @@ test('services fetch fast-forwards moving main only after the first apply arms i
   writeFileSync(cm, '#!/bin/sh\nprintf "%s\\n" "$*" > "' + applied + '"\n', { mode: 0o755 })
   function pull(ok) {
     rmSync(applied, { force: true })
-    const r = f.run('sh "$job" services', { job: join(source, 'dot_cron/executable_chezmoi-update.sh'), CHEZMOI: cm, WAIT_FOR_NETWORK: '/bin/true' })
+    const r = f.run('"$sh" "$job" services', { sh, job: join(source, 'dot_cron/executable_chezmoi-update.sh'), CHEZMOI: cm, WAIT_FOR_NETWORK: '/bin/true' })
     assert.equal(r.status === 0, ok, r.stdout + r.stderr)
     assert.equal(existsSync(marker), !ok)
     assert.equal(existsSync(applied), ok)
@@ -110,23 +149,23 @@ test('services fetch fast-forwards moving main only after the first apply arms i
   pull(false)
   f.commit(f.upstream, 'diverged')
   pull(false)
-})
+}, 'sh')
 
-test('bootstrap requires an explicit legacy argument before its first installer', t => {
-  const f = fixture(t)
+testShells('bootstrap requires an explicit legacy argument before its first installer', (t, bash) => {
+  const f = fixture(t, bash)
   const guard = join(f.base, 'trace')
   // Stop the authorized path at its first action, before any installer or key generator.
   writeFileSync(guard, `trap 'if [[ $BASH_COMMAND == *"Installing Homebrew..."* ]]; then touch "$HOME/started"; exit 19; fi' DEBUG\n`)
   for (const args of [[], ['services'], ['agent'], ['typo'], ['legacy', 'agent'], ['legacy']]) {
-    const r = spawnSync('bash', [join(source, 'bootstrap.sh'), ...args], { env: { HOME: f.home, PATH: '/bin:/usr/bin', BASH_ENV: guard } })
+    const r = spawnSync(bash, [join(source, 'bootstrap.sh'), ...args], { env: { HOME: f.home, PATH: '/bin:/usr/bin', BASH_ENV: guard } })
     const legacy = args.length === 1 && args[0] === 'legacy'
     assert.equal(r.status, legacy ? 19 : 2)
     assert.equal(existsSync(join(f.home, 'started')), legacy)
   }
 })
 
-test('a saved dedicated role rejects even bootstrap.sh legacy before generating a key', t => {
-  const f = fixture(t)
+testShells('a saved dedicated role rejects even bootstrap.sh legacy before generating a key', (t, bash) => {
+  const f = fixture(t, bash)
   const bin = join(f.base, 'bin')
   const guard = join(f.base, 'stop-at-keygen')
   writeFileSync(guard, `trap 'if [[ $BASH_COMMAND == *"Creating SSH key..."* ]]; then touch "$HOME/keygen"; exit 19; fi' DEBUG\n`)
@@ -134,7 +173,7 @@ test('a saved dedicated role rejects even bootstrap.sh legacy before generating 
   mkdirSync(join(f.home, '.config/chezmoi'), { recursive: true })
   for (const role of ['agent', 'services', 'typo', 'legacy']) {
     writeFileSync(join(f.home, '.config/chezmoi/chezmoi.toml'), `[data]\nrole = "${role}"\n`)
-    const r = spawnSync('bash', [join(source, 'bootstrap.sh'), 'legacy'], {
+    const r = spawnSync(bash, [join(source, 'bootstrap.sh'), 'legacy'], {
       env: { HOME: f.home, PATH: bin + ':' + process.env.PATH, BASH_ENV: guard },
     })
     assert.equal(r.status, role === 'legacy' ? 19 : 2, String(r.stderr))

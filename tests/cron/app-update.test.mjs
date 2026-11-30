@@ -77,6 +77,7 @@
 // (this runs under Debian bash), or real mail delivery. Those need the
 // user-present Herdr relaunch and the first night's run on the homelab Mac.
 
+import { testShells } from '../roles/shells.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, existsSync, chmodSync, rmSync, readdirSync, statSync, symlinkSync, utimesSync, copyFileSync } from 'node:fs'
@@ -1709,7 +1710,7 @@ const DEFAULTS =
   'read) cat "$STATE/defaults/$2.$3" 2>/dev/null || { echo "The domain/default pair of ($2, $3) does not exist" >&2; exit 1; } ;;\n' +
   'esac\n'
 
-function runScriptSandbox(flags = { homelab: true }) {
+function runScriptSandbox(flags = { homelab: true }, bash = BASH) {
   const base = mkdtempSync(join(tmpdir(), 'homelab-updaters-'))
   const home = join(base, 'home')
   const bin = join(base, 'bin')
@@ -1726,13 +1727,13 @@ function runScriptSandbox(flags = { homelab: true }) {
     home,
     marker: join(home, '.cron/logs/homelab-updaters.FAILED'),
     calls: () => readFileSync(calls, 'utf8').split('\n').filter(Boolean),
-    run: (env = {}) => spawnSync(BASH, [script], { encoding: 'utf8', env: { HOME: home, PATH: `${bin}:${SYS_PATH}`, CALLS: calls, STATE: state, ...env } }),
+    run: (env = {}) => spawnSync(bash, [script], { encoding: 'utf8', env: { HOME: home, PATH: `${bin}:${SYS_PATH}`, CALLS: calls, STATE: state, ...env } }),
     cleanup: () => rmSync(base, { recursive: true, force: true }),
   }
 }
 
-for (const flags of [{ homelab: true }, { role: 'services' }]) test('run script: ' + JSON.stringify(flags) + ': writes SUEnableAutomaticChecks and SUAutomaticallyUpdate = true for Downie\'s bundle id, reads both back', () => {
-  const sb = runScriptSandbox(flags)
+for (const flags of [{ homelab: true }, { role: 'services' }]) testShells('run script: ' + JSON.stringify(flags) + ': writes SUEnableAutomaticChecks and SUAutomaticallyUpdate = true for Downie\'s bundle id, reads both back', (t, bash) => {
+  const sb = runScriptSandbox(flags, bash)
   try {
     const r = sb.run()
     assert.equal(r.status, 0, r.stdout + r.stderr)

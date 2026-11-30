@@ -7,7 +7,7 @@ set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 apt-get -o APT::Update::Error-Mode=any update -qq
 apt-get install -y --no-install-recommends bison build-essential autotools-dev busybox curl \
-  ffmpeg gawk git mawk mkvtoolnix openssh-client openssh-server original-awk procps python3 util-linux zsh
+  ffmpeg gawk git mawk mkvtoolnix openssh-client openssh-server original-awk procps python3 shfmt util-linux zsh
 # Installing gawk changes /usr/bin/awk. The suite also expects a mawk run.
 update-alternatives --set awk /usr/bin/mawk
 

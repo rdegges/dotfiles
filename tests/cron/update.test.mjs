@@ -22,6 +22,7 @@
 // It says nothing about the real brew, mas, asdf, gh, or launchd; one real
 // triggered run on the Mac covers those.
 
+import { testShells } from '../roles/shells.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, existsSync, chmodSync, rmSync, utimesSync } from 'node:fs'
@@ -377,12 +378,12 @@ test('bump: gh or asdf missing from PATH fails closed', () =>
   }))
 
 for (const role of ['agent', 'services']) {
-  test(role + ' daily job ignores excluded executables even when installed', () => withUpdate({}, sb => {
-    const r = sb.run({}, ['sh'], [role])
+  testShells(role + ' daily job ignores excluded executables even when installed', (t, sh) => withUpdate({}, sb => {
+    const r = sb.run({}, [sh], [role])
     assert.equal(r.status, 0, r.stderr)
     const expected = FULL_PASS.filter(c => !c.startsWith('bump') && (role === 'agent' || /^(brew|git) /.test(c)))
     assert.deepEqual(sb.calls().map(c => c.replace(sb.home, 'HOME')), expected)
-  }))
+  }), 'sh')
 }
 
 for (const args of [['legacy'], ['agent', 'services'], [''], ['Agent']]) {

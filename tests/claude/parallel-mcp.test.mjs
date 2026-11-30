@@ -29,6 +29,7 @@
 // add-json on an existing user entry fails with "already exists in user
 // config", and a failed or empty-token helper connects anonymously).
 
+import { testShells } from '../roles/shells.mjs'
 import { render } from '../roles/render.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -178,8 +179,8 @@ function sandbox({ claude = true, opencode = true, op = true, keyFile = true } =
     rawCalls,
     calls: () => rawCalls().map(foldAdd),
     // cwd is a project dir so the test sees the script move to $HOME for opencode.
-    run: (env = {}) =>
-      spawnSync('bash', [script], {
+    run: (env = {}, bash = 'bash') =>
+      spawnSync(bash, [script], {
         encoding: 'utf8',
         cwd: join(home, 'project'),
         env: { HOME: home, PATH: `${pathBin}:/usr/bin:/bin`, CALLS: calls, STATE: state, OPENCODE_CWD: ocwd, ...env },
@@ -213,9 +214,9 @@ function runHelper(helper, home, shell) {
   return JSON.parse(r.stdout)
 }
 
-test('fresh machine: adds to claude at user scope and to opencode globally from $HOME, exit 0', () =>
+testShells('fresh machine: adds to claude at user scope and to opencode globally from $HOME, exit 0', (t, bash) =>
   withSandbox({}, (sb) => {
-    const r = sb.run()
+    const r = sb.run({}, bash)
     assert.equal(r.status, 0, r.stdout + r.stderr)
     assert.deepEqual(sb.calls(), [CLAUDE_REMOVE, CLAUDE_ADD, OPENCODE_ADD])
     assert.equal(sb.opencodeCwd(), sb.home)

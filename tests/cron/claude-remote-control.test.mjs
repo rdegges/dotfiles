@@ -85,6 +85,7 @@
 // that launchd's bootout TERM leaves the filter running through the drain.
 // Those are the rollout checks on each Mac.
 
+import { testShells } from '../roles/shells.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, existsSync, chmodSync, rmSync, readdirSync, cpSync, appendFileSync, utimesSync, statSync, realpathSync, symlinkSync } from 'node:fs'
@@ -1288,7 +1289,7 @@ function restartSandbox({ loaded = true, homeName = 'home dir.v2' } = {}) {
     loaded: () => existsSync(join(state, 'loaded', LABEL)),
     calls: () => readFileSync(calls, 'utf8').split('\n').filter(Boolean),
     launchctl: () => readFileSync(calls, 'utf8').split('\n').filter((c) => /^(print|bootout|bootstrap)/.test(c)).map((c) => c.split(' ')[0]),
-    run: (env = {}) => spawnSync('bash', [script], { encoding: 'utf8', env: { HOME: home, PATH: `${bin}:${SYS_PATH}`, CALLS: calls, STATE: state, ...env } }),
+    run: (env = {}, bash = 'bash') => spawnSync(bash, [script], { encoding: 'utf8', env: { HOME: home, PATH: `${bin}:${SYS_PATH}`, CALLS: calls, STATE: state, ...env } }),
     cleanup: () => rmSync(base, { recursive: true, force: true }),
   }
 }
@@ -1319,11 +1320,11 @@ test('restart: the transcript folder name matches the CLI rule (`/Users/rdegges/
   assert.equal(projectDir('/Users/rdegges'), '-Users-rdegges')
 })
 
-test('restart: no ~/Code transcript folder: bootout, then bootstrap, exit 0, the marker cleared', () =>
+testShells('restart: no ~/Code transcript folder: bootout, then bootstrap, exit 0, the marker cleared', (t, bash) =>
   withRestart({}, (sb) => {
     mkdirSync(join(sb.marker, '..'), { recursive: true })
     writeFileSync(sb.marker, 'old\n')
-    const r = sb.run()
+    const r = sb.run({}, bash)
     assert.equal(r.status, 0, r.stdout + r.stderr)
     assert.deepEqual(sb.launchctl(), ['print-disabled', 'bootout', 'print', 'bootstrap'])
     assert.ok(sb.loaded())

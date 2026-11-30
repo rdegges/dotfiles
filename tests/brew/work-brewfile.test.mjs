@@ -21,6 +21,7 @@
 // A pass does not prove that real Homebrew installs awscli or that `aws` is on
 // PATH; that needs a real work Mac.
 
+import { testShells } from '../roles/shells.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -139,7 +140,7 @@ test('work=true script is the work=false script plus the hash line, trust input 
 // Runs the rendered darwin script with a stub `brew` that logs every call and
 // fails `brew bundle` for any --file listed in BREW_FAIL. SHELL=/bin/sh skips the
 // oh-my-zsh installer, so nothing touches the network.
-function runScript(work, { fail = [], trust = false, seed, role, missingBrew = false, needsSudo = false } = {}) {
+function runScript(work, { bash = 'bash', fail = [], trust = false, seed, role, missingBrew = false, needsSudo = false } = {}) {
   const script = renderScript({ work, role, chezmoi: { os: 'darwin' } })
   return withHome((home) => {
     chezmoi(home, { work, role }, ['--no-tty', 'apply', '--force', '--exclude=scripts,externals', join(home, '.brew')])
@@ -168,7 +169,7 @@ exit 0
     if (missingBrew) rmSync(join(bin, 'brew'))
     const path = join(home, 'install-packages.sh')
     writeFileSync(path, script)
-    const r = spawnSync('bash', [path], {
+    const r = spawnSync(bash, [path], {
       encoding: 'utf8',
       env: { PATH: `${bin}:${process.env.PATH}`, HOME: home, SHELL: '/bin/sh', BREW_FAIL: fail.map((f) => join(home, f)).join(' ') },
     })
@@ -245,20 +246,20 @@ for (const [role, groups] of Object.entries(manifests)) {
     assert.deepEqual(entries('dot_brew/Brewfile' + suffix).map(e => e.kind + ' ' + e.name).sort(), expected.sort())
   })
   if (role === 'legacy') continue
-  test(role + ' bundles and trusts only its manifest; missing brew and failed bundle write the marker', () => {
+  testShells(role + ' bundles and trusts only its manifest; missing brew and failed bundle write the marker', (t, bash) => {
     const file = '.brew/Brewfile.' + role
     const body = renderScript({ role, work: false, chezmoi: { os: 'darwin' } })
     assert.ok(body.includes(sha('dot_brew/Brewfile.' + role)))
     assert.ok(!body.includes(sha('dot_brew/Brewfile')))
-    const ok = runScript(false, { role, trust: true, seed: home => writeFileSync(join(home, file), 'tap "fixture/selected"\n') })
+    const ok = runScript(false, { bash, role, trust: true, seed: home => writeFileSync(join(home, file), 'tap "fixture/selected"\n') })
     assert.equal(ok.status, 0, ok.stderr)
     assert.deepEqual(ok.calls, ['trust --tap fixture/selected', 'bundle --file=' + join(ok.home, file)])
     for (const options of [{ fail: [file] }, { missingBrew: true }]) {
-      const failed = runScript(false, { role, ...options })
+      const failed = runScript(false, { bash, role, ...options })
       assert.notEqual(failed.status, 0)
       assert.ok(failed.marked)
     }
-    const unattended = runScript(false, { role, needsSudo: true })
+    const unattended = runScript(false, { bash, role, needsSudo: true })
     assert.ok(unattended.calls.includes('askpass /usr/bin/false'))
     assert.notEqual(unattended.status, 0)
     assert.ok(unattended.marked)

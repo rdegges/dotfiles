@@ -23,9 +23,9 @@ Obtain the full commit ID independently through the review channel. In Bash at t
 (
   set -eu
   case "$role" in services|agent) ;; *) exit 2 ;; esac
-  [[ $pin =~ ^[0-9a-f]{40}$ ]]
+  [[ $pin =~ ^[0-9a-f]{40}$ ]] || exit 1
   src="$HOME/.local/share/chezmoi"
-  [[ ! -e $src && ! -L $src ]]
+  [[ ! -e $src && ! -L $src ]] || exit 1
   scratch=$(mktemp -d)
   trap 'rm -rf "$scratch"' EXIT
   git_clean() {
@@ -65,15 +65,15 @@ For a later agent update, obtain a new reviewed ID and set `pin` in Bash. Run th
 ```bash
 (
   set -eu
-  [[ $pin =~ ^[0-9a-f]{40}$ ]]
+  [[ $pin =~ ^[0-9a-f]{40}$ ]] || exit 1
   src="$HOME/.local/share/chezmoi"
   scratch=$(mktemp -d)
   trap 'rm -rf "$scratch"' EXIT
   git_local() { git -c core.hooksPath=/dev/null -C "$src" "$@"; }
   branch=$(git_local rev-parse --abbrev-ref HEAD)
-  [[ $branch == HEAD ]]
+  [[ $branch == HEAD ]] || exit 1
   dirty=$(git_local status --porcelain --untracked-files=all)
-  [[ -z $dirty ]]
+  [[ -z $dirty ]] || exit 1
   env -i HOME="$scratch" PATH="$PATH" GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
     GIT_ALLOW_PROTOCOL=https GIT_ASKPASS=/usr/bin/false git -c credential.helper= \
     -c http.extraHeader= -c http.followRedirects=false clone --bare \
@@ -82,7 +82,7 @@ For a later agent update, obtain a new reviewed ID and set `pin` in Bash. Run th
   git_local checkout --detach "$pin"
   head=$(git_local rev-parse --verify HEAD)
   dirty=$(git_local status --porcelain --untracked-files=all)
-  [[ $head == "$pin" && -z $dirty ]]
+  [[ $head == "$pin" && -z $dirty ]] || exit 1
   chezmoi --source "$src" apply
 )
 ```
@@ -116,7 +116,7 @@ The login guard skips locking only when `defaults` exits 1 with one of these mes
 
 For a legacy Mac with automatic login, set an immediate password challenge and test it at the console. Until then, an hourly apply can sleep the display and report a failure.
 
-Without a GUI session, a legacy apply installs the guard and records the deferred load in `~/.cron/logs/session-policy.FAILED`. At the next GUI login, launchd loads the guard. A changed plist for an already loaded guard also takes effect at the next login.
+Without a GUI session, a legacy apply installs the guard and records the deferred load in `~/.cron/logs/session-policy.FAILED`. At the next GUI login, launchd loads the guard. A changed plist for an already loaded guard also takes effect at the next login. The next successful apply with the unchanged plist and a GUI session clears the marker.
 
 To use these, you must do a few things first:
 

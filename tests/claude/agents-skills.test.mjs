@@ -24,6 +24,7 @@
 // prove that Codex loads the linked skills (that needs a live Codex session),
 // or how an apply with a TTY behaves.
 
+import { testShells } from '../roles/shells.mjs'
 import { render } from '../roles/render.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -185,7 +186,7 @@ for (const work of [false, true]) {
   })
 }
 
-test('agent installs pinned Node before skills and propagates errors from either installer', () => withHome(home => {
+testShells('agent installs pinned Node before skills and propagates errors from either installer', (t, bash) => withHome(home => {
   const script = render('run_onchange_install-tool-versions.sh.tmpl', { role: 'agent' })
   mkdirSync(join(home, '.agents'))
   writeFileSync(join(home, '.agents/skills.txt'), 'fixture/skills\n')
@@ -196,7 +197,7 @@ test('agent installs pinned Node before skills and propagates errors from either
   }
   for (const fail of ['', 'asdf', 'npx']) {
     writeFileSync(calls, '')
-    const r = spawnSync('/bin/bash', [], { input: script, encoding: 'utf8', env: { HOME: home, PATH: home + ':/usr/bin:/bin', FAIL: fail } })
+    const r = spawnSync(bash, [], { input: script, encoding: 'utf8', env: { HOME: home, PATH: home + ':/usr/bin:/bin', FAIL: fail } })
     assert.equal(r.status === 0, !fail, r.stderr)
     const commands = readFileSync(calls, 'utf8').trim().split('\n')
     const expected = ['asdf plugin add nodejs', 'asdf install nodejs 1.2.3']

@@ -1,3 +1,4 @@
+import { testShells } from './shells.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -164,12 +165,12 @@ test('agent tool-version installer fails on every missing prerequisite and insta
   const tools = render('run_onchange_install-tool-versions.sh.tmpl', { role: 'agent' })
   assert.match(tools, /asdf install "\$tool" "\$version" \|\| exit 1/)
   assert.doesNotMatch(tools, /Warning|exit 0/)
-  assert.match(tools, /npx skills add "\$source" -g -y 2>&1\n/)
+  assert.match(tools, /npx skills add "\$source" -g -y 2>&1 \|\| exit 1\n/)
   assert.equal(render('run_onchange_install-claude-skills.sh.tmpl', { role: 'agent' }), '')
 })
 
 // Run the rendered agent installer: a failing skill install must fail the apply.
-test('agent skill installer exits non-zero when one skill fails', t => {
+testShells('agent skill installer exits non-zero when one skill fails', (t, bash) => {
   const home = mkdtempSync(join(tmpdir(), 'agent-skills-'))
   t.after(() => rmSync(home, { recursive: true, force: true }))
   const bin = join(home, 'bin')
@@ -180,8 +181,31 @@ test('agent skill installer exits non-zero when one skill fails', t => {
   writeFileSync(join(bin, 'asdf'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
   writeFileSync(join(bin, 'npx'), '#!/bin/sh\necho "$*" >> "$HOME/npx"\ncase "$3" in bad/*) exit 7;; esac\n', { mode: 0o755 })
   const script = render('run_onchange_install-tool-versions.sh.tmpl', { role: 'agent' })
-  const r = spawnSync('bash', [], { input: script, encoding: 'utf8', env: { HOME: home, PATH: bin + ':/usr/bin:/bin' } })
+  const r = spawnSync(bash, [], { input: script, encoding: 'utf8', env: { HOME: home, PATH: bin + ':/usr/bin:/bin' } })
   assert.notEqual(r.status, 0, r.stdout)
   assert.doesNotMatch(r.stdout, /installation complete/)
   assert.equal(readFileSync(join(home, 'npx'), 'utf8'), 'skills add good/skill -g -y\nskills add bad/skill -g -y\n')
+})
+
+for (const [role, cli] of [['agent', 'claude-code'], ['agent', 'codex'], ['legacy', 'himalaya']]) {
+  testShells(cli + ' installer propagates a failed download through the pipeline', (t, bash) => {
+    const home = mkdtempSync(join(tmpdir(), 'installer-'))
+    t.after(() => rmSync(home, { recursive: true, force: true }))
+    writeFileSync(join(home, 'curl'), '#!/bin/sh\ntouch "$HOME/download"\nexit 23\n', { mode: 0o755 })
+    const input = render('run_once_install-' + cli + '.sh.tmpl', { role }, home)
+    const r = spawnSync(bash, [], { input, env: { HOME: home, PATH: home + ':/bin:/usr/bin' } })
+    assert.equal(r.status, 23, String(r.stderr))
+    assert.ok(existsSync(join(home, 'download')))
+  })
+}
+
+testShells('agent Cloudflare install passes the shim path and returns the updater status', (t, bash) => {
+  const home = mkdtempSync(join(tmpdir(), 'cf-installer-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  mkdirSync(join(home, '.cron'))
+  writeFileSync(join(home, '.cron/cf-update.sh'), '#!/bin/sh\nprintf "%s\\n" "$PATH" "$WAIT_FOR_NETWORK"\nexit 19\n', { mode: 0o755 })
+  const input = render('run_onchange_after_install-cloudflare-cli.sh.tmpl', { role: 'agent' }, home)
+  const r = spawnSync(bash, [], { input, encoding: 'utf8', env: { HOME: home, PATH: '/usr/bin:/bin' } })
+  assert.equal(r.status, 19, r.stderr)
+  assert.equal(r.stdout, home + '/.asdf/shims:/usr/bin:/bin\ntrue\n')
 })

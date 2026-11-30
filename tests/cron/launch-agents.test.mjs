@@ -46,6 +46,7 @@
 // nothing about the real launchd, macOS bash 3.2, or TCC; those are checked by
 // hand on the Mac after merge.
 
+import { testShells } from '../roles/shells.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, existsSync, chmodSync, rmSync, readdirSync, cpSync, appendFileSync, statSync, symlinkSync } from 'node:fs'
@@ -626,9 +627,9 @@ function loaderSandbox({ loaded = [], plists = MANAGED } = {}) {
     calls: () => readFileSync(calls, 'utf8').split('\n').filter(Boolean),
     loaded: () => readdirSync(join(state, 'loaded')).sort(),
     dom: `gui/${uid}`,
-    run(env = {}) {
+    run(env = {}, bash = BASH) {
       const t0 = Date.now()
-      const r = spawnSync(BASH, [script], {
+      const r = spawnSync(bash, [script], {
         encoding: 'utf8',
         env: { HOME: home, PATH: `${bin}:${SYS_PATH}`, CALLS: calls, STATE: state, ...env },
       })
@@ -652,9 +653,9 @@ function withLoader(opts, fn) {
 const callsFor = (sb, label) =>
   sb.calls().filter((c) => c.endsWith(`/${label}`) || c.endsWith(`/${label}.plist`)).map((c) => c.split(' ')[0])
 
-test('loader: fresh machine: bootstraps every agent from ~/Library/LaunchAgents, exits 0, makes ~/.cron/logs', () =>
+testShells('loader: fresh machine: bootstraps every agent from ~/Library/LaunchAgents, exits 0, makes ~/.cron/logs', (t, bash) =>
   withLoader({}, (sb) => {
-    const r = sb.run()
+    const r = sb.run({}, bash)
     assert.equal(r.status, 0, r.stdout + r.stderr)
     assert.deepEqual(sb.loaded(), MANAGED)
     for (const l of MANAGED) {
@@ -1078,9 +1079,9 @@ function retireSandbox() {
       writeFileSync(marker, 'old\n')
       writeFileSync(join(logs, 'cf.FAILED'), 'cf is broken\n')
     },
-    run(env = {}) {
+    run(env = {}, bash = BASH) {
       const t0 = Date.now()
-      const r = spawnSync(BASH, [script], {
+      const r = spawnSync(bash, [script], {
         encoding: 'utf8',
         env: { HOME: home, PATH: `${bin}:${SYS_PATH}`, CALLS: calls, ...env },
       })
@@ -1113,10 +1114,10 @@ function assertMarked(sb, r) {
 }
 
 for (const kind of ['empty', 'comments', 'none']) {
-  test(`retire: \`crontab -l\` ${kind}: no removal, marker cleared, exit 0`, () =>
+  testShells(`retire: \`crontab -l\` ${kind}: no removal, marker cleared, exit 0`, (t, bash) =>
     withRetire((sb) => {
       sb.seedMarker()
-      const r = sb.run({ STUB_L: kind })
+      const r = sb.run({ STUB_L: kind }, bash)
       assertCleared(sb, r)
       assert.deepEqual(sb.calls(), ['crontab -l'])
     }))

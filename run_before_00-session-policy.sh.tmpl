@@ -11,11 +11,11 @@ marker="$HOME/.cron/logs/session-policy.FAILED"
 trap 'printf "%s\n" "session-policy: check GUI registration and Lock Screen settings at the console" > "$marker"' ERR
 {{ if eq $role "agent" -}}
 # A role change requires a fresh account. A stale guard fails commissioning.
-[[ ! -e $plist && ! -L $plist && ! -e $script && ! -L $script ]]
+[[ ! -e $plist && ! -L $plist && ! -e $script && ! -L $script ]] || false
 launchctl print "$domain" >/dev/null
 rc=0
 launchctl print "$domain/$label" >/dev/null 2>&1 || rc=$?
-[[ $rc == 113 ]]
+[[ $rc == 113 ]] || false
 {{ else -}}
 mkdir -p "${plist%/*}"
 staged=$(mktemp "$HOME/.cron/.lock-script.XXXXXX")
@@ -60,13 +60,13 @@ elif [[ $rc == 0 && $changed == true ]]; then
     launchctl bootstrap "$domain" "$plist"
 {{ end -}}
 else
-    [[ $rc == 0 ]]
+    [[ $rc == 0 ]] || false
 fi
 launchctl print "$domain/$label" >/dev/null
 {{ if eq $role "services" -}}
 defaults -currentHost write com.apple.screensaver idleTime -int 300
 idle_time=$(defaults -currentHost read com.apple.screensaver idleTime)
-[[ $idle_time == 300 ]]
+[[ $idle_time == 300 ]] || false
 {{ end -}}
 "$script" --check
 {{ if hasPrefix "invalid" $role -}}

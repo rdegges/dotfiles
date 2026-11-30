@@ -1,3 +1,4 @@
+import { testShells } from '../roles/shells.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -5,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-test('strict snapshots require a restored Personal worktree and mark every Git failure until recovery', t => {
+testShells('strict snapshots require a restored Personal worktree and mark every Git failure until recovery', (t, sh) => {
   const home = mkdtempSync(join(tmpdir(), 'vault-'))
   t.after(() => rmSync(home, { recursive: true, force: true }))
   const env = { HOME: home, PATH: process.env.PATH }
@@ -13,7 +14,7 @@ test('strict snapshots require a restored Personal worktree and mark every Git f
   const git = (...args) => execFileSync('git', ['-C', vault, ...args], { env, encoding: 'utf8' }).trim()
   const marker = join(home, '.cron/logs/vault-snapshot.FAILED')
   const run = (ok, extra = {}) => {
-    const r = spawnSync('sh', [new URL('../../dot_cron/executable_vault-snapshot.sh', import.meta.url).pathname, '--strict', vault], { env: { ...env, ...extra } })
+    const r = spawnSync(sh, [new URL('../../dot_cron/executable_vault-snapshot.sh', import.meta.url).pathname, '--strict', vault], { env: { ...env, ...extra } })
     assert.equal(r.status === 0, ok, String(r.stderr))
     assert.equal(existsSync(marker), !ok)
   }
@@ -52,7 +53,7 @@ test('strict snapshots require a restored Personal worktree and mark every Git f
   assert.equal(git('rev-list', '--count', 'HEAD'), '2')
   assert.equal(git('status', '--porcelain'), '')
   assert.equal(execFileSync('git', ['-C', home, 'rev-parse', 'HEAD'], { env, encoding: 'utf8' }), dotfilesHead)
-})
+}, 'sh')
 
 const SCRIPT = new URL('../../dot_cron/executable_vault-snapshot.sh', import.meta.url).pathname
 function vaults(t) {

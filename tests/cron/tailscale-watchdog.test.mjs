@@ -34,6 +34,7 @@
 // or real mail delivery. Those need the user-present `tailscale down` run on
 // the homelab Mac.
 
+import { testShells } from '../roles/shells.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, existsSync, chmodSync, rmSync, readdirSync, statSync, symlinkSync } from 'node:fs'
@@ -1332,9 +1333,9 @@ test('property: across random outages and mail failures, no outage is lost and n
   }
 })
 
-test('services reports an outage and recovery through the marker with a mail executable present', () =>
+testShells('services reports an outage and recovery through the marker with a mail executable present', (t, sh) =>
   withSandbox({ backend: 'NeedsLogin' }, sb => {
-    const options = { args: ['--markers-only'] }
+    const options = { shell: [sh], args: ['--markers-only'] }
     assert.equal(sb.run({}, options).status, 1)
     assert.ok(existsSync(sb.marker))
     sb.setBackend('Running')
@@ -1342,7 +1343,7 @@ test('services reports an outage and recovery through the marker with a mail exe
     assert.equal(existsSync(sb.marker), false)
     assert.deepEqual(sb.mails(), [])
     assert.ok(tsCalls(sb).length > 0)
-  }))
+  }), 'sh')
 
 for (const args of [['--marker-only'], ['--markers-only', 'x'], ['']]) {
   test(`an unknown argument ${JSON.stringify(args)} exits 2 before touching Tailscale or mail`, () =>
