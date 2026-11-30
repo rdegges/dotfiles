@@ -8,10 +8,11 @@ import { join } from 'node:path'
 import { source } from './render.mjs'
 
 const readme = readFileSync(join(source, 'README.md'), 'utf8')
-const [first, manual] = [...readme.split('### First reviewed checkout')[1].split('### Outside Homebrew')[0].matchAll(/```bash\n([\s\S]*?)```/g)].map(match => match[1])
+const [first, replace] = [...readme.split('### First reviewed checkout')[1].split('### Outside Homebrew')[0].matchAll(/```bash\n([\s\S]*?)```/g)].map(match => match[1])
 const url = 'https://github.com/rdegges/dotfiles.git'
+const roles = ['services', 'agent']
 
-function fixture(t, bash = 'bash') {
+function fixture(t, bash = 'bash', afterApply) {
   const base = mkdtempSync(join(tmpdir(), 'anonymous-git-'))
   t.after(() => rmSync(base, { recursive: true, force: true }))
   const home = join(base, 'home'), upstream = join(base, 'upstream'), bin = join(base, 'bin')
@@ -21,6 +22,9 @@ function fixture(t, bash = 'bash') {
   const commit = (dir, msg) => git(dir, '-c', 'user.name=fixture', '-c', 'user.email=t@example.org', 'commit', '--allow-empty', '-qm', msg)
   git(upstream, 'init', '-qb', 'main')
   writeFileSync(join(upstream, '.chezmoi.toml.tmpl'), '{{ output "touch" (joinPath .chezmoi.homeDir "init-evaluated") }}\n[data]\n')
+  mkdirSync(join(upstream, 'dot_cron'))
+  writeFileSync(join(upstream, 'dot_cron/executable_chezmoi-update.sh'), '#!/bin/sh\n')
+  if (afterApply) writeFileSync(join(upstream, 'run_after_probe.sh'), '#!/bin/sh\n' + afterApply + '\n')
   git(upstream, 'add', '.')
   commit(upstream, 'reviewed')
   const pin = git(upstream, 'rev-parse', 'HEAD')
@@ -49,18 +53,26 @@ exec /usr/bin/git "\${args[@]}"
   return { base, home, upstream, pin, git, commit, run, src: join(home, '.local/share/chezmoi') }
 }
 
-for (const mode of ['verified', 'empty', 'missing', 'mismatch', 'denied']) {
-  testShells('README checkout: ' + mode + ' pin controls evaluation of the init template', (t, bash) => {
-    const f = fixture(t, bash)
+function assertTrackingMain(f) {
+  assert.equal(f.git(f.src, 'symbolic-ref', 'HEAD'), 'refs/heads/main')
+  assert.equal(f.git(f.src, 'rev-parse', '--symbolic-full-name', '@{upstream}'), 'refs/remotes/origin/main')
+}
+
+for (const role of roles) for (const mode of ['verified', 'empty', 'missing', 'mismatch', 'denied', 'apply failed', 'dirty after apply']) {
+  testShells(role + ' first checkout: ' + mode, (t, bash) => {
+    const afterApply = { 'apply failed': 'exit 1', 'dirty after apply': 'touch "$HOME/.local/share/chezmoi/dirty"' }[mode]
+    const f = fixture(t, bash, afterApply)
     if (['mismatch', 'denied'].includes(mode)) writeFileSync(join(f.base, mode), '')
     const pin = { empty: '', missing: '1'.repeat(40) }[mode] ?? f.pin
-    const r = f.run(first, { pin })
+    const r = f.run(first, { role, pin })
     assert.equal(r.status === 0, mode === 'verified', r.stderr)
-    assert.equal(existsSync(join(f.home, 'init-evaluated')), mode === 'verified')
+    assert.equal(existsSync(join(f.home, 'init-evaluated')), mode === 'verified' || Boolean(afterApply))
+    assert.equal(existsSync(join(f.home, '.cron', role + '-pull-enabled')), mode === 'verified')
     if (mode === 'verified') {
+      assertTrackingMain(f)
       assert.equal(f.git(f.src, 'rev-parse', 'HEAD'), f.pin)
       const next = f.git(f.upstream, 'rev-parse', 'HEAD')
-      const update = f.run(manual, { pin: next })
+      const update = f.run(replace, { role, pin: next })
       assert.equal(update.status, 0, update.stderr)
       assert.equal(f.git(f.src, 'rev-parse', 'HEAD'), next)
     }
@@ -80,15 +92,21 @@ for (const obstacle of ['bad pin', 'existing directory', 'dangling symlink']) {
   })
 }
 
-for (const state of ['bad pin', 'branch', 'untracked file', 'modified file', 'excluded file', 'skip-worktree', 'hostile core.worktree', 'wrong HEAD', 'verified']) {
-  testShells('manual agent update: ' + state, (t, bash) => {
+for (const role of roles) for (const state of ['bad pin', 'branch', 'detached', 'untracked file', 'modified file', 'excluded file', 'skip-worktree', 'hostile core.worktree', 'wrong HEAD', 'apply failed', 'dirty after apply', 'verified']) {
+  testShells(role + ' checkout replacement: ' + state, (t, bash) => {
     const f = fixture(t, bash)
-    const init = f.run(first)
+    const init = f.run(first, { role })
     assert.equal(init.status, 0, init.stderr)
+    const enabled = join(f.home, '.cron', role + '-pull-enabled')
+    assert.ok(existsSync(enabled))
     const transport = join(f.base, 'transport')
     rmSync(transport)
     const next = f.git(f.upstream, 'rev-parse', 'HEAD')
     if (state === 'branch') f.git(f.src, 'switch', '-c', 'local')
+    if (state === 'detached') {
+      f.git(f.src, 'switch', '--detach')
+      rmSync(enabled)
+    }
     if (state === 'excluded file') writeFileSync(join(f.src, '.git/info/exclude'), 'run_before_evil.sh\n')
     if (['excluded file', 'untracked file'].includes(state)) writeFileSync(join(f.src, 'run_before_evil.sh'), '# unreviewed fixture\n')
     if (state === 'skip-worktree') f.git(f.src, 'update-index', '--skip-worktree', '.chezmoi.toml.tmpl')
@@ -97,48 +115,62 @@ for (const state of ['bad pin', 'branch', 'untracked file', 'modified file', 'ex
     if (state === 'wrong HEAD') writeFileSync(join(f.base, 'mismatch'), '')
     writeFileSync(join(f.base, 'bin/chezmoi'), `#!/bin/sh
 set -eu
+test ! -e "$HOME/.cron/$role-pull-enabled"
 printf "%s\\n" "$*" > "$HOME/applied"
 test ! -e "$2/run_before_evil.sh"
 cmp "$2/.chezmoi.toml.tmpl" "${f.upstream}/.chezmoi.toml.tmpl"
+case "$state" in
+  'apply failed') exit 1 ;;
+  'dirty after apply') touch "$2/dirty" ;;
+esac
 `, { mode: 0o755 })
-    const update = f.run(manual, { pin: state === 'bad pin' ? 'main' : next })
-    const ok = !['bad pin', 'wrong HEAD'].includes(state)
+    const update = f.run(replace, { role, state, pin: state === 'bad pin' ? 'main' : next })
+    const swapped = !['bad pin', 'wrong HEAD'].includes(state)
+    const ok = swapped && !['apply failed', 'dirty after apply'].includes(state)
     assert.equal(update.status, ok ? 0 : 1, update.stderr)
+    assert.equal(existsSync(enabled), ok)
     assert.equal(existsSync(transport), state !== 'bad pin')
-    assert.equal(f.git(f.src, 'rev-parse', 'HEAD'), ok ? next : f.pin)
+    assert.equal(f.git(f.src, 'rev-parse', 'HEAD'), swapped ? next : f.pin)
     const backups = readdirSync(join(f.home, '.local/share')).filter(name => /^chezmoi\.replaced-\d{14}$/.test(name))
-    assert.equal(backups.length, ok ? 1 : 0)
+    assert.equal(backups.length, swapped ? 1 : 0)
     const applied = join(f.home, 'applied')
-    assert.equal(existsSync(applied), ok)
-    if (ok) {
-      assert.equal(f.git(f.src, 'rev-parse', '--abbrev-ref', 'HEAD'), 'HEAD')
+    assert.equal(existsSync(applied), swapped)
+    if (swapped) {
+      assertTrackingMain(f)
       assert.equal(readFileSync(applied, 'utf8').trim(), '--source ' + f.src + ' apply')
     }
   })
 }
 
-testShells('services fetch fast-forwards moving main only after the first apply arms it', (t, sh) => {
+for (const role of roles) testShells(role + ' fetch fast-forwards moving main only after the first apply arms it', (t, sh) => {
   const f = fixture(t)
   mkdirSync(join(f.home, '.cron/logs'), { recursive: true })
-  const firstRun = f.run(first, { role: 'services' })
+  const firstRun = f.run(first, { role })
   assert.equal(firstRun.status, 0, firstRun.stderr)
   f.git(f.src, 'remote', 'set-url', 'origin', url)
-  const enabled = join(f.home, '.cron/services-pull-enabled')
+  const enabled = join(f.home, '.cron', role + '-pull-enabled')
   const marker = join(f.home, '.cron/logs/chezmoi.FAILED')
   const applied = join(f.base, 'applied')
   const cm = join(f.base, 'chezmoi')
   writeFileSync(cm, '#!/bin/sh\nprintf "%s\\n" "$*" > "' + applied + '"\n', { mode: 0o755 })
   function pull(ok) {
     rmSync(applied, { force: true })
-    const r = f.run('"$sh" "$job" services', { sh, job: join(source, 'dot_cron/executable_chezmoi-update.sh'), CHEZMOI: cm, WAIT_FOR_NETWORK: '/bin/true' })
+    const r = f.run('"$sh" "$job" "$role"', { role, sh, job: join(source, 'dot_cron/executable_chezmoi-update.sh'), CHEZMOI: cm, WAIT_FOR_NETWORK: '/bin/true' })
     assert.equal(r.status === 0, ok, r.stdout + r.stderr)
     assert.equal(existsSync(marker), !ok)
     assert.equal(existsSync(applied), ok)
     if (ok) assert.equal(readFileSync(applied, 'utf8').trim(), '--source ' + f.src + ' apply --force')
+    else assert.equal(readFileSync(marker, 'utf8'), role + ' pull/apply failed: exit ' + r.status + ' (see ~/.cron/logs/chezmoi.log)\n')
   }
   assert.ok(existsSync(enabled))
   rmSync(enabled)
   pull(false)
+  const otherEnabled = join(f.home, '.cron', (role === 'services' ? 'agent' : 'services') + '-pull-enabled')
+  assert.equal(existsSync(otherEnabled), false)
+  writeFileSync(otherEnabled, '')
+  rmSync(marker)
+  pull(false)
+  rmSync(otherEnabled)
   writeFileSync(enabled, '')
   writeFileSync(join(f.src, 'dirty'), '')
   pull(false)

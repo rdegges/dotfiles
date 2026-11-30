@@ -3,5 +3,5 @@
 {{ template "launchagent.plist" (dict
 	"label" "com.rdegges.chezmoi"
 	"schedule" (list (dict "Minute" 15))
-	"command" (printf `{ date; $HOME/.cron/chezmoi-update.sh%s; } > $HOME/.cron/logs/chezmoi.log 2>&1` (ternary ` services` "" (eq (includeTemplate ".chezmoitemplates/machine-role" .) "services")))
+	"command" (printf `{ date; $HOME/.cron/chezmoi-update.sh%s; } > $HOME/.cron/logs/chezmoi.log 2>&1` (get (dict "services" " services" "agent" " agent") (includeTemplate ".chezmoitemplates/machine-role" .)))
 	"home" .chezmoi.homeDir) -}}

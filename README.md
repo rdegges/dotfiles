@@ -26,6 +26,7 @@ Obtain the full commit ID independently through the review channel. In Bash at t
   [[ $pin =~ ^[0-9a-f]{40}$ ]] || exit 1
   src="$HOME/.local/share/chezmoi"
   [[ ! -e $src && ! -L $src ]] || exit 1
+  rm -f "$HOME/.cron/$role-pull-enabled"
   scratch=$(mktemp -d)
   trap 'rm -rf "$scratch"' EXIT
   git_clean() {
@@ -35,37 +36,32 @@ Obtain the full commit ID independently through the review channel. In Bash at t
   }
   mkdir -p "${src%/*}"
   git_clean clone --no-checkout https://github.com/rdegges/dotfiles.git "$src"
-  git_clean -C "$src" checkout --detach "$pin"
-  if [[ $role == services ]]; then
-    git_clean -C "$src" switch -C main "$pin"
-    git_clean -C "$src" branch --set-upstream-to=origin/main main
-  fi
+  git_clean -C "$src" switch -C main "$pin"
+  git_clean -C "$src" branch --set-upstream-to=origin/main main
   verify_pin() {
     local head dirty
     head=$(git_clean -C "$src" rev-parse --verify HEAD) || return 1
     dirty=$(git_clean -C "$src" status --porcelain --untracked-files=all) || return 1
-    [[ $head == "$pin" && -z $dirty ]]
+    [[ $head == "$pin" && -z $dirty ]] || return 1
   }
   verify_pin
-  if [[ $role == services ]]; then
-    chezmoi --source "$src" init --apply --promptChoice role=services
-    verify_pin
-    touch "$HOME/.cron/services-pull-enabled"
-  else
-    chezmoi --source "$src" init --apply --promptChoice role=agent
-    verify_pin
-  fi
+  chezmoi --source "$src" init --apply --promptChoice role="$role"
+  verify_pin
+  touch "$HOME/.cron/$role-pull-enabled"
 )
 ```
 
-Both roles turn off chezmoi's Git auto-commit and auto-push. Services checks the literal and effective origin, source path, clean tree and tracked branch before each hourly fast-forward. Its first pull requires the enable file from the successful console procedure. After a failed first apply, fix the cause at the console. Check the same full ID and clean tree before repeating the explicit init and enabling the pull.
+Both roles turn off chezmoi's Git auto-commit and auto-push. After a failed first apply, fix the cause at the console. Check the same full ID and clean tree before repeating the init, post-apply check and enable step.
 
-For a later agent update, obtain a new reviewed ID and set `pin` in Bash. Run the following block.
-The pin verifies the reviewed source tree, while the agent can still change its chezmoi configuration, hooks and other writable files.
+### Replace a checkout at a reviewed pin
+
+At the console, set `role` to this mini's role (`services` or `agent`). Set `pin` to the full commit ID from the review channel. Run this block in Bash.
 
 ```bash
 (
   set -eu
+  case "$role" in services|agent) ;; *) exit 2 ;; esac
+  rm -f "$HOME/.cron/$role-pull-enabled"
   [[ $pin =~ ^[0-9a-f]{40}$ ]] || exit 1
   src="$HOME/.local/share/chezmoi"
   scratch=$(mktemp -d "${src%/*}/.chezmoi-update.XXXXXXXX")
@@ -80,10 +76,11 @@ The pin verifies the reviewed source tree, while the agent can still change its 
     local head dirty
     head=$(git_clean -C "$1" rev-parse --verify HEAD) || return 1
     dirty=$(git_clean -C "$1" status --porcelain --untracked-files=all) || return 1
-    [[ $head == "$pin" && -z $dirty ]]
+    [[ $head == "$pin" && -z $dirty ]] || return 1
   }
   git_clean clone --no-checkout https://github.com/rdegges/dotfiles.git "$scratch/review"
-  git_clean -C "$scratch/review" checkout --detach "$pin"
+  git_clean -C "$scratch/review" switch -C main "$pin"
+  git_clean -C "$scratch/review" branch --set-upstream-to=origin/main main
   verify_pin "$scratch/review"
   backup="$src.replaced-$(date +%Y%m%d%H%M%S)"
   [[ ! -e $backup && ! -L $backup ]] || exit 1
@@ -91,8 +88,18 @@ The pin verifies the reviewed source tree, while the agent can still change its 
   mv "$scratch/review" "$src"
   verify_pin "$src"
   chezmoi --source "$src" apply
+  verify_pin "$src"
+  touch "$HOME/.cron/$role-pull-enabled"
 )
 ```
+
+If the hourly pull keeps refusing a dirty, diverged or misconfigured checkout, use this block to recover either mini. It keeps the old checkout as a backup. To migrate the agent Mac from detached commit `3970daf`, run the block once with `role=agent` and `pin` set to this change's merge commit or later.
+
+The hourly job reads `~/.cron/services-pull-enabled` on services and `~/.cron/agent-pull-enabled` on agent. The enable file records a successful console apply. It provides no security boundary.
+
+By owner choice, the agent Mac fast-forwards `main` hourly. Its GitHub token grants write access to every personal repository, including `dotfiles`, and never expires. The `dotfiles` repository has no branch protection on `main`. After a merge or direct push, the Mac runs the changes without further human review. The hourly `apply --force` intentionally overwrites hand edits to managed files. Agents should edit dotfiles in a separate clone under `~/Code` and submit changes through pull requests.
+
+A passing pre-pull check means the checkout was clean, on `main` tracking `origin/main`, and fetched anonymously from the public HTTPS URL at pull time. The job checks the source path and both the literal and effective origin URLs. These checks catch checkout drift. They cannot establish that the Mac is uncompromised. Local agents run as the same user with permission checks off. They can edit `~/.cron/chezmoi-update.sh`, the LaunchAgent plist, the chezmoi configuration and the enable file.
 
 ### Outside Homebrew
 
@@ -112,7 +119,7 @@ Of the two minis, only agent installs Claude Code and the pkms plugin.
 2. Enable automatic login under supervision. Reboot three times. Record the time from the first visible desktop to the credential challenge each time. Each must be at most ten seconds. Wake the display without signing in and verify that the desktop stays locked. A user LaunchAgent starts after login, so there is a short exposure window.
 3. While locked, complete a Transloader download to the NAS, exercise a HomeKit control, and verify Obsidian Sync. After unlocking, verify that five idle minutes require a password. If any check fails, turn automatic login off before leaving. Repeat after macOS changes the lock behavior.
 4. Observe a scheduled services pull at :15, a Personal vault commit at :05, a watchdog check, and the 10:00 update. Inspect their logs and the vault history. Temporarily remove the pull-enable file for one scheduled run. Confirm a new shell displays `chezmoi.FAILED`, restore the file, and check recovery on the next run.
-5. On agent, create `~/Code`, open Claude there, accept its trust prompt, and start a real remote session. Check the lock plist, lock script and loaded label are absent. After reboot and more than five idle minutes, run a real Computer Use action. Confirm Screen Sharing and Remote Management remain off.
+5. On agent, create `~/Code`, open Claude there, accept its trust prompt, and start a real remote session. Check the lock plist, lock script and loaded label are absent. After reboot and more than five idle minutes, run a real Computer Use action. Confirm Screen Sharing and Remote Management remain off. Check that `launchctl print gui/$UID/com.rdegges.chezmoi` shows the job loaded. Watch one pull at :15. Remove `~/.cron/agent-pull-enabled` for one run and check that a new shell displays `chezmoi.FAILED`. Restore the enable file and check that the next run clears the marker.
 
 ## Legacy usage
 

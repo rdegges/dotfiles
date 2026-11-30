@@ -33,6 +33,7 @@ import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, existsSync, chmodS
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { testShells } from '../roles/shells.mjs'
 
 const ROOT = new URL('../../', import.meta.url)
 const read = (p) => readFileSync(new URL(p, ROOT), 'utf8')
@@ -550,18 +551,19 @@ for (const shell of SHELLS) {
   )
 }
 
-// The launchd plist passes at most the literal `services`. Anything else must
-// fail loudly before chezmoi runs: falling back to `chezmoi update` on a
-// services Mac would bypass the anonymous pinned pull.
-for (const args of [['agent'], ['legacy'], ['services', 'extra'], [''], ['Services']]) {
-  test(`role argument ${JSON.stringify(args)} is rejected with a marker and no chezmoi call`, () =>
+// An invalid argument must never fall back to legacy's credentialed update.
+for (const args of [['legacy'], ['services', 'extra'], ['agent', 'extra'], [''], ['Services']]) {
+  testShells(`role argument ${JSON.stringify(args)} is rejected with a marker and no chezmoi call`, (t, sh) =>
     withSandbox({}, (sb) => {
-      const r = spawnSync('sh', [SCRIPT, ...args], { encoding: 'utf8', env: sb.env() })
-      assert.notEqual(r.status, 0, r.stdout + r.stderr)
-      assert.match(r.stdout, /invalid role argument/)
-      assert.ok(existsSync(sb.marker), 'no chezmoi.FAILED marker written')
-      assert.deepEqual(sb.calls(), [])
-    }))
+      for (const wait of ['0', '1']) {
+        const r = spawnSync(sh, [SCRIPT, ...args], { encoding: 'utf8', env: sb.env({ STUB_WAIT_RC: wait }) })
+        assert.notEqual(r.status, 0, r.stdout + r.stderr)
+        assert.match(r.stdout, /invalid role argument/)
+        assert.ok(existsSync(sb.marker), 'no chezmoi.FAILED marker written')
+        rmSync(sb.marker)
+        assert.deepEqual(sb.calls(), [])
+      }
+    }), 'sh')
 }
 
 test('services without the enable file fails closed and never falls back to chezmoi update', () =>

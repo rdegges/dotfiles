@@ -17,23 +17,25 @@ stamp="$HOME/.cron/logs/chezmoi.ok"
 # before the network is back. Skip that run quietly (see wait-for-network.sh),
 # but write the marker when no run has succeeded in 24 hours. Any status but
 # 1 (helper missing, or it cannot check) runs the job as before.
-"${WAIT_FOR_NETWORK:-$HOME/.cron/wait-for-network.sh}"
-if [ $? -eq 1 ]; then
-    printf '%s\n' "chezmoi-update: network not up; skipped"
-    if [ ! -e "$marker" ] && [ -z "$(find "$stamp" -mmin -1440 2>/dev/null)" ]; then
-        mkdir -p "${marker%/*}"
-        printf '%s\n' "$(date '+%F %R') chezmoi: network check failed and no successful run in 24 hours (see ~/.cron/logs/chezmoi.log)" > "$marker"
+wait_for_network() {
+    "${WAIT_FOR_NETWORK:-$HOME/.cron/wait-for-network.sh}"
+    if [ $? -eq 1 ]; then
+        printf '%s\n' "chezmoi-update: network not up; skipped"
+        if [ ! -e "$marker" ] && [ -z "$(find "$stamp" -mmin -1440 2>/dev/null)" ]; then
+            mkdir -p "${marker%/*}"
+            printf '%s\n' "$(date '+%F %R') chezmoi: network check failed and no successful run in 24 hours (see ~/.cron/logs/chezmoi.log)" > "$marker"
+        fi
+        exit 0
     fi
-    exit 0
-fi
+}
 
 # The HTTPS fetch uses an empty repository and home. URL-specific headers,
 # cookie files, helpers and rewrites in the checkout cannot reach it.
-services_update() (
+fast_forward_update() (
     set -e
     src="$HOME/.local/share/chezmoi"
     url=https://github.com/rdegges/dotfiles.git
-    [ -f "$HOME/.cron/services-pull-enabled" ]
+    [ -f "$HOME/.cron/$1-pull-enabled" ]
     physical=$(cd "$src" && pwd -P)
     [ "$physical" = "$src" ] && [ -d "$src/.git" ] && [ ! -L "$src/.git" ] || exit 1
     root=$(git -C "$src" rev-parse --show-toplevel)
@@ -67,8 +69,8 @@ services_update() (
 )
 
 case "$#:$*" in
-    0:) "${CHEZMOI:-chezmoi}" update --force ;;
-    1:services) services_update ;;
+    0:) wait_for_network; "${CHEZMOI:-chezmoi}" update --force ;;
+    1:services|1:agent) wait_for_network; fast_forward_update "$1" ;;
     *) printf '%s\n' 'chezmoi-update: invalid role argument'; false ;;
 esac
 rc=$?
@@ -76,8 +78,8 @@ rc=$?
 if [ "$rc" -ne 0 ]; then
     printf '%s\n' "chezmoi-update: FAILED: exit $rc"
     mkdir -p "${marker%/*}"
-    if [ "${1:-}" = services ]; then
-        printf '%s\n' "services pull/apply failed: exit $rc (see ~/.cron/logs/chezmoi.log)" > "$marker"
+    if [ "${1:-}" = services ] || [ "${1:-}" = agent ]; then
+        printf '%s\n' "$1 pull/apply failed: exit $rc (see ~/.cron/logs/chezmoi.log)" > "$marker"
     else
         printf '%s\n' "$(date '+%F %R') chezmoi update failed: exit $rc (see ~/.cron/logs/chezmoi.log, then run 'chezmoi update')" > "$marker"
     fi
