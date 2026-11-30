@@ -237,7 +237,7 @@ test('work=true: the bd alias keeps Brewfile.work entries out of the shared Brew
 const manifests = {
   legacy: ['asdf xz openssl@3 readline sqlite chezmoi coreutils curl ffmpeg gh git herdr hugo jq lazygit neovim opencode rclone ripgrep starship superfile tcl-tk tmux tree zlib snyk/tap/snyk', '1password-cli opencode-desktop vercel vorssaint', 'snyk/tap rdegges/tap heroku/brew'],
   services: ['chezmoi coreutils git starship', 'downie obsidian tailscale-app 1password', ''],
-  agent: ['asdf xz openssl@3 readline sqlite chezmoi coreutils curl gh git herdr jq neovim opencode ripgrep starship tcl-tk tmux zlib', 'chatgpt deepseek-harness docker-desktop ghostty google-chrome herdr-app obsidian opencode-desktop vorssaint', ''],
+  agent: ['asdf xz openssl@3 readline sqlite chezmoi coreutils curl gh git herdr jq neovim opencode ripgrep starship tcl-tk tmux zlib', 'chatgpt claude deepseek-harness docker-desktop ghostty google-chrome herdr-app obsidian opencode-desktop vorssaint', ''],
 }
 for (const [role, groups] of Object.entries(manifests)) {
   test(role + ' exact direct Homebrew selections', () => {
