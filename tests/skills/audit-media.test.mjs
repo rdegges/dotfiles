@@ -1644,7 +1644,9 @@ test('VPN ladder: after the do-not-start branch (ExitCode 0, 137, 143), no later
 // the text says "leave qBittorrent stopped", but qBittorrent is running at
 // that point. The failure branch must stop it again.
 test('VPN ladder and probe: a failed leak check after the reattach stops qBittorrent again', () => {
-  for (const [title, failRe] of [['VPN ladder.', /If the ladder fails,[^.]*\./], ['Port or encryption-preset probe.', /If a check fails,[^\n]*/]]) {
+  // One sentence each: on flattened text, [^\n]* ran to the end of the bullet, so a
+  // "stop qBittorrent" in any later sentence satisfied the probe's failure branch.
+  for (const [title, failRe] of [['VPN ladder.', /If the ladder fails,[^.]*\./], ['Port or encryption-preset probe.', /If a check fails,[^.]*\./]]) {
     const b = flat(rawBullet(stackFixes(), title))
     assert.ok(b.indexOf('Reattach qBittorrent') >= 0 || b.indexOf('reattach qBittorrent') >= 0, `${title} does not reattach qBittorrent`)
     const fail = b.match(failRe)
@@ -1742,4 +1744,68 @@ test('seed-limit rules: units, the -2 and -1 values, the enabled flags, the rati
   assert.match(b, /A global limit counts only when `max_seeding_time_enabled` or `max_ratio_enabled` is on/)
   assert.match(b, /The ratio rule is `ratio >= limit`\. The "1 day past" grace applies only to the time limit/)
   assert.match(b, /If memory records a limit that is different from the live one, use the later of the two, and report the drift/)
+})
+
+// --- Tester additions, round 2 -------------------------------------------------
+
+test('Searches and imports row: a 2 h search hold while the refresh command waits is starvation; unreadable commands are cannot evaluate', () => {
+  const r = stackHealthRows()['Searches and imports']
+  assert.match(r.pass, /No search command in Sonarr or Radarr runs for more than 2 h while the command that refreshes the monitored downloads waits/)
+  assert.match(r.fault, /Search commands hold the command slots for more than 2 h, and the refresh command waits \(starvation\)/)
+  assert.match(r.cannot, /The commands cannot be read/)
+  // The fault feeds the one fix that may restart an app.
+  assert.match(stackFix('Starvation.'), /at most one time in a run/)
+  assert.ok(section('Step 3').includes('The commands, with their start times'), 'Step 3 does not read the commands and their start times')
+})
+
+test('Disk and containers row: RestartCount growth against the recorded count, free space above the pause limit and 10%, and no record is cannot evaluate', () => {
+  const r = stackHealthRows()['Disk and containers']
+  assert.match(r.pass, /its `RestartCount` did not grow since the count that the last audit recorded/)
+  assert.match(r.pass, /more than the SABnzbd pause limit that memory records, and more than 10% of the volume/)
+  assert.match(r.fault, /A container is stopped or restarts in a loop, or free space is less than one of the limits/)
+  assert.match(r.cannot, /memory records no pause limit or restart counts/)
+  // The baseline the row compares with must be written by each run, or the row stays cannot evaluate forever.
+  assert.match(flat(section('Step 7')), /the restart count of each container/)
+  assert.match(flat(section('Step 1')), /the restart count of each container at the last audit/)
+  // Report only: the row never leads to a start.
+  assert.match(stackFix('Report only.'), /a stopped container, a restart loop, or low disk: report it/)
+})
+
+// DEFECT PROOF. The early write fires when qBittorrent's `NetworkMode` is
+// `host`, `bridge`, a named network, or another running container, while
+// Gluetun itself is fine. Then the Gluetun-side check passes at once, ladder
+// steps 2-4 are skipped, and step 6 reattaches qBittorrent: Gluetun "kept its
+// container ID", so the text says `docker restart` on qBittorrent. A restart
+// keeps the old `NetworkMode`, so qBittorrent comes back on the home network
+// and resumes its torrents until step 7 catches the leak and stops it again.
+// The Leak bullet ("Then start qBittorrent (ladder step 6)") takes the same
+// path. Invariant (target state 4): qBittorrent is never started while its
+// network namespace is not the current Gluetun. Any fix must make the start
+// or reattach depend on qBittorrent's `NetworkMode` (for example: recreate it
+// from compose, or send the misroute to the user and keep it stopped).
+test('a misrouted qBittorrent (NetworkMode not the current Gluetun) is never started or restarted by the ladder or the Leak fix', () => {
+  const deadTarget = /If `NetworkMode` points at a container that no longer exists, or at a stopped container that is not Gluetun, do step 1, then steps 5 to 7\./
+  const ladder = flat(rawBullet(stackFixes(), 'VPN ladder.'))
+  assert.match(ladder, deadTarget, 'the dead-target sentence moved; update this test to strip it')
+  const text = ladder.replace(deadTarget, '') + ' ' + stackFix('Leak.')
+  assert.match(text, /NetworkMode|network[_ ]mode|current Gluetun ID|namespace of (the current )?Gluetun/i,
+    'neither the ladder nor the Leak fix checks where qBittorrent is attached before it starts it; ' +
+    'on the NetworkMode trigger, step 6 `docker restart`s qBittorrent onto the home network')
+})
+
+// DEFECT PROOF. The probe runs when "the full VPN ladder failed", and the
+// ladder fails when step 5 (Gluetun-side) OR step 7 (qBittorrent-side) fails.
+// Step 7 can fail while step 5 passes only when qBittorrent is not in the
+// Gluetun namespace (the misroute above) or did not start: a Gluetun port or
+// preset cannot cause it. Then the probe edits the compose or `.env` VPN value
+// up to 2 times, and each candidate reattaches the misrouted qBittorrent
+// again. Invariant: the only compose edit of the skill runs only for a fault
+// that the edited value can cause.
+test('the port or preset probe needs a Gluetun-side failure, not only a failed ladder', () => {
+  const raw = rawBullet(stackFixes(), 'Port or encryption-preset probe.')
+  const cut = raw.indexOf('Then do these steps')
+  assert.ok(cut > 0, 'the probe has no "Then do these steps" line; update this test')
+  const conditions = flat(raw.slice(0, cut))
+  assert.match(conditions, /Gluetun-side check|step 5|tunnel_up|tunnel (does|did) not come up/i,
+    `the probe conditions accept a ladder that failed only at step 7 (qBittorrent side): "${conditions.slice(0, 200)}"`)
 })
