@@ -221,6 +221,7 @@ run succeeded in the last 24 hours (chezmoi) or 72 hours (update, cf), the skip
 writes the marker with `network check failed and no successful run in N hours`.
 Right after this change deploys, no stamp exists yet. Thus the first skip can
 show one "no successful run" banner, and the next successful run clears it.
+The Remote Control job never writes a marker when it skips; see [Remote Control server](#remote-control-server-personal-macs).
 
 - To list the loaded jobs, run `launchctl print gui/$UID | grep com.rdegges`.
 - To run a job now, run `launchctl kickstart gui/$UID/com.rdegges.<job>`.
