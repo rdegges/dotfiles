@@ -782,7 +782,8 @@ test('closed delete list: exactly the ten tags, and any other delete goes to the
 })
 
 test('closed delete list: every Step 5 fix bullet that deletes, removes, rotates, or recycles names a listed tag', () => {
-  const verbs = /\b(delete|remove|removeFromClient|rotate|recycle)\b/i
+  // Synonyms too: a new bullet that says "trash", "purge", or `rm` deletes just the same.
+  const verbs = /\b(delete|remove|removeFromClient|rotate|recycle|trash|purge|wipe|unlink|drop|rm)\b/i
   const s5 = section('Step 5')
   let checked = 0
   for (const t of ['Queue fixes', 'Library fixes', 'Housekeeping']) {
@@ -1011,4 +1012,97 @@ test('Step 3 reads every input that the act rule and the Step 5 fixes use', () =
     'manual-import preview', 'parse result', 'Bazarr provider state', 'Prowlarr indexer status', 'three decode samples']) {
     assert.ok(s3.includes(f), `Step 3 does not read ${f}`)
   }
+})
+
+// --- Tester additions: cross-references, dead tags, and hard limits in Step 5 --
+//
+// An agent follows the "Ruled by" column to find the rule for each delete. A
+// reference that names no heading or rule in the skill sends it nowhere.
+test('every "Ruled by" cell of the delete list names a heading or a bold rule title that exists in the skill', () => {
+  const body = subsection(act(), 'The deletes this skill can do')
+  const header = body.split('\n').find((l) => l.startsWith('| Tag |'))
+  assert.ok(header, 'no header row in the delete list')
+  const cols = header.split('|').slice(1, -1).map((c) => c.trim())
+  const at = cols.indexOf('Ruled by')
+  if (at < 0) return // The column was dropped; nothing to resolve.
+  const anchors = [
+    ...[...skill.matchAll(/^#{2,3} (.+)$/gm)].map((m) => m[1].trim()),
+    ...[...skill.matchAll(/^\s*- \*\*([^*]+)\*\*/gm)].map((m) => m[1].trim().replace(/[.:]$/, '')),
+  ].filter((a) => a.length >= 4)
+  const dangling = []
+  for (const row of body.split('\n').filter((l) => l.startsWith('| `'))) {
+    const cells = row.split('|').slice(1, -1).map((c) => c.trim())
+    const ref = cells[at]
+    if (!anchors.some((a) => ref.includes(a))) dangling.push(`${cells[0]} -> "${ref}"`)
+  }
+  assert.deepEqual(dangling, [], 'these "Ruled by" references resolve to no heading or rule in the skill')
+})
+
+test('every tag on the closed delete list is used by a rule outside the list itself (no dead tags)', () => {
+  const rules = [hardLimits(), section('Step 5')].join('\n')
+  for (const t of DELETE_TAGS) assert.ok(rules.includes(`\`${t}\``), `the tag \`${t}\` is on the list, but no Hard limit or Step 5 rule uses it`)
+})
+
+test('Step 5 fix bullets take no hard-limit action: no restart, no re-encode, no monitoring turned on, no item removed or unmonitored', () => {
+  assert.match(flat(hardLimits()), /^\s*Do these only after the user answers\./)
+  const s5 = section('Step 5')
+  const fixes = ['Queue fixes', 'Library fixes', 'Housekeeping'].flatMap((t) => bullets(subsection(s5, t)))
+  const banned = [/\brestart/i, /\bre-?encode/i, /\bturn on monitoring|\bset (it )?monitored|\bmonitor (it|the item)\b/i,
+    /\bunmonitor (it|the|a)\b/i, /\bremove (the|a|it from) (series|movie)\b|\bdelete the (series|movie)\b/i]
+  for (const b of fixes) for (const re of banned) assert.doesNotMatch(b, re, b.slice(0, 120))
+})
+
+test('Step 5 subsections come in the order the step states: queue fixes, then library fixes, then housekeeping', () => {
+  const s5 = section('Step 5')
+  assert.match(s5, /Do the queue fixes first, then the library fixes, then the housekeeping/)
+  const order = [...s5.matchAll(/^### (.+)$/gm)].map((m) => m[1].trim())
+  const pos = ['Queue fixes', 'Library fixes', 'Housekeeping'].map((h) => order.indexOf(h))
+  assert.ok(pos.every((p) => p >= 0), `Step 5 headings: ${order.join(', ')}`)
+  assert.deepEqual([...pos].sort((a, b) => a - b), pos, `Step 5 headings out of order: ${order.join(', ')}`)
+})
+
+// Step 3 refers to its own "item 1", and Step 4 refers to "Step 3.5"; a gap or a
+// repeat in the numbers points those references at the wrong item.
+test('Steps 2 and 3 are numbered 1..N with no gap or repeat, so "item 1" and "Step 3.5" resolve', () => {
+  for (const s of ['Step 2', 'Step 3']) {
+    const nums = section(s).match(/^\d+(?=\. )/gm).map(Number)
+    assert.deepEqual(nums, nums.map((_, i) => i + 1), `${s} numbers: ${nums.join(',')}`)
+  }
+  assert.match(section('Step 3'), /^1\. Run `ffprobe /m)
+  assert.match(section('Step 3'), /^5\. Get the original language[^\n]*A series of type `anime` uses the anime policy/m)
+})
+
+test('API keys are read at run time and never written: Step 1, the run folder, and the credential limit agree', () => {
+  const s1 = flat(section('Step 1'))
+  assert.match(s1, /Read the API keys at run time/)
+  assert.match(s1, /Write no file before Step 5/)
+  assert.match(subsection(section('Step 5'), 'Undo data'), /It holds no key/)
+  assert.match(hardLimit('Money and credentials.'), /never store it in the run folder/)
+  assert.match(section('The stack'), /Never write a host name, an address, a key/)
+})
+
+// Proposals for the maker (todo: they do not fail the suite).
+//
+// The resume-point rule covers rename, move, and remux. A `rule-b` delete through
+// Sonarr or Radarr removes the file too, but its bullet reads no resume point and
+// no active session, so the skill can delete a file that a user is playing now.
+test('PROPOSED CONTRACT: a `rule-b` delete of a library video applies the resume-point rule (no active session plays it)', { todo: true }, () => {
+  assert.match(libraryFix('Missing main audio, or a corrupt file.'), /resume-point rule|current session/)
+})
+
+// `replaced` needs a recycle bin (the original-audio grab checks `recycleBin`), but
+// `rule-b` does not, and the Undo data table has no row for it: with no recycle bin
+// the delete is permanent and leaves no record of what was deleted or why.
+test('PROPOSED CONTRACT: a `rule-b` delete goes to the recycle bin or leaves a record (path, size, evidence)', { todo: true }, () => {
+  const b = libraryFix('Missing main audio, or a corrupt file.')
+  const u = subsection(section('Step 5'), 'Undo data')
+  assert.ok(/recycle/i.test(b) || /^\| [^|]*(rule-b|Only-copy delete|Library video delete)[^|]* \|/m.test(u),
+    'the rule-b delete needs a recycle bin, or a row in Undo data')
+})
+
+// The reproduce test runs two copies of a helper script on live inputs. Helper
+// scripts for these APIs can write (queue removals, mkvpropedit), so a write
+// helper would act twice.
+test('PROPOSED CONTRACT: the housekeeping reproduce test runs only helper scripts that are read-only', { todo: true }, () => {
+  assert.match(flat(subsection(section('Step 5'), 'Housekeeping')), /read-only|only (a|the) read helper|dry[- ]run/i)
 })
