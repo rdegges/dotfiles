@@ -54,7 +54,7 @@ const CONTROL = 'CLAUDE_CODE_MANAGED_SETTINGS_PATH'
 const REFUSED = 'no settings file can set this key'
 const RM_GUARD_KEY = 'CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS'
 const RM_GUARD_NOTICE = `${RM_GUARD_KEY} is set, so dangerous rm commands`
-const RM_GUARD_INERT = `${RM_GUARD_KEY} has no effect in this session`
+const RM_GUARD_INERT = `${RM_GUARD_KEY} has no effect on dangerous rm commands in this session`
 const ZSHENV = readFileSync(join(SOURCE, 'dot_zshenv'), 'utf8')
 const EXPORT_LINE = `export ${RM_GUARD_KEY}=1`
 
@@ -291,7 +291,7 @@ test(`the vault profile over the repo's settings.json is not in bypass mode, so 
 // because its deny rules switch the waiver off (CLI 2.1.322: any deny rule
 // does, Bash or Edit as well as Read). Pin that claim: the vault profile
 // started with the cc alias's flag still keeps the guard.
-test(`the vault profile switches ${RM_GUARD_KEY} off even with --dangerously-skip-permissions`, () => {
+test(`the vault profile keeps the dangerous rm checks even with --dangerously-skip-permissions`, () => {
   const actual = runClaude({
     args: ['--dangerously-skip-permissions', '--settings', VAULT_PROFILE],
     userSettings: SETTINGS,
