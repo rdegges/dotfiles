@@ -1459,7 +1459,7 @@ test('VPN ladder: qBittorrent stops first, then refresh in the running container
   assert.doesNotMatch(b, /kept its container ID|on qBittorrent|<qbittorrent service>/)
   assert.match(b, /If the ladder fails, qBittorrent stays stopped, or step c of "Start qBittorrent safely" stopped it again \(`docker stop`\), and the marker stays open: report it/)
   assert.match(b, /Steps 2 to 4 run only while the Gluetun-side check still fails\. Once the ladder starts, steps 5 to 7 always run, in order, unless step 2 ends the ladder/)
-  assert.match(b, /The ladder fails only when step 5 fails, or when the procedure ends "stopped again"\. It never fails on `current_network_interface` alone/)
+  assert.match(b, /The ladder fails only when step 5 fails, or when step c of the procedure finds a fault\. It never fails on `current_network_interface` alone\. If step c is cannot evaluate, the ladder does not fail: the outcome is "stopped again"/)
   const checks = flat(stackFixes())
   assert.match(checks, /\*\*The Gluetun-side check:\*\* `tunnel_up` is true, and fresh reads inside Gluetun meet Safe in each IP family that counts\. The `NetworkMode` part of Safe does not apply\. If `tunnel_up` is false, the check is a fault, even when a read is unknown\. It can run while qBittorrent is stopped/)
   assert.match(checks, /\*\*The qBittorrent-side check:\*\* a fresh `NetworkMode` read and fresh reads inside qBittorrent, in each IP family that counts, show that the route of qBittorrent is Safe/)
@@ -1895,7 +1895,11 @@ test('marker lifecycle: the ladder never starts a qBittorrent the user stopped; 
   assert.match(ladder, /already stopped and no open marker exists, the ladder repairs Gluetun but never starts qBittorrent/)
   assert.match(ladder, /report that qBittorrent was stopped before the audit/)
   const m = stackFix('qBittorrent stopped by an earlier audit.')
-  assert.match(m, /If qBittorrent runs, do the qBittorrent-side check\. If it passes, write the start time into the marker, with the note "started outside the audit"\. If it fails, the standing stop rule applies, and the VPN ladder runs/)
+  assert.match(m, /If qBittorrent runs, a person or a different tool started it\. First write the start time into the marker, with the note "started outside the audit"/)
+  assert.match(m, /The audit will not start this qBittorrent after a later stop by the user/)
+  assert.match(m, /Then do the qBittorrent-side check\. If it passes, nothing more is needed\. If it fails, the standing stop rule applies, and the VPN ladder runs/)
+  // No branch leaves an open marker on a running qBittorrent.
+  assert.doesNotMatch(m, /leave qBittorrent running and the marker open/)
   // The early write also leaves a qBittorrent that was stopped before the audit alone.
   assert.match(flat(earlyWrite()), /If qBittorrent is already stopped, do not stop it, and write no new marker: the audit never starts a qBittorrent that was stopped before it/)
   assert.match(stackFix('Interface only.'), /If qBittorrent runs with no open marker/)
