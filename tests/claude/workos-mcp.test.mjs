@@ -19,6 +19,7 @@
 // says nothing about the real `claude mcp add`, the WorkOS server, or OAuth;
 // those were checked by hand on the personal Mac.
 
+import { testShells } from '../roles/shells.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -138,8 +139,8 @@ function sandbox({ claude = true, homeName = 'home' } = {}) {
     calls: () => readFileSync(calls, 'utf8').split('\n').filter(Boolean),
     clearCalls: () => writeFileSync(calls, ''),
     // System PATH only: no real `claude` can answer in place of the stub.
-    run: (env = {}) =>
-      spawnSync('bash', [script], {
+    run: (env = {}, bash = 'bash') =>
+      spawnSync(bash, [script], {
         encoding: 'utf8',
         cwd: home,
         env: { HOME: home, PATH: '/usr/bin:/bin', CALLS: calls, STATE: state, ...env },
@@ -157,9 +158,9 @@ function withSandbox(opts, fn) {
   }
 }
 
-test('not registered: adds the server at user scope with the exact arguments, exit 0', () =>
+testShells('not registered: adds the server at user scope with the exact arguments, exit 0', (t, bash) =>
   withSandbox({}, (sb) => {
-    const r = sb.run()
+    const r = sb.run({}, bash)
     assert.equal(r.status, 0, r.stdout + r.stderr)
     assert.deepEqual(sb.calls(), ['mcp get workos', ADD])
     assert.match(r.stdout, /^workos-mcp: registered; run \/mcp in Claude Code to sign in$/m)
@@ -298,6 +299,7 @@ test('chezmoi apply runs the script after install-claude-code, and only once whi
     const home = join(base, 'home')
     mkdirSync(src)
     mkdirSync(home)
+    cpSync(join(SOURCE, '.chezmoitemplates'), join(src, '.chezmoitemplates'), { recursive: true })
     cpSync(join(SOURCE, TEMPLATE), join(src, TEMPLATE))
     writeFileSync(join(base, 'stub'), STUB)
     writeFileSync(
@@ -360,4 +362,10 @@ for (const work of [false, true]) {
       assert.ok(t.includes('`cf auth login`; never run it yourself.\n' + expected), 'WorkOS bullet moved away from the Cloudflare bullet')
     })
   }
+}
+
+for (const role of ['services', 'agent']) {
+  test(role + ' renders an empty WorkOS registration hook', () => {
+    assert.equal(execTemplate({ role, work: false, chezmoi: { os: 'darwin' } }).trim(), '')
+  })
 }

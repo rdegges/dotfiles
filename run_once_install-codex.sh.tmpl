@@ -1,4 +1,5 @@
-{{- if eq .chezmoi.os "darwin" -}}
+{{- $role := includeTemplate ".chezmoitemplates/machine-role" . -}}
+{{- if and (has $role (list "legacy" "agent")) (eq .chezmoi.os "darwin") -}}
 #!/bin/bash
 # Install the official standalone Codex CLI; cron runs its native updater.
 set -euo pipefail

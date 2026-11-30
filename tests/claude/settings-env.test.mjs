@@ -40,13 +40,13 @@
 // It says nothing about the desktop app (it never sources dot_zshenv), about
 // a real rm tool call, or about managed settings on the work Mac.
 
+import { render } from '../roles/render.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-
 const SOURCE = new URL('../../', import.meta.url).pathname
 const SETTINGS = JSON.parse(readFileSync(join(SOURCE, 'dot_claude/settings.json'), 'utf8'))
 const ENV = SETTINGS.env ?? {}
@@ -54,8 +54,8 @@ const CONTROL = 'CLAUDE_CODE_MANAGED_SETTINGS_PATH'
 const REFUSED = 'no settings file can set this key'
 const RM_GUARD_KEY = 'CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS'
 const RM_GUARD_NOTICE = `${RM_GUARD_KEY} is set, so dangerous rm commands`
-const RM_GUARD_INERT = `${RM_GUARD_KEY} has no effect in this session`
-const ZSHENV = readFileSync(join(SOURCE, 'dot_zshenv'), 'utf8')
+const RM_GUARD_INERT = `${RM_GUARD_KEY} has no effect on dangerous rm commands in this session`
+const ZSHENV = render('dot_zshenv.tmpl')
 const EXPORT_LINE = `export ${RM_GUARD_KEY}=1`
 
 function claudeBin() {
@@ -291,7 +291,7 @@ test(`the vault profile over the repo's settings.json is not in bypass mode, so 
 // because its deny rules switch the waiver off (CLI 2.1.322: any deny rule
 // does, Bash or Edit as well as Read). Pin that claim: the vault profile
 // started with the cc alias's flag still keeps the guard.
-test(`the vault profile switches ${RM_GUARD_KEY} off even with --dangerously-skip-permissions`, () => {
+test(`the vault profile keeps the dangerous rm checks even with --dangerously-skip-permissions`, () => {
   const actual = runClaude({
     args: ['--dangerously-skip-permissions', '--settings', VAULT_PROFILE],
     userSettings: SETTINGS,

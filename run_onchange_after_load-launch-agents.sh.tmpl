@@ -1,24 +1,26 @@
 {{- if eq .chezmoi.os "darwin" -}}
-{{- /* Agents for the homelab server Mac only. .chezmoiignore skips their plists
-     under the same condition, so this list must match it; `index` reads a
-     missing key as false. */ -}}
-{{- $homelabOnly := list "com.rdegges.tailscale-watchdog" "com.rdegges.app-update" -}}
-{{- /* Agents for personal Macs only, skipped when `work` is true (a missing key
-     counts as false). .chezmoiignore skips their plists under the same
-     condition; keep the two lists equal. */ -}}
-{{- $notWork := list "com.rdegges.claude-remote-control" -}}
+{{- $role := includeTemplate ".chezmoitemplates/machine-role" . -}}
+{{- $excluded := list -}}
+{{- if eq $role "services" -}}
+{{-   $excluded = list "docker-prune" "claude-remote-control" "app-update" -}}
+{{- else if eq $role "agent" -}}
+{{-   $excluded = list "chezmoi" "vault-snapshot" "tailscale-watchdog" "app-update" -}}
+{{- else if eq $role "legacy" -}}
+{{-   if not (index . "homelab") }}{{ $excluded = list "tailscale-watchdog" "app-update" }}{{ end -}}
+{{-   if index . "work" }}{{ $excluded = append $excluded "claude-remote-control" }}{{ end -}}
+{{- end -}}
+{{- if has $role (list "legacy" "services" "agent") -}}
 {{- /* Always-on services (KeepAlive). The loader never reloads a loaded one;
      each has its own run_onchange_after_zz-restart-<job>.sh.tmpl. */ -}}
 {{- $services := list "com.rdegges.claude-remote-control" -}}
 {{- $agents := list -}}
 {{- range glob (joinPath .chezmoi.sourceDir "private_Library/LaunchAgents/*.plist.tmpl") -}}
-{{-   if or (index $ "homelab") (not (has (base . | trimSuffix ".plist.tmpl") $homelabOnly)) -}}
-{{-     if not (and (index $ "work") (has (base . | trimSuffix ".plist.tmpl") $notWork)) -}}
-{{-       $agents = append $agents . -}}
-{{-     end -}}
+{{-   if not (has (base . | trimSuffix ".plist.tmpl" | trimPrefix "com.rdegges.") $excluded) -}}
+{{-     $agents = append $agents . -}}
 {{-   end -}}
 {{- end -}}
 #!/bin/bash
+# role: {{ $role }}
 # launchagent.plist hash: {{ include ".chezmoitemplates/launchagent.plist" | sha256sum }}
 {{- range $agents }}
 # {{ base . }} hash: {{ include . | sha256sum }}
@@ -169,7 +171,7 @@ done
 
 if listing=$(run launchctl print "$domain" 2>&1); then
     for label in $(grep -oE 'com\.rdegges\.[A-Za-z0-9._-]+' <<<"$listing" | sort -u); do
-        case " ${labels[*]} " in *" $label "*) continue ;; esac
+        case " com.rdegges.lock-at-login ${labels[*]} " in *" $label "*) continue ;; esac
         [ "$label" = "${XPC_SERVICE_NAME:-}" ] && continue
         echo "launch-agents: booting out $label (no managed plist)"
         bootout "$label" || rc=1
@@ -184,4 +186,5 @@ if [ -n "$self" ]; then
     rc=1
 fi
 exit "$rc"
+{{ end -}}
 {{ end -}}

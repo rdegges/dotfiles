@@ -580,3 +580,12 @@ for (const work of [false, true]) {
     }
   })
 }
+
+test('agent Claude and Codex rules keep vault access and specify manual anonymous rollouts', () => {
+  for (const target of ['.codex/AGENTS.md', '.claude/CLAUDE.md']) {
+    const rules = render(target, false, { role: 'agent', chezmoi: { os: 'darwin' } })
+    assert.match(rules, /anonymous HTTPS/)
+    assert.match(rules, /Vault\/Personal/)
+    assert.doesNotMatch(rules, /Himalaya|Parallel|WorkOS|1Password/i)
+  }
+})

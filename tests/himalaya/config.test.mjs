@@ -427,3 +427,16 @@ test('PROPOSED CONTRACT: himalaya v2 or newer finds a backend for aihackers in t
     assert.notDeepEqual(backends, [], 'himalaya lists aihackers with no backend')
   })
 })
+
+test('only legacy manages the mail account file and runs its installer', () => withHome(home => {
+  for (const role of ['legacy', 'services', 'agent']) {
+    const data = { role, work: false, chezmoi: { os: 'darwin' } }
+    const r = spawnSync('chezmoi', ['-S', SOURCE, '-D', home, '--override-data', JSON.stringify(data), 'managed', '--include=files'],
+      { env: { HOME: home, PATH: process.env.PATH }, encoding: 'utf8' })
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(r.stdout.split('\n').includes('.config/himalaya/config.toml'), role === 'legacy')
+    const hook = chezmoi(home, data, readFileSync(join(SOURCE, 'run_once_install-himalaya.sh.tmpl'), 'utf8'))
+    assert.equal(hook.status, 0, hook.stderr)
+    assert.equal(Boolean(hook.stdout), role === 'legacy')
+  }
+}))

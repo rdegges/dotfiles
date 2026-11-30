@@ -1,4 +1,4 @@
-{{- if and (eq .chezmoi.os "darwin") (not .work) -}}
+{{- if and (eq (includeTemplate ".chezmoitemplates/machine-role" .) "legacy") (and (eq .chezmoi.os "darwin") (not .work)) -}}
 #!/bin/bash
 # Register Parallel's Search MCP server (https://parallel.ai) for Claude Code
 # and opencode on personal machines, signed with my Parallel API key. Both

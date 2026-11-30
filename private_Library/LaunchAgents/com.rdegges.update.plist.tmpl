@@ -5,5 +5,5 @@
 {{ template "launchagent.plist" (dict
 	"label" "com.rdegges.update"
 	"schedule" (list (dict "Hour" 10 "Minute" 0))
-	"command" `{ date; $HOME/.cron/update.sh; } > $HOME/.cron/logs/update.log 2>&1`
+	"command" (printf `{ date; $HOME/.cron/update.sh%s; } > $HOME/.cron/logs/update.log 2>&1` (ternary (printf " %s" (includeTemplate ".chezmoitemplates/machine-role" .)) "" (has (includeTemplate ".chezmoitemplates/machine-role" .) (list "services" "agent"))))
 	"home" .chezmoi.homeDir) -}}

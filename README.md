@@ -3,7 +3,127 @@
 My personal dotfiles, managed by [chezmoi](https://www.chezmoi.io).
 
 
-## Usage
+## Dedicated Mac minis
+
+Use a fresh account or reinstall macOS to change a Mac's role. A role change leaves old apps, jobs and credentials on disk. The hostname grants no privileges. An absent role selects legacy. Legacy keeps the personal, work and homelab package choices.
+
+### Before the first apply
+
+1. Work at the KVM console. Keep automatic login off. Put the agent on its intended isolated VLAN. Leave Screen Sharing and Remote Management off on the agent.
+2. Install the Command Line Tools, Homebrew, Git, chezmoi and Oh My Zsh. Homebrew's installer requests administrator authorization. Use `brew install git chezmoi` after Homebrew is on PATH.
+3. On services, run `sysadminctl -screenLock immediate -password -` in the GUI account. Enter the account password at the prompt. Run `defaults -currentHost write com.apple.screensaver idleTime -int 300`. If system sleep is enabled, run `sudo pmset -a sleep 0`.
+4. Before loading the services snapshot job, connect to `smb://volcanic-nas/private` and `smb://volcanic-nas/video` in Finder. Save the credentials in Keychain and add both shares to Login Items. Restore the Personal vault's existing Git history from the NAS archive into `~/Vault/Personal`. Check `git -C ~/Vault/Personal rev-list --count HEAD` against the archived 56 commits. Check a full old commit ID from the archive with `git -C ~/Vault/Personal show --no-patch <known-old-commit>`. Install Obsidian now with `brew install --cask obsidian`. The services bundle includes Obsidian, but the vault must finish its first sync before the apply loads the snapshot job. Enroll that directory in Obsidian Sync and let sync finish. Leave automatic login off until the lock checks below pass.
+5. On agent, run `sysadminctl -screenLock off -password -`, `defaults -currentHost write com.apple.screensaver idleTime -int 0`, and `sudo pmset -a displaysleep 0 sleep 0`. Check `sysadminctl -screenLock status`, `defaults -currentHost read com.apple.screensaver idleTime`, `pmset -g`, and `pmset -g custom`.
+
+### First reviewed checkout
+
+Obtain the full commit ID independently through the review channel. In Bash at the console, set `pin` to that ID and `role` to `services` or `agent`. Run this whole block. The empty Git home isolates the clone from credential helpers, auth headers, URL rewrites and prompts. Use the same anonymous connection on the intended VLAN.
+
+```bash
+(
+  set -eu
+  case "$role" in services|agent) ;; *) exit 2 ;; esac
+  [[ $pin =~ ^[0-9a-f]{40}$ ]] || exit 1
+  src="$HOME/.local/share/chezmoi"
+  [[ ! -e $src && ! -L $src ]] || exit 1
+  scratch=$(mktemp -d)
+  trap 'rm -rf "$scratch"' EXIT
+  git_clean() {
+    env -i PATH="$PATH" HOME="$scratch" GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+      GIT_ASKPASS=/usr/bin/false GIT_ALLOW_PROTOCOL=https git -c credential.helper= \
+      -c http.extraHeader= -c http.followRedirects=false -c core.hooksPath=/dev/null "$@"
+  }
+  mkdir -p "${src%/*}"
+  git_clean clone --no-checkout https://github.com/rdegges/dotfiles.git "$src"
+  git_clean -C "$src" checkout --detach "$pin"
+  if [[ $role == services ]]; then
+    git_clean -C "$src" switch -C main "$pin"
+    git_clean -C "$src" branch --set-upstream-to=origin/main main
+  fi
+  verify_pin() {
+    local head dirty
+    head=$(git_clean -C "$src" rev-parse --verify HEAD) || return 1
+    dirty=$(git_clean -C "$src" status --porcelain --untracked-files=all) || return 1
+    [[ $head == "$pin" && -z $dirty ]]
+  }
+  verify_pin
+  if [[ $role == services ]]; then
+    chezmoi --source "$src" init --apply --promptChoice role=services
+    verify_pin
+    touch "$HOME/.cron/services-pull-enabled"
+  else
+    chezmoi --source "$src" init --apply --promptChoice role=agent
+    verify_pin
+  fi
+)
+```
+
+Both roles turn off chezmoi's Git auto-commit and auto-push. Services checks the literal and effective origin, source path, clean tree and tracked branch before each hourly fast-forward. Its first pull requires the enable file from the successful console procedure. After a failed first apply, fix the cause at the console. Check the same full ID and clean tree before repeating the explicit init and enabling the pull.
+
+For a later agent update, obtain a new reviewed ID and set `pin` in Bash. Run the following block.
+The pin verifies the reviewed source tree, while the agent can still change its chezmoi configuration, hooks and other writable files.
+
+```bash
+(
+  set -eu
+  [[ $pin =~ ^[0-9a-f]{40}$ ]] || exit 1
+  src="$HOME/.local/share/chezmoi"
+  scratch=$(mktemp -d "${src%/*}/.chezmoi-update.XXXXXXXX")
+  trap 'rm -rf "$scratch"' EXIT
+  cd "$scratch" || exit 1
+  git_clean() {
+    env -i PATH="$PATH" HOME="$scratch" GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+      GIT_ASKPASS=/usr/bin/false GIT_ALLOW_PROTOCOL=https git -c credential.helper= \
+      -c http.extraHeader= -c http.followRedirects=false -c core.hooksPath=/dev/null "$@"
+  }
+  verify_pin() {
+    local head dirty
+    head=$(git_clean -C "$1" rev-parse --verify HEAD) || return 1
+    dirty=$(git_clean -C "$1" status --porcelain --untracked-files=all) || return 1
+    [[ $head == "$pin" && -z $dirty ]]
+  }
+  git_clean clone --no-checkout https://github.com/rdegges/dotfiles.git "$scratch/review"
+  git_clean -C "$scratch/review" checkout --detach "$pin"
+  verify_pin "$scratch/review"
+  backup="$src.replaced-$(date +%Y%m%d%H%M%S)"
+  [[ ! -e $backup && ! -L $backup ]] || exit 1
+  mv "$src" "$backup"
+  mv "$scratch/review" "$src"
+  verify_pin "$src"
+  chezmoi --source "$src" apply
+)
+```
+
+### Outside Homebrew
+
+| Services | Agent |
+|---|---|
+| Activate Downie 4. The services bundle includes Obsidian. | Homebrew installs ChatGPT, DeepSeek Harness and Obsidian. Check that `/Applications/Herdr.app` exists. |
+| Install Transloader, ControllerForHomeKit and AdGuard for Safari from the Mac App Store. Configure iCloud, HomeKit, Tailscale and required app Login Items. | Obtain Apple's signed Xcode `.xip` on a trusted Mac. Transfer it directly, expand it and place Xcode in Applications. Keep the NAS disconnected. |
+| The Tailscale cask installs a privileged package. Approve it at the console. | Docker Desktop can request administrator authorization for links in `/usr/local` and optional privileged helpers. |
+| Open a new interactive shell to see red `.FAILED` markers. Read the corresponding log in `~/.cron/logs`. For a failed unattended bundle, rerun `chezmoi apply` at the console. A successful retry clears the job marker. | Run `sudo xcode-select --switch /Applications/Xcode.app/Contents/Developer` and `sudo xcodebuild -runFirstLaunch`. If Xcode requests license acceptance, read it and run `sudo xcodebuild -license` interactively. Check `xcodebuild -version` and start a simulator. |
+| The watchdog reports failures through markers. There is no mail enrollment. | Sign in to Claude and Codex locally. Set up Computer Use and its macOS permissions. Set up Obsidian Sync for the Personal vault. |
+
+Of the two minis, only agent installs Claude Code and the pkms plugin.
+
+### Accept each mini at the console
+
+1. On services, check `launchctl print gui/$UID/com.rdegges.lock-at-login`. Run `~/.cron/lock-at-login.sh`, wake the display, and verify it asks for the password immediately.
+2. Enable automatic login under supervision. Reboot three times. Record the time from the first visible desktop to the credential challenge each time. Each must be at most ten seconds. Wake the display without signing in and verify that the desktop stays locked. A user LaunchAgent starts after login, so there is a short exposure window.
+3. While locked, complete a Transloader download to the NAS, exercise a HomeKit control, and verify Obsidian Sync. After unlocking, verify that five idle minutes require a password. If any check fails, turn automatic login off before leaving. Repeat after macOS changes the lock behavior.
+4. Observe a scheduled services pull at :15, a Personal vault commit at :05, a watchdog check, and the 10:00 update. Inspect their logs and the vault history. Temporarily remove the pull-enable file for one scheduled run. Confirm a new shell displays `chezmoi.FAILED`, restore the file, and check recovery on the next run.
+5. On agent, create `~/Code`, open Claude there, accept its trust prompt, and start a real remote session. Check the lock plist, lock script and loaded label are absent. After reboot and more than five idle minutes, run a real Computer Use action. Confirm Screen Sharing and Remote Management remain off.
+
+## Legacy usage
+
+The login guard skips locking only when `defaults` exits 1 with one of these messages:
+
+- `The domain/default pair of (/Library/Preferences/com.apple.loginwindow, autoLoginUser) does not exist`
+- `Error: Could not find key 'autoLoginUser' in domain 'com.apple.loginwindow'.`
+
+For a legacy Mac with automatic login, set an immediate password challenge and test it at the console. Until then, an hourly apply can sleep the display and report a failure.
+
+Without a GUI session, a legacy apply installs the guard and records the deferred load in `~/.cron/logs/session-policy.FAILED`. At the next GUI login, launchd loads the guard. A changed plist for an already loaded guard also takes effect at the next login. The next successful apply with the unchanged plist and a GUI session clears the marker.
 
 To use these, you must do a few things first:
 
@@ -52,6 +172,23 @@ first apply on a machine a full one.
 OpenSSH uses the first value it finds for each setting, so the local file
 wins. As a result, a migrated config that sets `Hostname` or `Port` for
 `github.com` or under `Host *` quietly cancels port 443.
+
+
+## Tests
+
+From the repository root, run the suite in Docker.
+
+```sh
+docker run --rm --pull=always -v "$PWD:/src:ro" -w /src node:latest bash /src/tests/run-in-docker.sh
+```
+
+The driver installs its tools inside the container and tests a writable copy of the source.
+The legacy matrix checks managed paths, LaunchAgent labels, nonempty hooks, and Git settings with the Darwin override.
+The Docker report names each macOS skip, checks the separate Himalaya probe, and counts TODOs and private inventory skips.
+Merge requires a passing Docker report and a passing **macOS target shells** workflow on the same revision.
+The workflow runs the macOS cases with Apple's shells and system tools and requires zero skips.
+Its fidelity checks compare both shells with the recorded macOS 27.2.1 results.
+Check login, locking, reboots, Homebrew bundles and VLAN access during commissioning.
 
 
 ## Scheduled jobs (launchd)
@@ -338,7 +475,7 @@ online personal Mac in `bypassPermissions` mode. This is the
 mode with `--permission-mode`, because without the flag the server starts its
 sessions in `auto` mode (as measured in Claude Code 2.1.322). A test makes sure
 that the flag and the settings file have the same mode. launchd does not read
-`dot_zshenv`, so `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS` is not
+`.zshenv`, so `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS` is not
 set. Thus these sessions keep the guard that blocks commands such as
 `rm -rf ~`. Anyone who controls the claude.ai account can start a session on
 each of these Macs at any time.
@@ -355,16 +492,11 @@ rm -f ~/Library/LaunchAgents/com.rdegges.claude-remote-control.plist ~/.cron/cla
 
 ## Bootstrap
 
-To bootstrap all of the steps above, I've simplified it into a quick script you can run here.
-
-```bash
-/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/rdegges/dotfiles/main/bootstrap.sh)"
-```
-
+For an existing legacy workflow, inspect the reviewed checkout and run `bash bootstrap.sh legacy` at the console. The script creates an SSH key. Dedicated minis use the pinned HTTPS procedure above.
 
 ## Work vs. personal machines
 
-By default, everything in here is personal config and installs on **every** machine. Work-specific config and tooling is gated behind a single `work` flag, so it only lands on machines where I explicitly opt in (e.g. my Snyk laptop).
+On the legacy role, the default is the personal configuration. Work-specific config and tooling is gated behind a single `work` flag, so it only lands on machines where I explicitly opt in (e.g. my Snyk laptop).
 
 `work` is a chezmoi data variable defined in `.chezmoi.toml.tmpl`. On `chezmoi init`, chezmoi asks once — _"Is this a work (Snyk) machine?"_ — and persists the answer to that machine's **local** config (`~/.config/chezmoi/chezmoi.toml`), which is never synced to this repo:
 
@@ -523,7 +655,7 @@ The only per-machine step is `cf auth login`. `cf` keeps its own credentials, ou
   Claude skill, not a copy. chezmoi manages only those links; the rest of
   `~/.agents/skills` belongs to the `skills` tool (`dot_agents/skills.txt`).
 - **herdr** — terminal multiplexer for AI agents. The Homebrew formula is the
-  `herdr` CLI. `/Applications/Herdr.app` is not from Homebrew and has its own
+  `herdr` CLI. Agent uses the separate `herdr-app` cask for `/Applications/Herdr.app`. Legacy Macs use the app’s own
   updater. The agent shells are children of `herdr-core hold`, which launchd
   owns, so a quit of Herdr.app does not end the sessions. The launch of
   Herdr.app restarts `herdr-core --hc-launchd`, a broker that owns no shell, and
@@ -550,7 +682,7 @@ The only per-machine step is `cf auth login`. `cf` keeps its own credentials, ou
   config files. The Codex entry is in `dot_codex/config.toml.tmpl`. Claude Code
   gets a `headersHelper` that reads the key file each time it connects, so the
   Claude desktop app works without a shell. opencode reads the file through
-  `{file:...}`. Only Codex reads `PARALLEL_API_KEY`, which `dot_zshenv` exports
+  `{file:...}`. Only Codex reads `PARALLEL_API_KEY`, which `.zshenv` exports
   from that file. No config stores the key. The only per-machine step: before
   the first apply, sign in to `op` and make sure that the `Private` vault has an
   API Credential item named `Parallel` with the key in its `credential` field.
@@ -584,7 +716,7 @@ scheduled print-mode runs do not start Remote Control. Each personal Mac also
 runs a [Remote Control server](#remote-control-server-personal-macs) all the
 time.
 
-`dot_zshenv` exports `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1`.
+`.zshenv` exports `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1`.
 Bypass mode still blocks a few destructive commands such as `rm -rf ~`; this
 lifts that block on every box, by choice. Claude Code reads the key only from
 the environment it starts in (it ignores it in any settings file), so it covers

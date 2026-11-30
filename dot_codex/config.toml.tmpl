@@ -16,7 +16,7 @@ persistence = "save-all"
 [notice]
 hide_full_access_warning = true
 
-{{ if not (dig "work" false .) -}}
+{{ if and (deepEqual (dig "role" "legacy" .) "legacy") (not (dig "work" false .)) -}}
 # Parallel's Search MCP (https://parallel.ai), personal machines only, signed
 # with the key that run_onchange_after_setup-parallel-mcp.sh.tmpl fetches and
 # dot_zshenv exports. That script also registers Claude Code and opencode.

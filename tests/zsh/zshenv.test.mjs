@@ -13,6 +13,7 @@
 // file in the repo reassigns or unsets the variable. It says nothing about the
 // real op binary or the 1Password app; those were checked by hand in the gate run.
 
+import { render } from '../roles/render.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync, statSync, writeFileSync, mkdtempSync, chmodSync, copyFileSync, rmSync } from 'node:fs'
@@ -22,7 +23,7 @@ import { join } from 'node:path'
 
 const ROOT = new URL('../../', import.meta.url)
 const read = (p) => readFileSync(new URL(p, ROOT), 'utf8')
-const ZSHENV = new URL('dot_zshenv', ROOT).pathname
+const ZSHENV = render('dot_zshenv.tmpl')
 const VAR = 'OP_BIOMETRIC_UNLOCK_ENABLED'
 
 const hasZsh = spawnSync('sh', ['-c', 'command -v zsh'], { encoding: 'utf8' }).status === 0
@@ -33,7 +34,7 @@ const zskip = hasZsh ? false : 'zsh not installed (see the run command at the to
 function withZdot(fn) {
   const dir = mkdtempSync(join(tmpdir(), 'zshenv-'))
   try {
-    copyFileSync(ZSHENV, join(dir, '.zshenv'))
+    writeFileSync(join(dir, '.zshenv'), ZSHENV)
     const stub = join(dir, 'op')
     writeFileSync(stub, `#!/bin/sh\nprintf 'op %s=%s\\n' "$*" "\${${VAR}-unset}"\n`)
     chmodSync(stub, 0o755)
@@ -50,12 +51,12 @@ function withZdot(fn) {
 }
 
 test('dot_zshenv parses (zsh -n)', { skip: zskip }, () => {
-  const r = spawnSync('zsh', ['-n', ZSHENV], { encoding: 'utf8' })
+  const r = spawnSync('zsh', ['-n'], { input: ZSHENV, encoding: 'utf8' })
   assert.equal(r.status, 0, r.stderr)
 })
 
 test(`dot_zshenv has exactly one live ${VAR} line, and it exports true`, () => {
-  const live = read('dot_zshenv')
+  const live = ZSHENV
     .split('\n')
     .filter((l) => l.includes(VAR) && !l.trimStart().startsWith('#'))
   assert.deepEqual(live, [`export ${VAR}=true`])
@@ -71,7 +72,7 @@ test(`non-interactive zsh exports ${VAR}=true to child processes`, { skip: zskip
 
 test('the session opt-out in the comment keeps op on false for later calls', { skip: zskip }, () => {
   const marker = 'opt out for the whole session first:'
-  const line = read('dot_zshenv').split('\n').find((l) => l.startsWith('#') && l.includes(marker))
+  const line = ZSHENV.split('\n').find((l) => l.startsWith('#') && l.includes(marker))
   assert.ok(line, `no "${marker}" comment in dot_zshenv`)
   const cmd = line.slice(line.indexOf(marker) + marker.length).trim()
   assert.match(cmd, /\bop\b/, cmd)

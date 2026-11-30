@@ -1,6 +1,6 @@
 ---
 name: codex-computer-use
-description: Ask the Codex CLI (on its default model) to run local app verification that needs computer use — native apps, simulators, app launching, or independent runtime inspection. Never for web browser work: that goes through Claude in Chrome. This is how Codex is invoked for computer-use work. Use when the user asks Claude to test a flow, verify UI behavior, inspect a running app, capture screenshots, or report confirmation and feedback about implemented behavior that benefits from real computer use. Work machine only (requires an authenticated Codex CLI).
+description: Ask the Codex CLI (on its default model) to run local app verification that needs computer use — native apps, simulators, app launching, or independent runtime inspection. Never for web browser work: that goes through Claude in Chrome. This is how Codex is invoked for computer-use work. Use when the user asks Claude to test a flow, verify UI behavior, inspect a running app, capture screenshots, or report confirmation and feedback about implemented behavior that benefits from real computer use. Work or dedicated agent Mac (requires an authenticated Codex CLI).
 allowed-tools:
   - Bash
   - Read

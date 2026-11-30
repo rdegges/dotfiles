@@ -34,6 +34,7 @@
 // or real mail delivery. Those need the user-present `tailscale down` run on
 // the homelab Mac.
 
+import { testShells } from '../roles/shells.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, existsSync, chmodSync, rmSync, readdirSync, statSync, symlinkSync } from 'node:fs'
@@ -143,9 +144,9 @@ function sandbox({ backend = 'Running', app = true, stubs = Object.keys(STUBS), 
         .map((f) => readFileSync(join(state, f), 'utf8')),
     // shell: the argv that runs the script (macOS /bin/sh is bash in POSIX
     // mode); input: what the caller feeds the script's own stdin.
-    run(env = {}, { shell = ['sh'], input } = {}) {
+    run(env = {}, { shell = ['sh'], input, args = [] } = {}) {
       const t0 = Date.now()
-      const r = spawnSync(shell[0], [...shell.slice(1), SCRIPT], {
+      const r = spawnSync(shell[0], [...shell.slice(1), SCRIPT, ...args], {
         encoding: 'utf8',
         input,
         // Built from scratch so the host's TAILSCALE_* never leak in.
@@ -1331,3 +1332,26 @@ test('property: across random outages and mail failures, no outage is lost and n
     })
   }
 })
+
+testShells('services reports an outage and recovery through the marker with a mail executable present', (t, sh) =>
+  withSandbox({ backend: 'NeedsLogin', stubs: ['pgrep', 'open', 'himalaya', 'hostname'] }, sb => {
+    const options = { shell: [sh], args: ['--markers-only'] }
+    assert.equal(sb.run({}, options).status, 1)
+    assert.ok(existsSync(sb.marker))
+    sb.setBackend('Running')
+    assert.equal(sb.run({}, options).status, 0)
+    assert.equal(existsSync(sb.marker), false)
+    assert.deepEqual(sb.mails(), [])
+    assert.ok(tsCalls(sb).length > 0)
+  }), 'sh')
+
+for (const args of [['--marker-only'], ['--markers-only', 'x'], ['']]) {
+  test(`an unknown argument ${JSON.stringify(args)} exits 2 before touching Tailscale or mail`, () =>
+    withSandbox({ backend: 'NeedsLogin' }, sb => {
+      const r = sb.run({}, { args })
+      assert.equal(r.status, 2, r.stdout + r.stderr)
+      assert.match(readFileSync(sb.marker, 'utf8'), /expected no arguments or --markers-only/)
+      assert.deepEqual(tsCalls(sb), [])
+      assert.deepEqual(sb.mails(), [])
+    }))
+}

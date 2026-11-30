@@ -316,3 +316,10 @@ for (const work of [false, true]) {
     )
   })
 }
+
+test('agent OpenCode keeps its desktop browser and reads the shared vault rules', () => {
+  const rules = renderData('.config/opencode/AGENTS.md', { role: 'agent', work: false, chezmoi: { os: 'darwin' } })
+  assert.ok(rules.includes(OPENCODE_BULLET))
+  assert.match(rules, /Vault\/Personal/)
+  assert.doesNotMatch(rules, /Himalaya|Parallel|WorkOS|1Password/i)
+})

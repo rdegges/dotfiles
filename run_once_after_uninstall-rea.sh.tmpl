@@ -1,4 +1,4 @@
-{{- if eq .chezmoi.os "darwin" -}}
+{{- if and (eq (includeTemplate ".chezmoitemplates/machine-role" .) "legacy") (eq .chezmoi.os "darwin") -}}
 #!/bin/bash
 # Uninstall REA (https://rea.tools, npm package rea-agents), which these
 # dotfiles no longer install. Delete this script once every Mac shows no

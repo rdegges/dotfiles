@@ -1,4 +1,5 @@
-{{- if eq .chezmoi.os "darwin" -}}
+{{- $role := includeTemplate ".chezmoitemplates/machine-role" . -}}
+{{- if and (has $role (list "legacy" "agent")) (eq .chezmoi.os "darwin") -}}
 #!/bin/bash
 # ~/.config/vorssaint/settings.plist hash: {{ include "dot_config/vorssaint/settings.plist.tmpl" | sha256sum }}
 #

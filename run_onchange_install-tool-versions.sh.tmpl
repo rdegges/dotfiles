@@ -1,4 +1,5 @@
-{{- if eq .chezmoi.os "darwin" -}}
+{{- $role := includeTemplate ".chezmoitemplates/machine-role" . -}}
+{{- if and (has $role (list "legacy" "agent")) (eq .chezmoi.os "darwin") -}}
 #!/bin/bash
 # ~/.tool-versions hash: {{ include "dot_tool-versions" | sha256sum }}
 #
@@ -11,16 +12,20 @@
 # already-present version is a fast no-op; a new one (e.g. a fresh Python) builds.
 set -uo pipefail
 
-command -v asdf >/dev/null 2>&1 || { echo "asdf not found; skipping tool-version install."; exit 0; }
+command -v asdf >/dev/null 2>&1 || { echo "asdf not found; skipping tool-version install."; exit {{ if eq $role "agent" }}1{{ else }}0{{ end }}; }
 
 TV="$HOME/.tool-versions"
-[ -f "$TV" ] || exit 0
+[ -f "$TV" ] || exit {{ if eq $role "agent" }}1{{ else }}0{{ end }}
 
 echo "Installing pinned asdf tool versions from $TV ..."
 while read -r tool version _; do
   case "$tool" in ''|\#*) continue ;; esac
   asdf plugin add "$tool" >/dev/null 2>&1 || true
-  asdf install "$tool" "$version" || echo "Warning: failed to install $tool $version"
+  asdf install "$tool" "$version"{{ if eq $role "agent" }} || exit 1{{ else }} || echo "Warning: failed to install $tool $version"{{ end }}
 done < "$TV"
 echo "asdf tool versions installed."
+{{ if eq $role "agent" }}
+export PATH="$HOME/.asdf/shims:$PATH"
+{{ includeTemplate ".chezmoitemplates/install-claude-skills.sh" . }}
+{{ end -}}
 {{ end -}}

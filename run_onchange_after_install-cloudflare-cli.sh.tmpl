@@ -1,4 +1,5 @@
-{{- if eq .chezmoi.os "darwin" -}}
+{{- $role := includeTemplate ".chezmoitemplates/machine-role" . -}}
+{{- if and (has $role (list "legacy" "agent")) (eq .chezmoi.os "darwin") -}}
 #!/bin/bash
 # ~/.tool-versions hash: {{ include "dot_tool-versions" | sha256sum }}
 # cf-update.sh hash: {{ include "dot_cron/executable_cf-update.sh" | sha256sum }}
@@ -13,5 +14,8 @@ set -uo pipefail
 
 # Never take the cron job's network skip here: it exits 0, and chezmoi would
 # record an install that did not happen as done. Offline, the apply fails.
+{{ if eq $role "agent" -}}
+export PATH="$HOME/.asdf/shims:$PATH"
+{{ end -}}
 WAIT_FOR_NETWORK=true exec "$HOME/.cron/cf-update.sh"
 {{ end -}}

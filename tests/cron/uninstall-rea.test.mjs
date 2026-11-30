@@ -29,6 +29,7 @@
 // It says nothing about the real REA, npm, or asdf. A Docker probe of
 // rea-agents 6.10.1 ran this script against a real install (see the PR).
 
+import { testShells } from '../roles/shells.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -145,8 +146,8 @@ function sandbox({ versions = ['26.13.0', '26.4.0', '28.0.0'], withRea = ['26.13
     calls: () => readFileSync(calls, 'utf8').split('\n').filter(Boolean),
     // The first PATH entry each npm uninstall saw, in call order.
     npmPaths: () => (existsSync(calls + '.path') ? readFileSync(calls + '.path', 'utf8').split('\n').filter(Boolean) : []),
-    run: (env = {}) =>
-      spawnSync('bash', ['-c', BODY], {
+    run: (env = {}, bash = 'bash') =>
+      spawnSync(bash, ['-c', BODY], {
         encoding: 'utf8',
         input: 'stdin must not reach rea\n',
         env: { HOME: home, PATH: `${bin}:${SYS_PATH}`, CALLS: calls, ...env },
@@ -304,11 +305,11 @@ test('absent and nothing left: no call (the PATH rea included), exit 0', () =>
     assert.deepEqual(sb.calls(), [])
   }))
 
-test('absent, no asdf installs and no client files at all: exit 0', () =>
+testShells('absent, no asdf installs and no client files at all: exit 0', (t, bash) =>
   withSandbox({ versions: [], withRea: [], installed: false }, (sb) => {
     rmSync(join(sb.home, '.claude.json'))
     rmSync(join(sb.home, '.config'), { recursive: true })
-    const r = sb.run()
+    const r = sb.run({}, bash)
     assert.equal(r.status, 0, r.stdout + r.stderr)
     assert.deepEqual(sb.calls(), [])
   }))

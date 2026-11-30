@@ -1,4 +1,4 @@
-{{- if eq .chezmoi.os "darwin" -}}
+{{- if and (eq (includeTemplate ".chezmoitemplates/machine-role" .) "legacy") (eq .chezmoi.os "darwin") -}}
 #!/bin/bash
 # Remove the old crontab now that launchd runs the scheduled jobs
 # (run_onchange_after_load-launch-agents.sh.tmpl, which sorts and runs before

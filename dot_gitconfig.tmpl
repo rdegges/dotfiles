@@ -110,6 +110,7 @@
   enabled = true                    # Remember merges.
 [submodule]
   fetchJobs = 4
+{{ if deepEqual (dig "role" "legacy" .) "legacy" -}}
 [credential "https://github.com"]
 	helper = 
 	helper = !{{ if eq .chezmoi.arch "arm64" }}/opt/homebrew{{ else }}/usr/local{{ end }}/bin/gh auth git-credential
@@ -117,6 +118,7 @@
 	helper = 
 	helper = !{{ if eq .chezmoi.arch "arm64" }}/opt/homebrew{{ else }}/usr/local{{ end }}/bin/gh auth git-credential
 
+{{ end -}}
 # Machine-local settings (e.g. commit signing) live in ~/.gitconfig.local, which is not managed. Git skips a missing include.
 [include]
   path = ~/.gitconfig.local

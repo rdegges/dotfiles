@@ -44,13 +44,18 @@ My words, used loosely in prompts. Use them back to me; correct me if I seem to 
 - Never inline a multi-line script in a quoted `ssh`, `docker`, or `bash -c` string: write it to a local file and feed it on stdin (`ssh -T host python3 - < f`, `docker exec -i c sh < f`), or upload it first (`ssh host 'cat > f' < f`).
 - GitHub for hosting, `gh` for everything GitHub, GitHub Actions for CI. After a push, watch the checks with `gh` and fix what breaks. "Zero checks reported" is its own state, never green and never pending-forever.
 - Production deploys go to Render via blueprints (https://render.com/docs/blueprint-spec) unless the project already uses something else; watch deploys with the `render` CLI.
-- Dev toolchains come from `asdf`. Dotfiles are chezmoi-managed (`~/.local/share/chezmoi`, github.com/rdegges/dotfiles); edit the source, then apply, never the live file.
+- Dev toolchains come from `asdf`. Dotfiles are chezmoi-managed (`~/.local/share/chezmoi`, github.com/rdegges/dotfiles){{ if deepEqual (dig "role" "legacy" .) "legacy" }}; edit the source, then apply, never the live file{{ end }}.
 - Cloudflare: `cf` CLI for everything. Find commands with `cf cli search "<task>"`, and run `--dry-run` before a change when the command offers it. Use Wrangler only in a project that has a Wrangler config file, and mention `cf migrate` once there. If `cf` is not logged in, ask me to run `cf auth login`; never run it yourself.
+{{- if deepEqual (dig "role" "legacy" .) "legacy" }}
 - Auth in my personal and side projects: WorkOS (AuthKit), unless the project already uses something else. {{ if and $claude (not .work) }}Manage my WorkOS teams through the `workos` MCP server (`mcp__workos__*`); if it is not signed in, ask me to run `/mcp`. {{ end }}For app setup, ask me to run `npx workos@latest install` in the project; it is interactive and signs in through the browser, so never run it yourself.
 - Email: `himalaya` CLI (personal and work accounts) unless I ask otherwise.
 {{- /* Parallel is registered for Codex on every personal machine, and for Claude Code and opencode on personal Macs only (run_onchange_after_setup-parallel-mcp.sh.tmpl). */}}
 {{- if or (and $codex (not .work)) (and (not $codex) (not .work) (eq .chezmoi.os "darwin")) }}
 - Web search: use Parallel ({{ if $codex }}the `parallel` MCP server's `web_search` tool{{ else if $opencode }}`parallel_web_search`{{ else }}`mcp__parallel__web_search`{{ end }}), not your built-in {{ if $codex }}web search{{ else if $opencode }}`websearch` tool{{ else }}WebSearch{{ end }}. If the `parallel` server is not connected or a call fails, tell me, then use the built-in tool for that search.
+{{- end }}
+
+{{- else }}
+- Sign in to Claude and Codex locally. Keep the dotfiles checkout detached at the reviewed commit and use anonymous HTTPS to fetch it.
 {{- end }}
 
 ### Browser

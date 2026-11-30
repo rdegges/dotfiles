@@ -1,0 +1,10 @@
+{{- $role := dig "role" "legacy" . -}}
+{{- if not (has $role (list "legacy" "services" "agent")) -}}
+invalid data.role
+{{- else if or (not (kindIs "bool" (dig "work" false .))) (and (ne $role "legacy") (index . "work")) -}}
+invalid data.work
+{{- else if or (not (kindIs "bool" (dig "homelab" false .))) (and (ne $role "legacy") (index . "homelab")) -}}
+invalid data.homelab
+{{- else -}}
+{{ $role }}
+{{- end -}}

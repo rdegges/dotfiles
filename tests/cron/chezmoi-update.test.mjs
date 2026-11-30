@@ -373,16 +373,16 @@ test('end to end: the no-success marker from a skipped run shows in the banner',
 
 const AGENTS = 'private_Library/LaunchAgents'
 const AGENT = `${AGENTS}/com.rdegges.chezmoi.plist.tmpl`
-const commandsOf = (src) => [...src.matchAll(/^\s*"command" `(.*)`$/gm)].map((m) => m[1])
-const agentCommands = readdirSync(new URL(`${AGENTS}/`, ROOT)).flatMap((f) => commandsOf(read(`${AGENTS}/${f}`)))
+const agentCommands = readdirSync(new URL(`${AGENTS}/`, ROOT))
+  .map(f => renderAgent(`${AGENTS}/${f}`).ProgramArguments[2])
 
 // The agent as launchd reads it: rendered by chezmoi, parsed by Python's plistlib.
-function renderAgent() {
+function renderAgent(file = AGENT) {
   const home = mkdtempSync(join(tmpdir(), 'chezmoi-agent-'))
   try {
     const xml = spawnSync('chezmoi', ['--source', ROOT.pathname, '--destination', home, 'execute-template'], {
       encoding: 'utf8',
-      input: read(AGENT),
+      input: read(file),
       env: { PATH: process.env.PATH, HOME: home },
     })
     assert.equal(xml.status, 0, xml.stderr)
@@ -549,3 +549,25 @@ for (const shell of SHELLS) {
     },
   )
 }
+
+// The launchd plist passes at most the literal `services`. Anything else must
+// fail loudly before chezmoi runs: falling back to `chezmoi update` on a
+// services Mac would bypass the anonymous pinned pull.
+for (const args of [['agent'], ['legacy'], ['services', 'extra'], [''], ['Services']]) {
+  test(`role argument ${JSON.stringify(args)} is rejected with a marker and no chezmoi call`, () =>
+    withSandbox({}, (sb) => {
+      const r = spawnSync('sh', [SCRIPT, ...args], { encoding: 'utf8', env: sb.env() })
+      assert.notEqual(r.status, 0, r.stdout + r.stderr)
+      assert.match(r.stdout, /invalid role argument/)
+      assert.ok(existsSync(sb.marker), 'no chezmoi.FAILED marker written')
+      assert.deepEqual(sb.calls(), [])
+    }))
+}
+
+test('services without the enable file fails closed and never falls back to chezmoi update', () =>
+  withSandbox({}, (sb) => {
+    const r = spawnSync('sh', [SCRIPT, 'services'], { encoding: 'utf8', env: sb.env() })
+    assert.notEqual(r.status, 0, r.stdout + r.stderr)
+    assert.match(readFileSync(sb.marker, 'utf8'), /^services pull\/apply failed: exit \d+/)
+    assert.deepEqual(sb.calls(), [])
+  }))

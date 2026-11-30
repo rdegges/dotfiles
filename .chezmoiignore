@@ -1,3 +1,4 @@
+{{- $role := includeTemplate ".chezmoitemplates/machine-role" . -}}
 README.md
 bootstrap.sh
 tests
@@ -12,6 +13,7 @@ tests
      Settings sync via ~/.config/vorssaint/settings.plist instead. */}}
 Library/Application Support/com.vorssaint.utils
 
+{{ if eq $role "legacy" }}
 {{/* The pull request that bumps the asdf pins comes from personal Macs only:
      the work Mac's gh account does not own the dotfiles repo. */}}
 {{ if .work }}
@@ -38,8 +40,6 @@ Library/Application Support/com.vorssaint.utils
      (run_onchange_after_load-launch-agents.sh.tmpl) skips the same labels
      under the same condition; keep the two lists equal. */}}
 {{ if not (index . "homelab") }}
-Library/LaunchAgents/com.rdegges.tailscale-watchdog.plist
-.cron/tailscale-watchdog.sh
 Library/LaunchAgents/com.rdegges.app-update.plist
 .cron/app-update.sh
 {{ end }}
@@ -53,7 +53,56 @@ Library/LaunchAgents/com.rdegges.claude-remote-control.plist
 .cron/claude-remote-control.sh
 {{ end }}
 
+{{ end }}
+
 {{/* launchd agents are macOS-only, like the crontab installer they replace. */}}
 {{ if ne .chezmoi.os "darwin" }}
 Library/LaunchAgents
+{{ end }}
+
+{{ if not (or (eq $role "services") (and (eq $role "legacy") (index . "homelab"))) }}
+Library/LaunchAgents/com.rdegges.tailscale-watchdog.plist
+.cron/tailscale-watchdog.sh
+{{ end }}
+{{ if ne $role "services" }}
+.brew/Brewfile.services
+{{ end }}
+{{ if ne $role "agent" }}
+.brew/Brewfile.agent
+{{ end }}
+{{ if ne $role "legacy" }}
+.brew/Brewfile
+.brew/Brewfile.work
+.config/aws
+.config/himalaya
+.cron/tool-versions-bump.sh
+.cron/app-update.sh
+Library/LaunchAgents/com.rdegges.app-update.plist
+.claude/skills/work-tracking
+.claude/skills/codex-delegation
+.claude/skills/ai-eng-membership
+.agents/skills/work-tracking
+{{ end }}
+{{ if and (ne $role "legacy") (ne $role "agent") }}
+.claude
+.codex
+.agents
+.config/opencode
+.config/herdr
+.config/vorssaint
+.tool-versions
+.cron/cf-update.sh
+.cron/claude-remote-control.sh
+Library/LaunchAgents/com.rdegges.claude-remote-control.plist
+Library/LaunchAgents/com.rdegges.docker-prune.plist
+{{ end }}
+{{ if and (ne $role "legacy") (ne $role "services") }}
+.cron/chezmoi-update.sh
+.cron/vault-snapshot.sh
+Library/LaunchAgents/com.rdegges.chezmoi.plist
+Library/LaunchAgents/com.rdegges.vault-snapshot.plist
+{{ end }}
+{{ if hasPrefix "invalid" $role }}
+.cron/update.sh
+Library/LaunchAgents/com.rdegges.update.plist
 {{ end }}

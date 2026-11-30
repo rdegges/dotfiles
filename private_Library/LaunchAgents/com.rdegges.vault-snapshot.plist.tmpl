@@ -4,5 +4,5 @@
 {{ template "launchagent.plist" (dict
 	"label" "com.rdegges.vault-snapshot"
 	"schedule" (list (dict "Minute" 5))
-	"command" `{ date; $HOME/.cron/vault-snapshot.sh; } > $HOME/.cron/logs/vault-snapshot.log 2>&1`
+	"command" (printf `{ date; $HOME/.cron/vault-snapshot.sh%s; } > $HOME/.cron/logs/vault-snapshot.log 2>&1` (ternary ` --strict "$HOME/Vault/Personal"` "" (eq (includeTemplate ".chezmoitemplates/machine-role" .) "services")))
 	"home" .chezmoi.homeDir) -}}

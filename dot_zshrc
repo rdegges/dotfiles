@@ -3,10 +3,8 @@
 export ZSH="$HOME/.oh-my-zsh"
 ZSH_THEME="robbyrussell"
 zstyle ':omz:update' mode disabled
-plugins=(
-  asdf
-  git
-)
+plugins=(git)
+if (( $+commands[asdf] )) && [[ -f ~/.tool-versions ]]; then plugins=(asdf git); fi
 source $ZSH/oh-my-zsh.sh
 
 # Set up `pipx` so all installed packages can run.

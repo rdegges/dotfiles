@@ -1,19 +1,41 @@
+{{- $role := "legacy" -}}
+{{- $data := pick . "role" "work" "homelab" -}}
+{{- if eq .chezmoi.os "darwin" -}}
+{{- $role = includeTemplate ".chezmoitemplates/machine-role" $data -}}
+{{- if not (hasPrefix "invalid" $role) -}}
+{{- $_ := set $data "role" (promptChoiceOnce . "role" "role" (list "legacy" "services" "agent") "legacy") -}}
+{{- $role = includeTemplate ".chezmoitemplates/machine-role" $data -}}
+{{- end -}}
+{{- end -}}
+{{- if hasPrefix "invalid" $role -}}
+{{- /* An error here would prevent init --apply from installing the guard.
+       Preserve the offending data, disable writes, and fail a standalone init
+       in its post hook. On apply the early session hook registers the guard
+       before it reports the same error and stops subsequent scripts. */ -}}
+{{- if ne .chezmoi.command "init" }}{{ fail $role }}{{ end -}}
+[git]
+  autoCommit = false
+  autoPush = false
+{{ dict "data" $data | toToml }}
+[hooks.init.post]
+  command = "/bin/sh"
+  args = ["-c", "echo '{{ $role }}' >&2; exit 1"]
+{{- else -}}
+[git]
+  autoCommit = {{ eq $role "legacy" }}
+  autoPush = {{ eq $role "legacy" }}
+
+{{ if eq $role "legacy" -}}
 {{- $work := promptBoolOnce . "work" "Is this a work (Snyk) machine" false -}}
 {{- $homelab := promptBoolOnce . "homelab" "Is this the homelab server Mac" false -}}
-# Allow chezmoi to automatically handle Git `commit` and `push` operations
-# to simplify dotfile management.
-[git]
-  autoCommit = true
-  autoPush = true
-
-# Per-machine flags, stored in this machine's local config (never synced to the
-# dotfiles repo). `work` is true only on the work laptop; it gates work-specific
-# config and tooling, e.g. the Snyk account in the himalaya template. Asked once
-# at `chezmoi init` time -- re-run `chezmoi init` to change the answer.
-# `homelab` is true only on the homelab server Mac; it gates that Mac's own
-# scheduled jobs (.chezmoiignore). A machine that has not re-run `chezmoi init`
-# since this flag was added has no `homelab` key, so templates read it as
-# `(index . "homelab")`, which is false when the key is missing.
 [data]
   work = {{ $work }}
   homelab = {{ $homelab }}
+{{ else -}}
+[data]
+  work = false
+  homelab = false
+{{ end -}}
+{{ if eq .chezmoi.os "darwin" }}  role = {{ $role | quote }}
+{{ end -}}
+{{ end -}}

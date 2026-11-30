@@ -21,6 +21,7 @@
 // A pass does not prove that real Homebrew installs awscli or that `aws` is on
 // PATH; that needs a real work Mac.
 
+import { testShells } from '../roles/shells.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -139,10 +140,10 @@ test('work=true script is the work=false script plus the hash line, trust input 
 // Runs the rendered darwin script with a stub `brew` that logs every call and
 // fails `brew bundle` for any --file listed in BREW_FAIL. SHELL=/bin/sh skips the
 // oh-my-zsh installer, so nothing touches the network.
-function runScript(work, { fail = [], trust = false, seed } = {}) {
-  const script = renderScript({ work, chezmoi: { os: 'darwin' } })
+function runScript(work, { bash = 'bash', fail = [], trust = false, seed, role, missingBrew = false, needsSudo = false } = {}) {
+  const script = renderScript({ work, role, chezmoi: { os: 'darwin' } })
   return withHome((home) => {
-    chezmoi(home, { work }, ['--no-tty', 'apply', '--force', '--exclude=scripts,externals', join(home, '.brew')])
+    chezmoi(home, { work, role }, ['--no-tty', 'apply', '--force', '--exclude=scripts,externals', join(home, '.brew')])
     if (seed) seed(home)
     const bin = join(home, 'stub-bin')
     mkdirSync(bin)
@@ -155,21 +156,26 @@ file=$(printf '%s' "$2" | sed "s#^--file=~/#--file=$HOME/#")
 printf '%s\n' "$*" | sed "s#--file=~/#--file=$HOME/#" >> "${log}"
 if [ "$1" = trust ]; then [ "${trust ? 1 : 0}" = 1 ] && exit 0; exit 1; fi
 if [ "$1" = bundle ]; then
+  if [ "${needsSudo ? 1 : 0}" = 1 ]; then
+    printf 'askpass %s\n' "$SUDO_ASKPASS" >> "${log}"
+    exec "$SUDO_ASKPASS"
+  fi
   for f in $BREW_FAIL; do [ "$file" = "--file=$f" ] && { echo "stub bundle failed: $f" >&2; exit 1; }; done
 fi
 exit 0
 `,
     )
     chmodSync(join(bin, 'brew'), 0o755)
+    if (missingBrew) rmSync(join(bin, 'brew'))
     const path = join(home, 'install-packages.sh')
     writeFileSync(path, script)
-    const r = spawnSync('bash', [path], {
+    const r = spawnSync(bash, [path], {
       encoding: 'utf8',
       env: { PATH: `${bin}:${process.env.PATH}`, HOME: home, SHELL: '/bin/sh', BREW_FAIL: fail.map((f) => join(home, f)).join(' ') },
     })
     assert.ifError(r.error)
     const calls = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : []
-    return { status: r.status, stdout: r.stdout, stderr: r.stderr, calls, home }
+    return { status: r.status, stdout: r.stdout, stderr: r.stderr, calls, home, marked: existsSync(join(home, ".cron/logs/brew-bundle.FAILED")) }
   })
 }
 
@@ -227,3 +233,35 @@ test('work=true: the bd alias keeps Brewfile.work entries out of the shared Brew
   assert.ok(bd, 'no bd alias')
   assert.ok(bd.includes('Brewfile.work'), `bd alias ignores Brewfile.work: ${bd}`)
 })
+
+const manifests = {
+  legacy: ['asdf xz openssl@3 readline sqlite chezmoi coreutils curl ffmpeg gh git herdr hugo jq lazygit neovim opencode rclone ripgrep starship superfile tcl-tk tmux tree zlib snyk/tap/snyk', '1password-cli opencode-desktop vercel vorssaint', 'snyk/tap rdegges/tap heroku/brew'],
+  services: ['chezmoi coreutils git starship', 'downie obsidian tailscale-app 1password', ''],
+  agent: ['asdf xz openssl@3 readline sqlite chezmoi coreutils curl gh git herdr jq neovim opencode ripgrep starship tcl-tk tmux zlib', 'chatgpt deepseek-harness docker-desktop ghostty google-chrome herdr-app obsidian opencode-desktop vorssaint', ''],
+}
+for (const [role, groups] of Object.entries(manifests)) {
+  test(role + ' exact direct Homebrew selections', () => {
+    const suffix = role === 'legacy' ? '' : '.' + role
+    const expected = groups.flatMap((words, i) => words.split(' ').filter(Boolean).map(name => ['brew', 'cask', 'tap'][i] + ' ' + name))
+    assert.deepEqual(entries('dot_brew/Brewfile' + suffix).map(e => e.kind + ' ' + e.name).sort(), expected.sort())
+  })
+  if (role === 'legacy') continue
+  testShells(role + ' bundles and trusts only its manifest; missing brew and failed bundle write the marker', (t, bash) => {
+    const file = '.brew/Brewfile.' + role
+    const body = renderScript({ role, work: false, chezmoi: { os: 'darwin' } })
+    assert.ok(body.includes(sha('dot_brew/Brewfile.' + role)))
+    assert.ok(!body.includes(sha('dot_brew/Brewfile')))
+    const ok = runScript(false, { bash, role, trust: true, seed: home => writeFileSync(join(home, file), 'tap "fixture/selected"\n') })
+    assert.equal(ok.status, 0, ok.stderr)
+    assert.deepEqual(ok.calls, ['trust --tap fixture/selected', 'bundle --file=' + join(ok.home, file)])
+    for (const options of [{ fail: [file] }, { missingBrew: true }]) {
+      const failed = runScript(false, { bash, role, ...options })
+      assert.notEqual(failed.status, 0)
+      assert.ok(failed.marked)
+    }
+    const unattended = runScript(false, { bash, role, needsSudo: true })
+    assert.ok(unattended.calls.includes('askpass /usr/bin/false'))
+    assert.notEqual(unattended.status, 0)
+    assert.ok(unattended.marked)
+  })
+}

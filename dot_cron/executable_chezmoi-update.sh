@@ -27,13 +27,60 @@ if [ $? -eq 1 ]; then
     exit 0
 fi
 
-"${CHEZMOI:-chezmoi}" update --force
+# The HTTPS fetch uses an empty repository and home. URL-specific headers,
+# cookie files, helpers and rewrites in the checkout cannot reach it.
+services_update() (
+    set -e
+    src="$HOME/.local/share/chezmoi"
+    url=https://github.com/rdegges/dotfiles.git
+    [ -f "$HOME/.cron/services-pull-enabled" ]
+    physical=$(cd "$src" && pwd -P)
+    [ "$physical" = "$src" ] && [ -d "$src/.git" ] && [ ! -L "$src/.git" ] || exit 1
+    root=$(git -C "$src" rev-parse --show-toplevel)
+    literal=$(git -C "$src" config --local --get-all remote.origin.url)
+    effective=$(git -C "$src" remote get-url --all origin)
+    branch=$(git -C "$src" symbolic-ref HEAD)
+    upstream=$(git -C "$src" rev-parse --symbolic-full-name '@{upstream}')
+    [ "$root" = "$src" ] && [ "$literal" = "$url" ] && [ "$effective" = "$url" ] || exit 1
+    [ "$branch" = refs/heads/main ] && [ "$upstream" = refs/remotes/origin/main ] || exit 1
+    dirty=$(git -C "$src" status --porcelain --untracked-files=all)
+    [ -z "$dirty" ]
+
+    scratch=$(mktemp -d)
+    trap 'rm -rf "$scratch"' EXIT
+    anonymous_git() {
+        env -i HOME="$scratch" PATH="$PATH" GIT_CONFIG_NOSYSTEM=1 \
+            GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/usr/bin/false GIT_ALLOW_PROTOCOL=https \
+            GIT_OBJECT_DIRECTORY="$src/.git/objects" git -c credential.helper= \
+            -c http.extraHeader= -c http.followRedirects=false "$@"
+    }
+    anonymous_git init -q --bare "$scratch/fetch"
+    anonymous_git -C "$scratch/fetch" fetch --no-tags --no-recurse-submodules "$url" refs/heads/main
+    tip=$(anonymous_git -C "$scratch/fetch" rev-parse --verify 'FETCH_HEAD^{commit}')
+    git -C "$src" merge-base --is-ancestor HEAD "$tip"
+    git -C "$src" update-ref refs/remotes/origin/main "$tip"
+    git -C "$src" -c core.hooksPath=/dev/null merge --ff-only "$tip"
+    head=$(git -C "$src" rev-parse --verify HEAD)
+    dirty=$(git -C "$src" status --porcelain --untracked-files=all)
+    [ "$head" = "$tip" ] && [ -z "$dirty" ] || exit 1
+    "${CHEZMOI:-chezmoi}" --source "$src" apply --force
+)
+
+case "$#:$*" in
+    0:) "${CHEZMOI:-chezmoi}" update --force ;;
+    1:services) services_update ;;
+    *) printf '%s\n' 'chezmoi-update: invalid role argument'; false ;;
+esac
 rc=$?
 
 if [ "$rc" -ne 0 ]; then
     printf '%s\n' "chezmoi-update: FAILED: exit $rc"
     mkdir -p "${marker%/*}"
-    printf '%s\n' "$(date '+%F %R') chezmoi update failed: exit $rc (see ~/.cron/logs/chezmoi.log, then run 'chezmoi update')" > "$marker"
+    if [ "${1:-}" = services ]; then
+        printf '%s\n' "services pull/apply failed: exit $rc (see ~/.cron/logs/chezmoi.log)" > "$marker"
+    else
+        printf '%s\n' "$(date '+%F %R') chezmoi update failed: exit $rc (see ~/.cron/logs/chezmoi.log, then run 'chezmoi update')" > "$marker"
+    fi
     exit "$rc"
 fi
 
