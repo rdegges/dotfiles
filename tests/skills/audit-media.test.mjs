@@ -1490,7 +1490,12 @@ test('port or preset probe: after the ladder fails, listed candidates only, a si
 
 test('every recreate uses --no-deps --pull never; the skill pulls no image; each compose edit is recorded in memory', () => {
   const ups = [...skill.matchAll(/up (?:-d|--no-start)([^`\n]*)/g)].map((m) => m[1])
-  assert.ok(ups.length >= 3, `only ${ups.length} recreate commands found`)
+  // Two recreates exist: qBittorrent (stopped, inside "Start qBittorrent safely") and Gluetun (the probe).
+  assert.equal(ups.length, 2, `${ups.length} recreate commands found, not 2`)
+  // No recreate of qBittorrent can leave it running: the only form is `up --no-start`.
+  const qbt = [...skill.matchAll(/up (-d|--no-start)[^`\n]*<qbittorrent service>/g)].map((m) => m[1])
+  assert.deepEqual(qbt, ['--no-start'])
+  assert.match(skill, /If compose cannot recreate it stopped, do not recreate it: keep qBittorrent stopped, keep the marker open/)
   for (const u of ups) assert.match(u, /^ --no-deps --pull never </, `a recreate does not use --no-deps --pull never:${u}`)
   assert.doesNotMatch(skill, /docker pull|--pull (always|missing)/)
   const out = hardLimit('Outside the stack, and host-level changes.')
