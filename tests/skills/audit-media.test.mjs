@@ -2016,13 +2016,24 @@ test('VPN tunnel row: the "qBittorrent is bound to it" proof rests on a read fro
 // fails and leaves it exited (the same happens on a host reboot). So for a stopped
 // offline qBittorrent, Step 1 promises a reattach that Step 5 forbids. Either
 // text may change; they must agree.
+// Modified in round 4 (tester): the old body returned early unless the exact
+// words "Step 5 reattaches it" were present. The text now says "the VPN ladder
+// reattaches it in Step 5", so the test passed while asserting nothing. It now
+// asserts the agreement itself: every reattach promise in the offline paragraph
+// is conditioned on a running qBittorrent, and the stopped, no-marker case is
+// left alone, as ladder step 1 says.
 test('Step 1\'s offline "Step 5 reattaches it" agrees with the ladder, which never starts a qBittorrent that was stopped with no marker', () => {
-  const s1 = flat(section('Step 1'))
-  const offline = s1.slice(s1.indexOf('qBittorrent is offline') - 200, s1.indexOf('qBittorrent is offline') + 200)
-  if (!/Step 5 reattaches it/.test(offline)) return
-  const conditioned = /if qBittorrent (runs|is running|is stopped)|a running qBittorrent|qBittorrent that runs/i.test(offline)
-  const ladderNamesOffline = /offline/i.test(stackFix('VPN ladder.'))
-  assert.ok(conditioned || ladderNamesOffline, `Step 1: "${offline.trim()}" — but ladder step 1 never starts a stopped qBittorrent with no open marker`)
+  const paras = section('Step 1').split(/\n\s*\n/).filter((p) => p.includes('qBittorrent is offline'))
+  assert.equal(paras.length, 1, `Step 1 has ${paras.length} "qBittorrent is offline" paragraphs, not 1`)
+  const sentences = flat(paras[0]).split(/(?<=\.) /)
+  const promises = sentences.filter((s) => /reattach/i.test(s))
+  assert.ok(promises.length >= 1, 'the offline paragraph no longer says how qBittorrent is reattached; update this test')
+  for (const s of promises) {
+    assert.match(s, /^If qBittorrent runs\b/, `an offline reattach promise is not conditioned on a running qBittorrent: "${s}"`)
+  }
+  assert.ok(sentences.some((s) => /^If it is stopped and no open marker exists\b/.test(s)), 'the offline paragraph has no branch for a stopped qBittorrent with no open marker')
+  assert.ok(sentences.some((s) => /^The audit does not start it\.$/.test(s)), 'the offline paragraph does not say that the audit leaves a stopped, unmarked qBittorrent alone')
+  assert.match(flat(stackFix('VPN ladder.')), /already stopped and no open marker exists, the ladder repairs Gluetun but never starts qBittorrent/)
 })
 
 // --- Round 4: route states, one stop rule, three outcomes ----------------------
@@ -2157,4 +2168,72 @@ test('privacy: no IPv4 or IPv6 literal anywhere in the skill', () => {
   assert.doesNotMatch(skill, /\b\d{1,3}(\.\d{1,3}){3}\b/, 'an IPv4 literal')
   // Three or more hex groups joined by colons, or a "::" next to a hex group, is an IPv6 shape.
   assert.doesNotMatch(skill, /\b[0-9a-f]{1,4}(:[0-9a-f]{1,4}){2,7}\b|\b[0-9a-f]{1,4}::|::[0-9a-f]{1,4}\b/i, 'an IPv6 literal')
+})
+
+// --- Tester additions, round 4: the case where no route state applies ----------
+//
+// Step 1 judges a family only when it counts, and the checks map Safe to pass,
+// Unproven to cannot evaluate, and "any other result" to fault. With
+// `NetworkMode` on the current Gluetun, Leak needs an equal family, Safe needs a
+// different one, and Unproven needs an unknown one. So when no IP family counts
+// (both echo services miss three times on the host, or the host line blips),
+// none of the three names applies: Step 1 calls that leak check cannot evaluate,
+// but the two checks fall through to fault (or, read as "meet Safe in each of
+// zero families", to a vacuous pass). A fault there starts the VPN ladder (stop
+// qBittorrent, refresh, restart Gluetun) and then the probe (up to two `.env`
+// edits and Gluetun recreates), which the ruling forbids on cannot evaluate; a
+// vacuous pass starts qBittorrent with no family judged. A pass of the tests
+// below proves only that the text closes the case.
+
+const checksPara = () => {
+  const sf = flat(stackFixes())
+  const from = sf.indexOf('These fixes use two checks.')
+  const to = sf.indexOf('Both checks obey the IP rule in Step 1.')
+  assert.ok(from >= 0 && to > from, 'the two-checks paragraph moved; update this test')
+  return sf.slice(from, to)
+}
+
+test('positive control: with `NetworkMode` on the current Gluetun, each route state needs at least one counting family', () => {
+  // Pins the premise of the defect proofs below: if a state stops needing one, they must be revisited.
+  assert.match(defOf('Leak:'), /the family result is equal in any IP family that counts/)
+  assert.match(defOf('Safe:'), /at least one IP family that counts is different/)
+  assert.match(defOf('Unproven:'), /at least one is unknown/)
+  assert.match(checksPara(), /Each check passes on Safe and is cannot evaluate on Unproven\. Any other result is a fault\./)
+  assert.match(step1Flat(), /If no IP family counts, the leak check is cannot evaluate\./)
+})
+
+// DEFECT PROOF. Invariant (the ruling, and "A check fails only on a fault"): a
+// check whose inputs could not be read is cannot evaluate, never a fault and
+// never a pass. Step 1 already says so for the leak check; the checks that gate
+// the ladder, the probe, and every start do not.
+test('the Gluetun-side and qBittorrent-side checks are cannot evaluate, not a fault, when no IP family counts', () => {
+  const where = defOf('Unproven:') + ' ' + checksPara()
+  // "no IP family that counts is equal" (in Unproven) is not this case: the phrase must end the clause.
+  assert.match(where, /\bno (IP )?family counts\b|\bno (IP )?family that counts(?! is)\b|\bzero (IP )?families\b|leak check (is|was|gave) cannot evaluate[^.]*(each|both|the) checks?[^.]*cannot evaluate|(each|both|the) checks? (is|are) cannot evaluate[^.]*leak check (is|was|gave) cannot evaluate/i,
+    'with zero counting families neither Safe nor Unproven applies, so "Any other result is a fault" makes both checks a fault: ' +
+    'a host blip or two silent echo services then runs the VPN ladder and the probe (compose edits) on unreadable inputs')
+})
+
+// DEFECT PROOF. Invariant (the round-3 class): a check that gates a start is
+// never weaker than the leak check. Step 1 makes the leak check cannot evaluate
+// when memory records a family that the host cannot reach. The checks judge only
+// families that "count" (the host got an answer), so with the recorded family
+// silent and another family answering, a check can pass Safe on the other family
+// alone, and "Start qBittorrent safely" starts qBittorrent with the family that
+// the host is known to use never judged.
+test('the start-gating checks carry the leak check\'s fail-closed rule for a recorded family with no answer', () => {
+  const counting = (step1Flat().match(/An IP family counts only when[^.]*\./) ?? [''])[0]
+  const carried = /memory records|recorded/i.test(counting) ||
+    /memory records|recorded famil|leak check (is|was|gave) cannot evaluate/i.test(checksPara() + ' ' + defOf('Safe:') + ' ' + defOf('Unproven:'))
+  assert.ok(carried, `the fail-closed rule for a recorded family lives only in the leak check; the checks judge only "${counting}"`)
+})
+
+// PROPOSED CONTRACT. "Judge the route of qBittorrent with these three names"
+// reads as a complete list, but `NetworkMode` on the current Gluetun with every
+// counting family "no route" (a dead namespace after a Gluetun restart, or the
+// kill switch refusing every send) is none of them. The fall-through makes both
+// checks a fault, which is the right action; naming the state would make the
+// list true. A design choice for the maker, so it does not fail the suite.
+test('PROPOSED CONTRACT: the route states name the case where every counting family is no route', { todo: true }, () => {
+  assert.match(step1Flat(), /every IP family that counts is no route|all (counting )?families are no route/i)
 })
