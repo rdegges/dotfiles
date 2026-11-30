@@ -1556,3 +1556,112 @@ test('pitfalls: Gluetun healthy with no tunnel, an offline qBittorrent is not a 
 test('the skill names no ruling ID (the rules stand on their own text)', () => {
   assert.doesNotMatch(skill, /\b[BPM]\d{1,2}\b/)
 })
+
+// --- Tester additions: cross-rule invariants of the stack fixes ---------------
+//
+// The tests above pin each rule's wording. These check that the rules agree
+// with each other: every restart or start sits in a bullet the closed list
+// covers, no Step 5 write leaks into Steps 1-4, and each VPN path ends in a
+// state the skill's own limits allow. A failure names the rule pair that
+// conflicts; it does not prescribe the wording of the fix.
+
+const RESTART_CMD = /docker (start|restart)\b|\bup -d\b|system\/restart/g
+
+test('every restart, start, or recreate command in Step 5 is in a Stack fixes bullet that the closed restart list covers', () => {
+  const allowed = ['qBittorrent stopped by an earlier audit.', 'VPN ladder.', 'Port or encryption-preset probe.', 'Starvation.']
+  let seen = 0
+  for (const b of bullets(stackFixes())) {
+    const hits = b.match(RESTART_CMD) ?? []
+    if (!hits.length) continue
+    seen += hits.length
+    assert.ok(allowed.some((t) => b.startsWith(`**${t}`)), `a Stack fixes bullet restarts or starts outside the closed list: ${b.slice(0, 80)} (${hits.join(', ')})`)
+  }
+  assert.ok(seen >= 5, `only ${seen} restart or start commands found in Stack fixes; the scan is not seeing them`)
+  const s5 = section('Step 5')
+  for (const t of ['Queue fixes', 'The client-fault rule', 'Library fixes', 'Housekeeping']) {
+    assert.deepEqual(subsection(s5, t).match(RESTART_CMD) ?? [], [], `${t} restarts or starts a container`)
+  }
+  for (const s of ['Step 6', 'Step 7']) assert.deepEqual(section(s).match(RESTART_CMD) ?? [], [], `${s} restarts or starts a container`)
+})
+
+test('Steps 1-4 hold no Step 5 write: no app restart, torrent delete, preference write, recreate, or server-list refresh', () => {
+  const early = earlySteps()
+  assert.deepEqual(early.match(/system\/restart|torrents\/delete|deleteFiles|setPreferences|\bup -d\b|docker (start|restart|run)\b|Refresh the server list/g) ?? [], [])
+})
+
+// DEFECT PROOF. The early write stops qBittorrent on a leak. The Stack health
+// rules then make the VPN tunnel row "cannot evaluate", and the VPN ladder
+// runs only on a VPN tunnel fault or a stopped Gluetun. So on the main leak
+// case (tunnel down, exit_ip = wan_ip) no repair path is triggered, while the
+// Leak bullet assumes that "the VPN ladder runs". Any fix must connect the
+// leak fault (or the early write) to the ladder, in either bullet.
+test('a VPN leak (the early write) leads into the VPN ladder, not only a VPN tunnel fault', () => {
+  const ladderTrigger = flat(stackFix('VPN ladder.')).split(/ 1\. /)[0]
+  const leak = flat(stackFix('Leak.'))
+  const linked = /leak|early write/i.test(ladderTrigger) || /\b(run|do|start|use) the VPN ladder\b/i.test(leak)
+  assert.ok(linked, `the ladder trigger is only: "${ladderTrigger}"; the Leak bullet never starts the ladder`)
+})
+
+// DEFECT PROOF. Ladder step 2 says: for ExitCode 0, 137, or 143, do not start
+// Gluetun. But the ladder goes on while the check still fails, and step 4 is
+// `docker restart`, which starts a stopped container. So a user-stopped
+// Gluetun is started anyway, against "Also start no stopped container".
+test('VPN ladder: after the do-not-start branch (ExitCode 0, 137, 143), no later step starts Gluetun', () => {
+  const raw = rawBullet(stackFixes(), 'VPN ladder.')
+  const step2 = flat(raw.slice(raw.search(/^\s+2\. /m), raw.search(/^\s+3\. /m)))
+  assert.match(step2, /do not start Gluetun/)
+  const ends = /\b(stop|end|leave|skip|exit)\b[^.]*\b(ladder|the rest|steps 3)|do not (go on|continue)|stop here/i
+  assert.match(step2, ends, `step 2 does not end the ladder, so step 4 (\`docker restart\`) starts the stopped Gluetun: "${step2}"`)
+})
+
+// DEFECT PROOF. Ladder step 6 and probe step 6 start qBittorrent (reattach)
+// before the leak check from its side (step 7 / step 6). If that check fails,
+// the text says "leave qBittorrent stopped", but qBittorrent is running at
+// that point. The failure branch must stop it again.
+test('VPN ladder and probe: a failed leak check after the reattach stops qBittorrent again', () => {
+  for (const [title, failRe] of [['VPN ladder.', /If the ladder fails,[^.]*\./], ['Port or encryption-preset probe.', /If a check fails,[^\n]*/]]) {
+    const b = flat(rawBullet(stackFixes(), title))
+    assert.ok(b.indexOf('Reattach qBittorrent') >= 0 || b.indexOf('reattach qBittorrent') >= 0, `${title} does not reattach qBittorrent`)
+    const fail = b.match(failRe)
+    assert.ok(fail, `${title} has no failure branch`)
+    assert.match(fail[0], /\bstop qBittorrent\b|docker stop/i, `${title}: qBittorrent runs after the reattach, but the failure branch only says: "${fail[0]}"`)
+  }
+})
+
+// DEFECT PROOF. qBittorrent reports `seeding_time` in seconds, while
+// `seeding_time_limit` and `max_seeding_time` are minutes; -2 on a torrent
+// means "use the global limit", and -1 means "no limit" (the global prefs give
+// -1 when a limit is off). The skill states none of this. Read naively, every
+// torrent is "past" a limit of -1, and a seconds-vs-minutes compare removes
+// torrents 60 times too early, through `deleteFiles=true`.
+test('Seed lifecycle states the qBittorrent units and the -1 / -2 sentinels before it compares a torrent with its limit', () => {
+  const text = flat(stackHealthRows()['Seed lifecycle'].pass + ' ' + stackFix('Seed lifecycle.'))
+  assert.match(text, /-1/, 'no rule says that -1 means no limit')
+  assert.match(text, /-2/, 'no rule says that -2 means the global limit')
+  assert.match(text, /minute/i, 'no rule gives the unit of the time limits (minutes)')
+  assert.match(text, /second/i, 'no rule gives the unit of `seeding_time` (seconds)')
+})
+
+// DEFECT PROOF. `deleteFiles=true` removes every file of the torrent. The
+// confirmation checks "the library file" (one). In a season pack where one
+// episode failed import, that file's only copy is in the torrent, and the
+// "only copy" hard limit is broken. Any fix must confirm each video file.
+test('Seed lifecycle confirms a library copy for each video file of the torrent, not one file', () => {
+  const b = stackFix('Seed lifecycle.')
+  assert.match(b, /\b(each|every|all)\b[^.]*\b(video )?files?\b[^.]*\b(torrent|pack)\b|\bseason pack\b|\bmulti-file\b/i,
+    `the confirmation names one library file only: "${b.slice(b.indexOf('First make sure'), b.indexOf('With a queue row'))}"`)
+})
+
+// DEFECT PROOF. The Stalled torrents row has no completeness condition. A
+// complete torrent that seeds alone (`num_complete` 0) and is idle matches it,
+// and the "Stalled." queue fix then removes and blocklists a good release.
+// A "dead torrent that holds a download slot" is an incomplete one.
+test('Stalled torrents row judges incomplete torrents only', () => {
+  const r = stackHealthRows()['Stalled torrents']
+  for (const [col, v] of [['Pass', r.pass], ['Fault', r.fault]]) {
+    assert.match(v, /incomplete|not complete|downloading|`progress`|progress (is )?(below|under|less than)/i, `the ${col} cell can match a complete, seeding torrent: "${v}"`)
+  }
+})
+
+test.todo('PROPOSED CONTRACT: the leak-check `docker inspect` in Step 1 carries the same print-only rule as Step 3 (a full inspect holds the VPN login)')
+test.todo('PROPOSED CONTRACT: the port or preset probe says how the second candidate is tried, since its failure branch restores the old value and ends the probe')
