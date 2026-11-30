@@ -21,6 +21,7 @@
 // under Debian dash), or launchd itself; those were checked by hand in the gate run.
 // tests/cron/launch-agents.test.mjs proves the agent renders to this command.
 
+import { render } from '../roles/render.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, existsSync, chmodSync, rmSync, readdirSync, statSync, utimesSync } from 'node:fs'
@@ -375,7 +376,10 @@ test('launchd: PATH puts the asdf shims first so npm and cf resolve to the pinne
 })
 
 test('run_onchange: after_ script, re-runs on Node pin or script change, execs the cron script', () => {
-  assert.match(onchange, /^\{\{- if eq \.chezmoi\.os "darwin" -\}\}\n#!\/bin\/bash\n/)
+  const hook = 'run_onchange_after_install-cloudflare-cli.sh.tmpl'
+  assert.match(render(hook), /^#!\/bin\/bash\n/)
+  assert.equal(render(hook, { chezmoi: { os: 'linux' } }), '')
+  assert.equal(render(hook, { role: 'services' }), '')
   assert.match(onchange, /\{\{ include "dot_tool-versions" \| sha256sum \}\}/)
   assert.match(onchange, /\{\{ include "dot_cron\/executable_cf-update\.sh" \| sha256sum \}\}/)
   assert.match(onchange, /^WAIT_FOR_NETWORK=true exec "\$HOME\/\.cron\/cf-update\.sh"$/m)

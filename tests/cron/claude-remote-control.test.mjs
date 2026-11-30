@@ -1180,7 +1180,8 @@ test('mail: the non-homelab render never calls himalaya and keeps no state, on f
 
 const GATED = ['Library/LaunchAgents/com.rdegges.claude-remote-control.plist', '.cron/claude-remote-control.sh']
 
-for (const [name, extra, managed] of [['false', { work: false }, true], ['true', { work: true }, false]]) {
+for (const [name, extra, managed] of [['false', { work: false }, true], ['true', { work: true }, false],
+  ['services', { role: 'services', work: false }, false], ['agent', { role: 'agent', work: false }, true]]) {
   test(`gate: work ${name}: chezmoi ${managed ? 'manages' : 'does not manage'} the server plist and wrapper; the restart script ${managed ? 'renders' : 'is empty'}`, () => {
     const home = mkdtempSync(join(tmpdir(), 'crc-gate-'))
     try {
@@ -1188,7 +1189,7 @@ for (const [name, extra, managed] of [['false', { work: false }, true], ['true',
       const r = spawnSync('chezmoi', ['--source', SOURCE, '--destination', home, '--override-data', data, 'managed', '--include=files'], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: home } })
       assert.equal(r.status, 0, r.stderr)
       const files = r.stdout.split('\n')
-      assert.ok(files.includes('Library/LaunchAgents/com.rdegges.chezmoi.plist'), 'control')
+      assert.ok(files.includes('Library/LaunchAgents/com.rdegges.update.plist'), 'control')
       for (const p of GATED) assert.equal(files.includes(p), managed, p)
       const s = execTemplate(read(RESTART), { data: { ...DARWIN, ...extra } })
       assert.equal(s === '', !managed, s.slice(0, 200))

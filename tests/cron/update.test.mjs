@@ -76,8 +76,8 @@ function updateSandbox({ tools = ALL_TOOLS, codex = true, subjobs = true, bump =
     marker: join(logs, 'update.FAILED'),
     stamp: join(logs, 'update.ok'),
     calls: () => readFileSync(calls, 'utf8').split('\n').filter(Boolean),
-    run(env = {}, shell = ['sh']) {
-      return spawnSync(shell[0], [...shell.slice(1), UPDATE], {
+    run(env = {}, shell = ['sh'], args = []) {
+      return spawnSync(shell[0], [...shell.slice(1), UPDATE, ...args], {
         encoding: 'utf8',
         input: 'stdin data\n',
         env: { HOME: home, PATH: `${bin}:${SYS_PATH}`, CALLS: calls, WAIT_FOR_NETWORK: wait, ...env },
@@ -273,7 +273,7 @@ function bumpSandbox({ main, branch, pr, releases = RELEASES } = {}) {
   return {
     calls: () => readFileSync(calls, 'utf8').split('\n').filter(Boolean),
     branch: () => (existsSync(join(gh, 'branch.txt')) ? readFileSync(join(gh, 'branch.txt'), 'utf8') : undefined),
-    run(env = {}, shell = ['sh']) {
+    run(env = {}, shell = ['sh'], args = []) {
       return spawnSync(shell[0], [...shell.slice(1), BUMP], {
         encoding: 'utf8',
         env: { HOME: base, PATH: `${bin}:${SYS_PATH}`, CALLS: calls, GH: gh, ASDF: asdf, ...env },
@@ -375,3 +375,12 @@ test('bump: gh or asdf missing from PATH fails closed', () =>
     assert.equal(r.status, 1)
     assert.match(r.stdout, /FAILED: gh not found on PATH/)
   }))
+
+for (const role of ['agent', 'services']) {
+  test(role + ' daily job ignores excluded executables even when installed', () => withUpdate({}, sb => {
+    const r = sb.run({}, ['sh'], [role])
+    assert.equal(r.status, 0, r.stderr)
+    const expected = FULL_PASS.filter(c => !c.startsWith('bump') && (role === 'agent' || /^(brew|git) /.test(c)))
+    assert.deepEqual(sb.calls().map(c => c.replace(sb.home, 'HOME')), expected)
+  }))
+}

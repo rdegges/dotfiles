@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url'
 const SOURCE = fileURLToPath(new URL('../../', import.meta.url))
 const paths = readFileSync(new URL('managed-paths.txt', import.meta.url), 'utf8')
 const commonHooks = [
+  'run_before_00-session-policy.sh.tmpl',
   'run_once_after_uninstall-rea.sh.tmpl',
   'run_once_before_preserve-ssh-config.sh',
   'run_once_install-claude-code.sh.tmpl',

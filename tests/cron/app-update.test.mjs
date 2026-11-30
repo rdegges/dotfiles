@@ -1693,8 +1693,8 @@ for (const [name, extra] of [['missing', {}], ['false', { homelab: false }]]) {
   })
 }
 
-test('run script: gated by wrapping its body in `if (index . "homelab")`, not by .chezmoiignore', () => {
-  assert.match(read(RUN_SCRIPT), /^\{\{- if \(index \. "homelab"\) -\}\}\n#!\/bin\/bash\n[\s\S]*\n\{\{ end -\}\}\n$/)
+test('run script: Downie preferences also run on services', () => {
+  assert.match(execTemplate(read(RUN_SCRIPT), { work: false, role: 'services', chezmoi: { os: 'darwin' } }), /^#!\/bin\/bash\n/)
   assert.doesNotMatch(read('.chezmoiignore'), /configure-homelab-updaters/)
 })
 
@@ -1709,7 +1709,7 @@ const DEFAULTS =
   'read) cat "$STATE/defaults/$2.$3" 2>/dev/null || { echo "The domain/default pair of ($2, $3) does not exist" >&2; exit 1; } ;;\n' +
   'esac\n'
 
-function runScriptSandbox() {
+function runScriptSandbox(flags = { homelab: true }) {
   const base = mkdtempSync(join(tmpdir(), 'homelab-updaters-'))
   const home = join(base, 'home')
   const bin = join(base, 'bin')
@@ -1718,7 +1718,7 @@ function runScriptSandbox() {
   writeFileSync(join(bin, 'defaults'), DEFAULTS)
   chmodSync(join(bin, 'defaults'), 0o755)
   const script = join(base, 'configure-homelab-updaters.sh')
-  writeFileSync(script, execTemplate(read(RUN_SCRIPT), { work: false, chezmoi: { os: 'darwin' }, homelab: true }))
+  writeFileSync(script, execTemplate(read(RUN_SCRIPT), { work: false, chezmoi: { os: 'darwin' }, ...flags }))
   const calls = join(base, 'calls')
   writeFileSync(calls, '')
   return {
@@ -1731,8 +1731,8 @@ function runScriptSandbox() {
   }
 }
 
-test('run script: homelab true: writes SUEnableAutomaticChecks and SUAutomaticallyUpdate = true for Downie\'s bundle id, reads both back', () => {
-  const sb = runScriptSandbox()
+for (const flags of [{ homelab: true }, { role: 'services' }]) test('run script: ' + JSON.stringify(flags) + ': writes SUEnableAutomaticChecks and SUAutomaticallyUpdate = true for Downie\'s bundle id, reads both back', () => {
+  const sb = runScriptSandbox(flags)
   try {
     const r = sb.run()
     assert.equal(r.status, 0, r.stdout + r.stderr)

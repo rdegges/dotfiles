@@ -1,4 +1,5 @@
 [personal work homelab]
+00-session-policy.sh
 .agents
 .agents/skills
 .agents/skills.txt

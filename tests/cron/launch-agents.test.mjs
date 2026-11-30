@@ -1024,7 +1024,8 @@ test('loader: A->B->A: service loaded and left alone, then gone (booted out by h
 
 test('retire: darwin-only after_ script that runs after the loader', () => {
   assert.equal(execTemplate(read(RETIRE), { data: JSON.stringify({ chezmoi: { os: 'linux' } }) }), '')
-  assert.match(read(RETIRE), /^\{\{- if eq \.chezmoi\.os "darwin" -\}\}\n#!\/bin\/bash\n/)
+  assert.match(execTemplate(read(RETIRE), { data: DARWIN }), /^#!\/bin\/bash\n/)
+  assert.equal(execTemplate(read(RETIRE), { data: JSON.stringify({ role: 'services', chezmoi: { os: 'darwin' } }) }), '')
   assert.match(read(RETIRE), /Delete this script once every machine shows an empty `crontab -l`\./)
   // chezmoi runs after_ scripts in target-name order (the real order is proven
   // by the `chezmoi apply` test below).

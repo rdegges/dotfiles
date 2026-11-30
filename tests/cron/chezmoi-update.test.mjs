@@ -373,16 +373,16 @@ test('end to end: the no-success marker from a skipped run shows in the banner',
 
 const AGENTS = 'private_Library/LaunchAgents'
 const AGENT = `${AGENTS}/com.rdegges.chezmoi.plist.tmpl`
-const commandsOf = (src) => [...src.matchAll(/^\s*"command" `(.*)`$/gm)].map((m) => m[1])
-const agentCommands = readdirSync(new URL(`${AGENTS}/`, ROOT)).flatMap((f) => commandsOf(read(`${AGENTS}/${f}`)))
+const agentCommands = readdirSync(new URL(`${AGENTS}/`, ROOT))
+  .map(f => renderAgent(`${AGENTS}/${f}`).ProgramArguments[2])
 
 // The agent as launchd reads it: rendered by chezmoi, parsed by Python's plistlib.
-function renderAgent() {
+function renderAgent(file = AGENT) {
   const home = mkdtempSync(join(tmpdir(), 'chezmoi-agent-'))
   try {
     const xml = spawnSync('chezmoi', ['--source', ROOT.pathname, '--destination', home, 'execute-template'], {
       encoding: 'utf8',
-      input: read(AGENT),
+      input: read(file),
       env: { PATH: process.env.PATH, HOME: home },
     })
     assert.equal(xml.status, 0, xml.stderr)
