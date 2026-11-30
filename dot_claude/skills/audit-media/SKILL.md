@@ -173,7 +173,7 @@ Give only "equal" or "different" for each IP compare. Never print an IP. This IP
 - Read `exit_ip` only when `NetworkMode` is `container:<current Gluetun ID>`. It is the public IP that the same service gives inside Gluetun (`docker exec`). If the service gives no answer there, `exit_ip` is absent.
 - Read IPv4, and IPv6 too when the host has IPv6.
 
-**The one early write.** If one of the triggers below is true, stop the qBittorrent container at once (`docker stop`). Then write the marker `qbittorrent-stopped-by-audit` to the run folder, with the time and the trigger, but never an IP. This is the only write before Step 5. Start qBittorrent again only in Step 5, after the VPN checks pass. The triggers:
+**The one early write.** If one of the triggers below is true, stop the qBittorrent container at once (`docker stop`). Then write the marker `qbittorrent-stopped-by-audit` to the run folder, with the time and the trigger, but never an IP. If qBittorrent is already stopped, do not stop it, and write no new marker: the audit never starts a qBittorrent that was stopped before it. This is the only write before Step 5. Start qBittorrent again only in Step 5, after the VPN checks pass. The triggers:
 - `exit_ip` equals `wan_ip` in either IP family.
 - `NetworkMode` is `host`, `bridge`, `default`, a named network, or `container:<ID>` of a running container that is not the current Gluetun. This trigger applies only when memory records that qBittorrent routes through the network namespace of Gluetun. If that is not on record, it is a missing fact for the Step 1 question.
 

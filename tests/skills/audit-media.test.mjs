@@ -1875,6 +1875,8 @@ test('marker lifecycle: the ladder never starts a qBittorrent the user stopped; 
   assert.match(ladder, /report that qBittorrent was stopped before the audit/)
   const m = stackFix('qBittorrent stopped by an earlier audit.')
   assert.match(m, /If qBittorrent runs, do the qBittorrent-side leak check\. If it passes, write the start time into the marker, with the note "started outside the audit"\. If it fails, treat it as a leak/)
+  // The early write also leaves a qBittorrent that was stopped before the audit alone.
+  assert.match(flat(earlyWrite()), /If qBittorrent is already stopped, do not stop it, and write no new marker: the audit never starts a qBittorrent that was stopped before it/)
   assert.match(stackFix('Interface only.'), /If qBittorrent runs with no open marker/)
 })
 
