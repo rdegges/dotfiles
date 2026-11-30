@@ -34,4 +34,5 @@ if [[ $rc != 0 || ! $policy =~ $immediate ]]; then
     if [[ ${1:-} == --check ]]; then /usr/bin/pmset displaysleepnow; fi
     fail 'lock-at-login: require the password immediately, then check the credential challenge at the console'
 fi
-rm -f "$marker"
+# Only a successful login request clears a failed sleep request.
+if [[ ${1:-} != --check ]]; then rm -f "$marker"; fi

@@ -8,8 +8,13 @@ marker="$HOME/.cron/logs/brew-bundle.FAILED"
 mkdir -p "${marker%/*}"
 trap 'printf "%s\n" "brew bundle failed; rerun chezmoi apply at the console" > "$marker"' ERR
 # launchd has no controlling terminal. Refuse password or graphical prompts.
-if ! [ -t 0 ]; then export SUDO_ASKPASS=/usr/bin/false HOMEBREW_SUDO_ASKPASS=/usr/bin/false; fi
-brew bundle --file="$HOME/.brew/Brewfile.{{ $role }}"
+if ! (: </dev/tty) 2>/dev/null; then export SUDO_ASKPASS=/usr/bin/false; fi
+manifest="$HOME/.brew/Brewfile.{{ $role }}"
+taps=$(awk -F'"' '/^tap /{print $2}' "$manifest")
+while IFS= read -r tap; do
+    if [[ -n $tap ]]; then brew trust --tap "$tap"; fi
+done <<<"$taps"
+brew bundle --file="$manifest"
 rm -f "$marker"
 {{ else -}}
 # ~/.brew/Brewfile hash: {{ include "dot_brew/Brewfile" | sha256sum }}

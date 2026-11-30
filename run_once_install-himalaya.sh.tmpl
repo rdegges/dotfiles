@@ -1,4 +1,4 @@
-{{- if and (deepEqual (dig "role" "legacy" .) "legacy") (eq .chezmoi.os "darwin") -}}
+{{- if and (eq (includeTemplate ".chezmoitemplates/machine-role" .) "legacy") (eq .chezmoi.os "darwin") -}}
 #!/bin/bash
 # Install Himalaya CLI (https://github.com/pimalaya/himalaya) to ~/.local/bin
 # using the official installer. Runs once per machine on `chezmoi apply`.

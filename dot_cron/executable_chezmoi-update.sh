@@ -34,13 +34,15 @@ services_update() (
     src="$HOME/.local/share/chezmoi"
     url=https://github.com/rdegges/dotfiles.git
     [ -f "$HOME/.cron/services-pull-enabled" ]
-    [ "$(cd "$src" && pwd -P)" = "$src" ]
-    [ -d "$src/.git" ]
-    [ "$(git -C "$src" rev-parse --show-toplevel)" = "$src" ]
-    [ "$(git -C "$src" config --local --get-all remote.origin.url)" = "$url" ]
-    [ "$(git -C "$src" remote get-url --all origin)" = "$url" ]
-    [ "$(git -C "$src" symbolic-ref HEAD)" = refs/heads/main ]
-    [ "$(git -C "$src" rev-parse --symbolic-full-name '@{upstream}')" = refs/remotes/origin/main ]
+    physical=$(cd "$src" && pwd -P)
+    [ "$physical" = "$src" ] && [ -d "$src/.git" ] && [ ! -L "$src/.git" ] || exit 1
+    root=$(git -C "$src" rev-parse --show-toplevel)
+    literal=$(git -C "$src" config --local --get-all remote.origin.url)
+    effective=$(git -C "$src" remote get-url --all origin)
+    branch=$(git -C "$src" symbolic-ref HEAD)
+    upstream=$(git -C "$src" rev-parse --symbolic-full-name '@{upstream}')
+    [ "$root" = "$src" ] && [ "$literal" = "$url" ] && [ "$effective" = "$url" ] || exit 1
+    [ "$branch" = refs/heads/main ] && [ "$upstream" = refs/remotes/origin/main ] || exit 1
     dirty=$(git -C "$src" status --porcelain --untracked-files=all)
     [ -z "$dirty" ]
 
@@ -58,6 +60,9 @@ services_update() (
     git -C "$src" merge-base --is-ancestor HEAD "$tip"
     git -C "$src" update-ref refs/remotes/origin/main "$tip"
     git -C "$src" -c core.hooksPath=/dev/null merge --ff-only "$tip"
+    head=$(git -C "$src" rev-parse --verify HEAD)
+    dirty=$(git -C "$src" status --porcelain --untracked-files=all)
+    [ "$head" = "$tip" ] && [ -z "$dirty" ] || exit 1
     "${CHEZMOI:-chezmoi}" --source "$src" apply --force
 )
 
@@ -71,7 +76,11 @@ rc=$?
 if [ "$rc" -ne 0 ]; then
     printf '%s\n' "chezmoi-update: FAILED: exit $rc"
     mkdir -p "${marker%/*}"
-    printf '%s\n' "$(date '+%F %R') chezmoi update failed: exit $rc (see ~/.cron/logs/chezmoi.log, then run 'chezmoi update')" > "$marker"
+    if [ "${1:-}" = services ]; then
+        printf '%s\n' "services pull/apply failed: exit $rc (see ~/.cron/logs/chezmoi.log)" > "$marker"
+    else
+        printf '%s\n' "$(date '+%F %R') chezmoi update failed: exit $rc (see ~/.cron/logs/chezmoi.log, then run 'chezmoi update')" > "$marker"
+    fi
     exit "$rc"
 fi
 

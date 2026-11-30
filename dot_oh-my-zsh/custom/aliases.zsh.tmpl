@@ -61,7 +61,7 @@ alias bd="brew bundle dump --force --file=~/.brew/Brewfile; chezmoi add ~/.brew/
 alias cy="chezmoi apply"
 alias bi="brew install"
 
-{{ if .work -}}
+{{ if and (eq $role "legacy") (index . "work") -}}
 # AWS helpers (work only). A function, not an alias: with no --profile and no
 # exported AWS_PROFILE, AWS_DEFAULT_PROFILE, or keys, it uses the snyk-sandbox
 # SSO profile and signs in first when its session has expired. snyk-sandbox

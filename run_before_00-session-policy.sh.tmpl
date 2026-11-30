@@ -11,7 +11,8 @@ marker="$HOME/.cron/logs/session-policy.FAILED"
 trap 'printf "%s\n" "session-policy: check GUI registration and Lock Screen settings at the console" > "$marker"' ERR
 {{ if eq $role "agent" -}}
 # A role change requires a fresh account. A stale guard fails commissioning.
-[[ ! -e $plist && ! -e $script ]]
+[[ ! -e $plist && ! -L $plist && ! -e $script && ! -L $script ]]
+launchctl print "$domain" >/dev/null
 rc=0
 launchctl print "$domain/$label" >/dev/null 2>&1 || rc=$?
 [[ $rc == 113 ]]
@@ -35,11 +36,14 @@ if ! cmp -s "$staged_plist" "$plist"; then mv -f "$staged_plist" "$plist"; chang
 printf '%s\n' '{{ $role }}' >&2
 {{ end -}}
 disabled=$(launchctl print-disabled "$domain")
-[[ $disabled == *'disabled services = {'* && $disabled == *'}' ]]
-if grep -Eq '"com\.rdegges\.lock-at-login"[[:space:]]*=>[[:space:]]*(disabled|true)' <<<"$disabled"; then
-    printf '%s\n' 'lock-at-login is disabled' >&2
-    false
-fi
+# Only an absent override or an explicit enabled override permits loading.
+awk -v label="\"$label\"" '
+    NR == 1 { if ($0 !~ /^[[:space:]]*disabled services = \{[[:space:]]*$/) exit 1; next }
+    /^[[:space:]]*}[[:space:]]*$/ { closed = 1; next }
+    NF && (closed || NF != 3 || $2 != "=>") { exit 1 }
+    $1 == label && $3 != "enabled" && $3 != "false" { exit 1 }
+    END { if (!closed) exit 1 }
+' <<<"$disabled"
 rc=0
 launchctl print "$domain/$label" >/dev/null 2>&1 || rc=$?
 if [[ $rc == 113 ]]; then

@@ -11,11 +11,15 @@ set -euo pipefail
 
 if [ -x "$HOME/.local/bin/claude" ]; then
     echo "Claude Code already installed at ~/.local/bin/claude — skipping."
-    "$HOME/.local/bin/claude" --version 2>/dev/null | head -1 || true
+    "$HOME/.local/bin/claude" --version{{ if ne $role "agent" }} 2>/dev/null | head -1 || true{{ end }}
     exit 0
 fi
 
 echo "Installing Claude Code CLI to ~/.local/bin..."
 curl -fsSL https://claude.ai/install.sh | bash
+{{ if eq $role "agent" -}}
+"$HOME/.local/bin/claude" --version
+{{ else -}}
 echo "Claude Code installed: $($HOME/.local/bin/claude --version 2>/dev/null | head -1)"
+{{ end -}}
 {{ end -}}

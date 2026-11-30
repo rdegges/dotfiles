@@ -1,4 +1,3 @@
-{{- $role := includeTemplate ".chezmoitemplates/machine-role" . -}}
 {{- /* The daily software update: Homebrew, App Store apps, asdf plugins, pipx,
      Oh My Zsh, Codex, cf, and the pull request that bumps the asdf pins
      (see dot_cron/executable_update.sh). On failure the script writes
@@ -6,5 +5,5 @@
 {{ template "launchagent.plist" (dict
 	"label" "com.rdegges.update"
 	"schedule" (list (dict "Hour" 10 "Minute" 0))
-	"command" (printf `{ date; $HOME/.cron/update.sh%s; } > $HOME/.cron/logs/update.log 2>&1` (ternary (printf " %s" $role) "" (has $role (list "services" "agent"))))
+	"command" (printf `{ date; $HOME/.cron/update.sh%s; } > $HOME/.cron/logs/update.log 2>&1` (ternary (printf " %s" (includeTemplate ".chezmoitemplates/machine-role" .)) "" (has (includeTemplate ".chezmoitemplates/machine-role" .) (list "services" "agent"))))
 	"home" .chezmoi.homeDir) -}}
