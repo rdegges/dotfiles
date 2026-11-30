@@ -27,6 +27,17 @@ echo "Installing Starship..."
 brew install starship
 echo "Starship installed!"
 
+# A saved role takes precedence over a --promptChoice answer on re-init.
+# Check it before the first SSH action, including on a Mac with a saved
+# config but no chezmoi binary.
+brew install chezmoi || exit 1
+source_dir=$(cd "$(dirname "$0")" && pwd -P) || exit 1
+role=$(chezmoi --source "$source_dir" execute-template '{{ includeTemplate ".chezmoitemplates/machine-role" . }}') || exit 1
+if [[ $role != legacy ]]; then
+    printf '%s\n' 'This bootstrap requires a legacy account.' >&2
+    exit 2
+fi
+
 echo "Creating SSH key..."
 ssh-keygen -t rsa -C "r@rdegges.com" -f ~/.ssh/id_rsa -N ""
 echo "SSH key created!"
@@ -41,12 +52,8 @@ echo "Installing oh my zsh..."
 sh -c "$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)"
 echo "oh my zsh installed!"
 
-echo "Installing chezmoi..."
-brew install chezmoi
-echo "chezmoi installed!"
-
 echo "Syncing Homebrew packages and dotfiles..."
-chezmoi init --apply git@github.com:rdegges/dotfiles.git
+chezmoi init --apply --promptChoice role=legacy git@github.com:rdegges/dotfiles.git || exit 1
 echo "Homebrew packages and dotfiles installed!"
 
 echo "Installing development tools..."

@@ -124,3 +124,20 @@ test('bootstrap requires an explicit legacy argument before its first installer'
     assert.equal(existsSync(join(f.home, 'started')), legacy)
   }
 })
+
+test('a saved dedicated role rejects even bootstrap.sh legacy before generating a key', t => {
+  const f = fixture(t)
+  const bin = join(f.base, 'bin')
+  const guard = join(f.base, 'stop-at-keygen')
+  writeFileSync(guard, `trap 'if [[ $BASH_COMMAND == *"Creating SSH key..."* ]]; then touch "$HOME/keygen"; exit 19; fi' DEBUG\n`)
+  for (const name of ['brew', 'curl']) writeFileSync(join(bin, name), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+  mkdirSync(join(f.home, '.config/chezmoi'), { recursive: true })
+  for (const role of ['agent', 'services', 'typo', 'legacy']) {
+    writeFileSync(join(f.home, '.config/chezmoi/chezmoi.toml'), `[data]\nrole = "${role}"\n`)
+    const r = spawnSync('bash', [join(source, 'bootstrap.sh'), 'legacy'], {
+      env: { HOME: f.home, PATH: bin + ':' + process.env.PATH, BASH_ENV: guard },
+    })
+    assert.equal(r.status, role === 'legacy' ? 19 : 2, String(r.stderr))
+    assert.equal(existsSync(join(f.home, 'keygen')), role === 'legacy')
+  }
+})

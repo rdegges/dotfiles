@@ -139,7 +139,7 @@ test('work=true script is the work=false script plus the hash line, trust input 
 // Runs the rendered darwin script with a stub `brew` that logs every call and
 // fails `brew bundle` for any --file listed in BREW_FAIL. SHELL=/bin/sh skips the
 // oh-my-zsh installer, so nothing touches the network.
-function runScript(work, { fail = [], trust = false, seed, role, missingBrew = false } = {}) {
+function runScript(work, { fail = [], trust = false, seed, role, missingBrew = false, needsSudo = false } = {}) {
   const script = renderScript({ work, role, chezmoi: { os: 'darwin' } })
   return withHome((home) => {
     chezmoi(home, { work, role }, ['--no-tty', 'apply', '--force', '--exclude=scripts,externals', join(home, '.brew')])
@@ -155,6 +155,10 @@ file=$(printf '%s' "$2" | sed "s#^--file=~/#--file=$HOME/#")
 printf '%s\n' "$*" | sed "s#--file=~/#--file=$HOME/#" >> "${log}"
 if [ "$1" = trust ]; then [ "${trust ? 1 : 0}" = 1 ] && exit 0; exit 1; fi
 if [ "$1" = bundle ]; then
+  if [ "${needsSudo ? 1 : 0}" = 1 ]; then
+    printf 'askpass %s\n' "$SUDO_ASKPASS" >> "${log}"
+    exec "$SUDO_ASKPASS"
+  fi
   for f in $BREW_FAIL; do [ "$file" = "--file=$f" ] && { echo "stub bundle failed: $f" >&2; exit 1; }; done
 fi
 exit 0
@@ -254,5 +258,9 @@ for (const [role, groups] of Object.entries(manifests)) {
       assert.notEqual(failed.status, 0)
       assert.ok(failed.marked)
     }
+    const unattended = runScript(false, { role, needsSudo: true })
+    assert.ok(unattended.calls.includes('askpass /usr/bin/false'))
+    assert.notEqual(unattended.status, 0)
+    assert.ok(unattended.marked)
   })
 }
