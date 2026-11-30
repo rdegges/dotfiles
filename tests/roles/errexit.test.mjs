@@ -8,8 +8,12 @@ import { testShells } from './shells.mjs'
 
 // Use shell syntax to distinguish a condition from an assertion in its body.
 // In particular, && and || *inside* [[ ... ]] do not handle its status.
+// macOS /bin/bash 3.2.57 also ignores a failed (( ... )) under set -e, and a
+// failed [[ ]] or (( )) that ends an && or || list (observed on macOS 27.2.1:
+// `set -e; true && [[ 1 == 2 ]]; echo CONT` prints CONT). Only the operands
+// before the last one are handled, unless the whole list is.
 function bareTests(script, file, offset = 0) {
-  if (!script.includes('[[')) return []
+  if (!script.includes('[[') && !script.includes('((')) return []
   const tree = JSON.parse(execFileSync('shfmt', ['-ln', 'bash', '--to-json', '--filename', file], { input: script }))
   const handled = new Set()
   const violations = []
@@ -18,14 +22,14 @@ function bareTests(script, file, offset = 0) {
     if (!node || typeof node !== 'object') return
     if (node.Type === 'FuncDecl') handled.add(node.Body.Cmd.Stmts?.at(-1))
     if (Array.isArray(node.Cond)) handled.add(node.Cond.at(-1))
-    if (node.Type === 'BinaryCmd') {
-      const pos = node.OpPos.Offset
+    if (node.Cmd?.Type === 'BinaryCmd') {
+      const pos = node.Cmd.OpPos.Offset
       if (['&&', '||'].includes(bytes.toString('utf8', pos, pos + 2))) {
-        handled.add(node.X)
-        handled.add(node.Y)
+        handled.add(node.Cmd.X)
+        if (handled.has(node)) handled.add(node.Cmd.Y)
       }
     }
-    if (node.Cmd?.Type === 'TestClause' && !handled.has(node)) {
+    if (['TestClause', 'ArithmCmd'].includes(node.Cmd?.Type) && !handled.has(node)) {
       violations.push(file + ':' + (offset + node.Cmd.Pos.Line))
     }
     if (node.Hdoc) {
@@ -55,6 +59,15 @@ test('bare [[ ]] is rejected with its source line, including inside a conditiona
   assert.deepEqual(bareTests(input, 'fixture'), ['fixture:6', 'fixture:10'])
   assert.deepEqual(bareTests('until [[ a ]]; do true; done\nwhile [[ a ]]; do true; done\n[[ a ]] && true', 'fixture'), [])
   assert.deepEqual(bareTests("bash <<'END'\nset -eu\n[[ x ]]\nEND\n", 'fixture'), ['fixture:3'])
+})
+
+// Each flagged line below is a silent no-op under macOS /bin/bash 3.2.57 with set -e.
+test('bare (( )) and a [[ ]] or (( )) that ends an && or || list are rejected', () => {
+  const input = 'set -e\n(( n ))\ntrue && [[ a ]]\nfalse || [[ a ]]\nx && y && (( n ))\n'
+  assert.deepEqual(bareTests(input, 'fixture'), ['fixture:2', 'fixture:3', 'fixture:4', 'fixture:5'])
+  const handledInput = 'set -e\n(( n )) || exit 1\nif a && [[ b ]]; then :; fi\nwhile x || (( n )); do :; done\n' +
+    'f() {\n a && [[ b ]]\n}\n[[ a ]] && [[ b ]] || exit 1\n[[ a ]] && true\n'
+  assert.deepEqual(bareTests(handledInput, 'fixture'), [])
 })
 
 test('set -e scripts and README bash blocks handle every [[ ]] assertion', () => {
