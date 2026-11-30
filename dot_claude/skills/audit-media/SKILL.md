@@ -64,16 +64,16 @@ Act with no question when all three of these conditions are true:
 
 | Tag | Delete | Ruled by |
 |---|---|---|
-| `replaced` | Old file of an item whose replacement was imported through Sonarr or Radarr (goes to the recycle bin) | B2 rule (a) |
-| `rule-b` | Library video proven fake, corrupt, not the title, or broken | B2 rule (b) |
-| `queue-removal` | Queue removal with client data, only in the cases in "Queue fixes" | B4 |
-| `not-wanted` | "Not an upgrade" or "already imported" data that nothing seeds | B4 |
-| `download-leftover` | Download leftover older than 24 h, outside the incomplete folder | B5 |
-| `empty-folder` | Empty media folder | B5 |
-| `mp4-original` | MP4 original after the remux checks pass | B5 |
-| `remux-temp` | Temp file left by a failed remux, deleted in the same run | B5 |
-| `failed-replacement` | A failed better-release replacement, deleted through Sonarr or Radarr into the recycle bin | M5 |
-| `housekeeping` | Dated helper copies, and run folders past the newest 5 | B7, B9 |
+| `replaced` | Old file of an item whose replacement was imported through Sonarr or Radarr (goes to the recycle bin) | "The only copy" (a) |
+| `rule-b` | Library video proven fake, corrupt, not the title, or broken | "The only copy" (b) |
+| `queue-removal` | Queue removal with client data, only in the cases in "Queue fixes" | "Queue fixes" |
+| `not-wanted` | "Not an upgrade" or "already imported" data that nothing seeds | "Queue fixes": Not wanted |
+| `download-leftover` | Download leftover older than 24 h, outside the incomplete folder | "Library fixes": Leftovers |
+| `empty-folder` | Empty media folder | "Library fixes": Leftovers |
+| `mp4-original` | MP4 original after the remux checks pass | "Library fixes": MP4 that needs a flag or tag change |
+| `remux-temp` | Temp file left by a failed remux, deleted in the same run | "Library fixes": MP4 that needs a flag or tag change |
+| `failed-replacement` | A failed better-release replacement, deleted through Sonarr or Radarr into the recycle bin | "Library fixes": No audio in the original language |
+| `housekeeping` | Dated helper copies, and run folders past the newest 5 | "Housekeeping" |
 
 These deletes are allowed because the owner approved each one by name. Any other delete goes under "Needs your decision".
 
@@ -81,7 +81,7 @@ Step 5 lists the fix classes. Apply the three conditions to a fault that Step 5 
 
 ### Hard limits
 
-Do these only after the user answers. Put each one under "Needs your decision", with the fix that you recommend.
+Do these only after the user answers, and put each one under "Needs your decision" with the fix that you recommend. There are only two exceptions: the two delete cases in "The only copy", and the API-key copy in "Money and credentials". The skill does those without asking, under the conditions in the bullet. An account credential is a user name, password, or token that signs in to an account; an API key here is a key that a stack app made for its own API.
 
 - **The only copy.** Delete a library video only in one of these cases:
   - (a) `replaced`: a replacement for the same item is imported and passed Step 6.
@@ -150,7 +150,7 @@ Use read-only commands until Step 5. SABnzbd API writes are GET calls; a GET is 
 2. Record the link count of each video (`stat -c %h`, or `stat -f %l` on BSD and macOS).
 3. Ask Jellyfin for each item: the matched title, year, season and episode numbers, and provider IDs (TMDB, TVDB, IMDb). Always pass a `userId`. Without one, Jellyfin does not list movies that are in collections.
 4. Read the audio and subtitle settings of each Jellyfin user. If a user has no audio language preference, Jellyfin plays the track that has the `default` flag. Infuse does the same when it has no language setting. This makes default flags important.
-5. Get the original language of each title from Sonarr or Radarr (`originalLanguage`), the languages that Sonarr or Radarr record for each file, and the metadata `runtime`. Get the series type from Sonarr. A series of type `anime` uses the anime policy below, even when it is in the shows library.
+5. Get the original language of each title from Sonarr or Radarr (`originalLanguage`), the languages that Sonarr or Radarr record for each file, and the metadata `runtime`, and whether each series, movie, and episode is `monitored`. Get the series type from Sonarr. A series of type `anime` uses the anime policy below, even when it is in the shows library.
 6. Read the Sonarr and Radarr queues, including status messages, the download state, the protocol, and the indexer of each item. Also read:
    - For each import-blocked item, the manual-import preview and the parse result.
    - The `ffprobe` of item 1 for each video in each complete or import-blocked queue item, at the mapped path.
@@ -280,7 +280,7 @@ All removals go through the Sonarr or Radarr queue, with `skipRedownload=true`. 
 If the recorded seed cleanup does not act on torrents that have no queue row, keep those torrents seeding anyway. Report them one time, with a count, as one policy item. Name the Prowlarr indexer.
 
 - **Import blocked, identity proven.** All of these must be true: the title and year agree, the parse result and the preview agree on one episode for each file, ffprobe shows a real video of normal length, and the file has audio in the original language. For a block reason that questions the identity ("matched by ID", "unexpected considering"), the episode title or the air date in the file name must also agree, for every series. Then use Manual Import by download ID, with explicit IDs. Import only into episodes or movies that have no file. Set `importMode` explicitly: `copy` for torrents, `move` for usenet. With hardlinks on, the imported file has a link count of 2. The seeding guard then defers its edits until the torrent is gone.
-- **Import blocked, identity not proven.** This applies only after the parse API, and the title, air-date, and absolute-number mapping against episodes with no file, all failed. If the mapping finds exactly one episode, import the file into it with explicit IDs. A file that maps to an episode that already has a file counts as not proven, unless the block reason is "not an upgrade" or "already imported". Otherwise, remove and block the item (`queue-removal`). Then start a search if the item has no file. If Step 4 counted more than 3 identity failures for a series, make no removals for that series, and put it under "Needs your decision". For a series that memory marks for manual matching, put the unmatched items under "Needs your decision", with no blocklist.
+- **Import blocked, identity not proven.** If the parse API does not give one episode for the file, map the file by its title, air date, and absolute number against the episodes that have no file. If the mapping finds exactly one episode, and ffprobe shows a real video of normal length with audio in the original language, import the file into that episode with Manual Import, explicit IDs, and the `importMode` above. If the parse API and the mapping both fail, the identity is not proven. A file that maps to an episode that already has a file counts as not proven, unless the block reason is "not an upgrade" or "already imported". Otherwise, remove and block the item (`queue-removal`). Then start a search if the item has no file. If Step 4 counted more than 3 identity failures for a series, make no removals for that series, and put it under "Needs your decision". For a series that memory marks for manual matching, put the unmatched items under "Needs your decision", with no blocklist.
 - **Not wanted.** Remove the queue row, and the download data that nothing seeds (`not-wanted`). A complete torrent keeps seeding, as above.
 - **Wrong release, wrong language, fake.** Remove and block (`queue-removal`). Then start a search if the item has no file. Wrong language is as defined in "The target state". If the kept run folders show a wrong-language removal for the same item, put the second one under "Needs your decision".
 - **Bad release groups.** The known-bad list belongs to the user, and only the user adds a group to it. If one group failed two times in the run folders, for fake, executable, or not-the-title reasons, propose it under "Needs your decision" as an addition to the known-bad list. Cite the two run folders, and recommend a custom format. Wrong-language and identity failures never count toward this.
@@ -324,7 +324,7 @@ A stuck or stalled state does not prove that a release is dead. If `dht_nodes` i
   - It is the only release search for the item in this run.
 
   The old file is the `replaced` delete. If the replacement fails Step 6, delete it through Sonarr or Radarr (`failed-replacement`). Then move the old file back from the recycle bin, and rescan.
-- **Missing main audio, or a corrupt file.** First read the language allow-list of the remux tool. If the tool strips the main audio again, make no delete and no search, and report it. If not, and the item is monitored, delete the file through Sonarr or Radarr (`rule-b`) and start a search. On an unmonitored item, put it under "Needs your decision".
+- **Missing main audio, or a corrupt file.** First read the language allow-list of the remux tool. If the tool strips the main audio again, make no delete and no search, and report it. If not, and the item is monitored, delete the file through Sonarr or Radarr (`rule-b`) and start a search. Do not delete while a current session plays the file; probe it again later in the run. Before the search, read the item again. If the delete unmonitored it, put it under "Needs your decision" and leave it unmonitored. On an unmonitored item, put it under "Needs your decision".
 - **Subtitle files.** A subtitle next to its video with a wrong base name: rename it to the base name of the video. A subtitle with no language code: use the text-sample rule of the track policy, then add the code. Orphans and broken sidecars: move them to `<run folder>/orphans/`. A broken sidecar also gets a Bazarr search.
 - **Name faults.** Use only the Sonarr or Radarr rename function, or its move option, so that their records stay correct. Apply the resume-point rule. Then make sure that the Jellyfin match is still correct.
 - **Jellyfin metadata.** Refresh an item that has no match. Then start a library scan.
@@ -341,7 +341,7 @@ A stuck or stalled state does not prove that a release is dead. If `dht_nodes` i
 
 ### Housekeeping
 
-- **Helper scripts.** Keep one copy of each helper script. It takes the run ID as an argument, holds no key, and is outside the media share. Before you delete the dated copies (`housekeeping`), do the reproduce test: run the single copy and the newest dated copy on the same current inputs. If the diff is empty, delete the dated copies. If the outputs differ, or either script fails, keep the dated copies and report it.
+- **Helper scripts.** Keep one copy of each helper script. It takes the run ID as an argument, holds no key, and is outside the media share. Before you delete the dated copies (`housekeeping`), do the reproduce test, but only for a read-only script, one that only reads and plans: run the single copy and the newest dated copy on the same current inputs, and compare their plan output. Never run a script that writes (an edit, a removal, a move, or a delete) for this test. Keep its dated copies and report them. If the diff is empty, delete the dated copies. If the outputs differ, or either script fails, keep the dated copies and report it.
 - **Run folders.** Rotate the run folders to keep the newest 5 (`housekeeping`).
 
 ### Undo data
@@ -362,6 +362,7 @@ A stuck or stalled state does not prove that a release is dead. If `dht_nodes` i
 | Orphans, broken sidecars, empty-folder files | The files themselves |
 | Replacement | Recycle-bin path, and the paths of both files |
 | Queue removal | Title, indexer, download ID, reason. Label it a **record**, not undo data. |
+| `rule-b` delete | Path, size, and the evidence. Label it a **record**, not undo data. |
 | Standing answers | Each standing answer used |
 
 ## Step 6: Make sure that the fixes worked
@@ -376,7 +377,7 @@ A stuck or stalled state does not prove that a release is dead. If `dht_nodes` i
 4. Read the Sonarr and Radarr queues again. Each item that you removed is gone. Each item that you imported has a file. Each item that needed a new search has a search or a grab in the history.
 5. The Seerr `jellyfin-full-scan` job runs in the background. Wait for the job to finish. Then compare Seerr with Jellyfin again. The count of stale IDs and missing items must be zero, or you must report each one.
 6. After a series fix, make sure that Jellyfin shows one series item with the Sonarr TVDB and TMDB IDs, and that Seerr shows the series as "available" with a Sonarr link.
-7. After a cleanup, make sure that each deleted folder is gone, that no new folder is on the media share, and that each removed Sonarr or Radarr item no longer shows in Seerr as "available". Then give the disk space that the cleanup made free.
+7. After a cleanup, make sure that each deleted folder is gone, that no new folder other than library content is on the media share, and that each removed Sonarr or Radarr item no longer shows in Seerr as "available". Then give the disk space that the cleanup made free.
 8. After the Bazarr search is complete, list each file that still has no English subtitle. Put it under "Left as is", with what you tried.
 9. After a remux, check the streams, the flags, and the duration (within 1 s). Make sure that the MP4 is gone and that no temp file is left.
 10. After an "only copy" delete, make sure that (a) the replacement passed, or (b) a search started.

@@ -800,7 +800,7 @@ test('closed delete list: every Step 5 fix bullet that deletes, removes, rotates
 })
 
 test('hard limits: each limit is present, with the host-level list and the credential scope', () => {
-  assert.match(flat(hardLimits()), /Put each one under "Needs your decision"/)
+  assert.match(flat(hardLimits()), /put each one under "Needs your decision"/)
   for (const t of ['The only copy.', 'Money and credentials.', 'Policy and taste.', 'Remove or unmonitor a series or movie',
     'Turn on monitoring', 'Restart any container.', 'Outside the stack, and host-level changes.', 'A fix that failed two times']) hardLimit(t)
   const host = hardLimit('Outside the stack, and host-level changes.')
@@ -860,7 +860,8 @@ test('identity: an independent signal for identity blocks, "not proven" only aft
   const p = queueFix('Import blocked, identity proven.')
   assert.match(p, /\("matched by ID", "unexpected considering"\), the episode title or the air date in the file name must also agree, for every series/)
   const n = queueFix('Import blocked, identity not proven.')
-  assert.match(n, /only after the parse API, and the title, air-date, and absolute-number mapping against episodes with no file, all failed/)
+  assert.match(n, /If the mapping finds exactly one episode, and ffprobe shows a real video of normal length with audio in the original language, import/)
+  assert.match(n, /If the parse API and the mapping both fail, the identity is not proven/)
   assert.match(n, /maps to an episode that already has a file counts as not proven/)
   assert.match(n, /more than 3 identity failures for a series, make no removals for that series/)
   assert.match(n, /manual matching, put the unmatched items under "Needs your decision", with no blocklist/)
@@ -972,7 +973,8 @@ test('undo data: the record for each class, queue removals labeled a record, and
   assert.match(u, /Make no config backup by default/)
   const classes = u.split('\n').filter((l) => l.startsWith('| ') && !l.startsWith('| Class |') && !l.startsWith('|-')).map((l) => l.split('|')[1].trim())
   assert.deepEqual(classes, ['Flag or tag edit', 'Rename or move', 'Manual Import', 'Unmanaged add', 'Jellyfin match apply', 'Seerr reset',
-    'Orphans, broken sidecars, empty-folder files', 'Replacement', 'Queue removal', 'Standing answers'])
+    'Orphans, broken sidecars, empty-folder files', 'Replacement', 'Queue removal', '`rule-b` delete', 'Standing answers'])
+  assert.match(u, /\| `rule-b` delete \| Path, size, and the evidence\. Label it a \*\*record\*\*, not undo data\. \|/)
   assert.match(u, /\| Replacement \| Recycle-bin path, and the paths of both files \|/)
   assert.match(u, /\| Queue removal \|[^\n]*Label it a \*\*record\*\*, not undo data\./)
 })
@@ -980,7 +982,9 @@ test('undo data: the record for each class, queue removals labeled a record, and
 test('housekeeping runs in Step 5, and dated copies go only after an empty diff on the same current inputs', () => {
   const h = flat(subsection(section('Step 5'), 'Housekeeping'))
   assert.match(h, /takes the run ID as an argument, holds no key, and is outside the media share/)
-  assert.match(h, /run the single copy and the newest dated copy on the same current inputs\. If the diff is empty, delete the dated copies/)
+  assert.match(h, /run the single copy and the newest dated copy on the same current inputs, and compare their plan output/)
+  assert.match(h, /Never run a script that writes \(an edit, a removal, a move, or a delete\) for this test/)
+  assert.match(h, /If the diff is empty, delete the dated copies/)
   assert.match(h, /If the outputs differ, or either script fails, keep the dated copies and report it/)
   assert.match(h, /Rotate the run folders to keep the newest 5 \(`housekeeping`\)/)
   const early = ['Step 1', 'Step 2', 'Step 3', 'Step 4'].map(section).join('\n')
@@ -1008,7 +1012,7 @@ test('unmanaged folders: added unmonitored, with no search, only on exactly one 
 
 test('Step 3 reads every input that the act rule and the Step 5 fixes use', () => {
   const s3 = section('Step 3')
-  for (const f of ['IsResumable', '`/Sessions`', '`recycleBin`', '`last_activity`', '`added_on`', '`num_complete`', '`runtime`', '`hasFile`',
+  for (const f of ['IsResumable', '`/Sessions`', '`recycleBin`', '`last_activity`', '`added_on`', '`num_complete`', '`runtime`', '`monitored`', '`hasFile`',
     'manual-import preview', 'parse result', 'Bazarr provider state', 'Prowlarr indexer status', 'three decode samples']) {
     assert.ok(s3.includes(f), `Step 3 does not read ${f}`)
   }
@@ -1044,7 +1048,8 @@ test('every tag on the closed delete list is used by a rule outside the list its
 })
 
 test('Step 5 fix bullets take no hard-limit action: no restart, no re-encode, no monitoring turned on, no item removed or unmonitored', () => {
-  assert.match(flat(hardLimits()), /^\s*Do these only after the user answers\./)
+  assert.match(flat(hardLimits()), /^\s*Do these only after the user answers, and put each one under "Needs your decision"/)
+  assert.match(flat(hardLimits()), /There are only two exceptions: the two delete cases in "The only copy", and the API-key copy in "Money and credentials"/)
   const s5 = section('Step 5')
   const fixes = ['Queue fixes', 'Library fixes', 'Housekeeping'].flatMap((t) => bullets(subsection(s5, t)))
   const banned = [/\brestart/i, /\bre-?encode/i, /\bturn on monitoring|\bset (it )?monitored|\bmonitor (it|the item)\b/i,
@@ -1086,14 +1091,14 @@ test('API keys are read at run time and never written: Step 1, the run folder, a
 // The resume-point rule covers rename, move, and remux. A `rule-b` delete through
 // Sonarr or Radarr removes the file too, but its bullet reads no resume point and
 // no active session, so the skill can delete a file that a user is playing now.
-test('PROPOSED CONTRACT: a `rule-b` delete of a library video applies the resume-point rule (no active session plays it)', { todo: true }, () => {
+test('a `rule-b` delete of a library video applies the resume-point rule (no active session plays it)', () => {
   assert.match(libraryFix('Missing main audio, or a corrupt file.'), /resume-point rule|current session/)
 })
 
 // `replaced` needs a recycle bin (the original-audio grab checks `recycleBin`), but
 // `rule-b` does not, and the Undo data table has no row for it: with no recycle bin
 // the delete is permanent and leaves no record of what was deleted or why.
-test('PROPOSED CONTRACT: a `rule-b` delete goes to the recycle bin or leaves a record (path, size, evidence)', { todo: true }, () => {
+test('a `rule-b` delete goes to the recycle bin or leaves a record (path, size, evidence)', () => {
   const b = libraryFix('Missing main audio, or a corrupt file.')
   const u = subsection(section('Step 5'), 'Undo data')
   assert.ok(/recycle/i.test(b) || /^\| [^|]*(rule-b|Only-copy delete|Library video delete)[^|]* \|/m.test(u),
@@ -1103,6 +1108,6 @@ test('PROPOSED CONTRACT: a `rule-b` delete goes to the recycle bin or leaves a r
 // The reproduce test runs two copies of a helper script on live inputs. Helper
 // scripts for these APIs can write (queue removals, mkvpropedit), so a write
 // helper would act twice.
-test('PROPOSED CONTRACT: the housekeeping reproduce test runs only helper scripts that are read-only', { todo: true }, () => {
+test('the housekeeping reproduce test runs only helper scripts that are read-only', () => {
   assert.match(flat(subsection(section('Step 5'), 'Housekeeping')), /read-only|only (a|the) read helper|dry[- ]run/i)
 })
