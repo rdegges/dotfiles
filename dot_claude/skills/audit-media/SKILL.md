@@ -147,7 +147,7 @@ A full `all` run includes the `series` and `leftovers` checks. Each scope includ
    - The recorded preferences: languages, the known-bad release groups, the default quality profile for added folders, the series that need manual episode matching, and each standing answer.
    - The queue cleaner and the remux-on-import tool, if memory records them, and the language allow-list of the remux tool.
    - The open items of the last audit.
-   - The VPN route: that qBittorrent routes through the network namespace of Gluetun, the tunnel interface, the IP-echo service, and if the host has IPv6.
+   - The VPN route: that qBittorrent routes through the network namespace of Gluetun, the tunnel interface, at least two IP-echo services, and the IP families in which the host reaches the internet. An address on an interface does not show that the host reaches the internet.
    - The Compose project, files, and service names of Gluetun and qBittorrent, and the server-list refresh command of Gluetun.
    - The port key and the preset key, and the candidate values that memory or the vault lists for each key. The port forwarding: if it is used, and its up-command, if one exists. Never record or print the VPN login.
    - The seed limits and the stalled-torrent age limit.
@@ -164,21 +164,31 @@ Read container values only by name, with `docker inspect --format`. Never run a 
 
 Before you print an error text, in any step, remove each key, each `apikey=` value, and each query string from it. This rule covers every printed error, the webhook test failure included. Prowlarr errors carry indexer URLs that hold keys.
 
-Give only "equal" or "different" for each IP compare. Never print an IP. This IP rule covers the `wan_ip` and `exit_ip` reads of the leak check, Step 5, and the report.
+Give only the family result (equal, different, no route, or unknown) for each IP compare. Never print an IP or a part of one. This IP rule covers the `wan_ip` and exit IP reads of the leak check, Step 5, and the report.
 
 **The leak check.** Do it as soon as you know how to reach the host, before every other read on the host:
 
 - Read the `NetworkMode` of qBittorrent (`docker inspect --format '{{.HostConfig.NetworkMode}}'`) and the ID of the current Gluetun container (`docker inspect --format '{{.Id}}'`).
-- Read `wan_ip`: the public IP of the host, from the recorded IP-echo service, outside the tunnel.
-- Read `exit_ip` only when `NetworkMode` is `container:<current Gluetun ID>`. It is the public IP that the same service gives inside Gluetun (`docker exec`). If the service gives no answer there, `exit_ip` is absent.
-- Read IPv4, and IPv6 too when the host has IPv6.
+- Read `wan_ip` in IPv4 and in IPv6: the public IP of the host, from the recorded IP-echo services, outside the tunnel.
+- An IP family counts only when the host itself gets an answer for `wan_ip` in that family. If memory records that the host reaches the internet in a family, and the host gets no answer in it, the leak check is cannot evaluate. If no IP family counts, the leak check is cannot evaluate.
+- Read the exit IP in each IP family that counts, inside Gluetun (`docker exec`). Read it only when `NetworkMode` is `container:<current Gluetun ID>`. An IP family that does not count is not read and not judged.
 
-**The route states.** Judge the route of qBittorrent with these two names. They are defined here only. Every other step uses the names and never restates them.
+**Reading an IP.** A try that gives no IP address is a miss: no answer, a timeout, an HTTP error, or text that is not an IP. Each try waits at most 10 seconds. After a miss, wait 5 seconds, and try again with another recorded echo service. Make at most 3 tries in all, with at least 2 echo services. A read is missing only when all 3 tries miss. This rule covers `wan_ip` and every exit IP read.
 
-- **Leak:** `NetworkMode` is `host`, `bridge`, `default`, a named network, or `container:<ID>` of a running container that is not the current Gluetun. Or an exit IP equals `wan_ip` in any IP family that the host has. The `NetworkMode` part applies only when memory records that qBittorrent routes through the network namespace of Gluetun. If that is not on record, it is a missing fact for the Step 1 question.
-- **Safe:** `NetworkMode` is `container:<current Gluetun ID>`, and in each IP family that the host has, the exit IP is present and different from `wan_ip`.
+**The family results.** Inside a container, each IP family that counts gives one result:
 
-Safe is stricter than no Leak: an absent exit IP is not a Leak, but it is not Safe.
+- **different:** the exit IP is present and different from `wan_ip`.
+- **equal:** the exit IP equals `wan_ip`. In IPv6, two IPs are equal when their first 48 bits match. The home line gives each device its own IPv6 address in one network, so a full match would miss a leak.
+- **no route:** the network stack of the container refuses to send in that family. One of these is enough evidence: the container has no default route in that family (`ip -4 route show default` or `ip -6 route show default` prints nothing, or, if `ip` is missing, `/proc/net/route` or `/proc/net/ipv6_route` shows no default route), or every try fails at once with a local error (network unreachable, address not available, or operation not permitted). These packets never leave the container, so nothing can leak in that family.
+- **unknown:** the read is missing for any other reason, for example a timeout or an echo service that does not answer.
+
+**The route states.** Judge the route of qBittorrent with these three names. They are defined here only. Every other step uses the names and never restates them.
+
+- **Leak:** `NetworkMode` is `host`, `bridge`, `default`, a named network, or `container:<ID>` of a running container that is not the current Gluetun. Or the family result is equal in any IP family that counts. The `NetworkMode` part applies only when memory records that qBittorrent routes through the network namespace of Gluetun. If that is not on record, it is a missing fact for the Step 1 question.
+- **Safe:** `NetworkMode` is `container:<current Gluetun ID>`, at least one IP family that counts is different, and each other IP family that counts is different or no route.
+- **Unproven:** `NetworkMode` is `container:<current Gluetun ID>`, no IP family that counts is equal, and at least one is unknown. Unproven is cannot evaluate. It is never a fault. It blocks every start, so step c of "Start qBittorrent safely" undoes a start that ends Unproven. It stops no other qBittorrent.
+
+Safe is stricter than no Leak: unknown and no route are not a Leak, but only Safe lets qBittorrent start.
 
 **The one early write.** If the route is a Leak while qBittorrent runs, apply the standing stop rule of "Stack fixes" now: stop the qBittorrent container at once (`docker stop`), and write the marker `qbittorrent-stopped-by-audit` to the run folder, with the time and the trigger, but never an IP. If qBittorrent is already stopped, do not stop it, and write no new marker: the audit never starts a qBittorrent that was stopped before it. This is the only write before Step 5. Start qBittorrent again only in Step 5, after the VPN checks pass.
 
@@ -311,8 +321,8 @@ Do each check in the table. Each check gives one result: pass, fault, or cannot 
 
 | Check | Pass | Fault | Cannot evaluate |
 |---|---|---|---|
-| VPN leak | The route is not a Leak, as Step 1 defines it. Proves: at read time, no torrent traffic leaves through the home IP. Does not prove: that no leak occurred before, that DNS does not leak, or that the kill switch holds when the tunnel drops. | The route is a Leak. The early write applies the standing stop rule. | `wan_ip` or `exit_ip` cannot be read, the route through Gluetun is not on record, or `NetworkMode` points at a container that no longer exists, or at a stopped container that is not Gluetun. |
-| VPN tunnel | `tunnel_up` is true, `exit_ip` is present, the qBittorrent-side check in "Stack fixes" passes (a read from inside qBittorrent), and `current_network_interface` is the tunnel interface. Proves: at read time, the tunnel is up and qBittorrent is bound to it. Docker "healthy" proves nothing. | One of these conditions is false. If the VPN ladder in "Stack fixes" fails, and the ladder shows the same failure in the Gluetun log for each server tried, recommend a region change under "Needs your decision". | A value cannot be read. |
+| VPN leak | The route is not a Leak, and no IP family that counts is unknown, as Step 1 defines them. Proves: at read time, no torrent traffic leaves through the home line in any IP family in which the host reaches the internet. Does not prove: that no leak occurred before, that DNS does not leak, that the kill switch holds when the tunnel drops, or anything about an IP family that does not count. | The route is a Leak. The early write applies the standing stop rule. | The leak check is cannot evaluate under Step 1, an IP family that counts is unknown, the route through Gluetun is not on record, or `NetworkMode` points at a container that no longer exists, or at a stopped container that is not Gluetun. |
+| VPN tunnel | The Gluetun-side check and the qBittorrent-side check in "Stack fixes" pass (the second reads from inside qBittorrent), and `current_network_interface` is the tunnel interface. Proves: at read time, the tunnel is up and qBittorrent is bound to it. Docker "healthy" proves nothing. | A check is a fault, or `current_network_interface` is not the tunnel interface. If the VPN ladder in "Stack fixes" fails, and the ladder shows the same failure in the Gluetun log for each server tried, recommend a region change under "Needs your decision". | A value cannot be read, or a check is cannot evaluate, and no condition is a fault. |
 | VPN port | `forwarded_port` equals `listen_port`, and `connection_status` is `connected`. Proves: at read time, qBittorrent listens on the forwarded port, and peers can connect to it. | The ports are different, or `connection_status` is `firewalled` or `disconnected`. | `forwarded_port` or `listen_port` cannot be read, or qBittorrent is stopped. |
 | Seed lifecycle | A seed limit is set (time, ratio, or both), and no imported, complete torrent is past its effective limit under the seed-limit rules in "Stack fixes". The effective limit is the limit of the torrent (`seeding_time_limit`, `ratio_limit`), else the global one (`max_seeding_time`, `max_ratio`) when it is on (`max_seeding_time_enabled`, `max_ratio_enabled`). On a torrent, -2 means the global limit, and -1 means no limit. `seeding_time` is in seconds, and the time limits are in minutes. Proves: at read time, torrents leave qBittorrent after their seed limit. | An imported, complete torrent is more than 1 day past its effective time limit (by `seeding_time`), or its `ratio` is at least its effective ratio limit. If no seed limit is set, report it as a decision for the user. | A read fails, or qBittorrent is stopped. |
 | Stalled torrents | No incomplete torrent (`progress` < 1) has zero seeds (`num_complete` is 0) and a `last_activity` older than the recorded age limit. Proves: at read time, no dead torrent holds a download slot past the limit. | An incomplete torrent (`progress` < 1) has zero seeds and no activity for longer than the recorded age limit. "Stalled" in "Queue fixes" removes it. If no age limit is on record, report the torrent. | A read fails, or qBittorrent is stopped. |
@@ -327,7 +337,7 @@ Do each check in the table. Each check gives one result: pass, fault, or cannot 
 Rules for the table:
 
 - Each row judges an outcome. Only the Helper jobs row judges if a helper ran.
-- If a row matches both Pass and Fault, the result is fault.
+- If a row matches both Pass and Fault, the result is fault. If a row matches both Fault and Cannot evaluate, the result is fault.
 - Cannot evaluate is reported, with the reason. It is never counted as a pass.
 - If memory records no port forwarding, leave out the VPN port row, and give the reason.
 - If memory records a queue cleaner, leave out the Stalled torrents row, with the reason "covered by Helper jobs".
@@ -377,26 +387,26 @@ Do the stack fixes first, then the queue fixes, then the library fixes, then the
 
 Do these before all other fixes.
 
-**The standing stop rule.** Whenever any read, from Step 1 to Step 6, finds a Leak while qBittorrent runs, stop qBittorrent at once (`docker stop`) and open the `qbittorrent-stopped-by-audit` marker. The early write in Step 1 is this rule applied before Step 5. This rule is the only text that stops qBittorrent for a route fault.
+**The standing stop rule.** Whenever any read, from Step 1 to Step 6, finds a Leak while qBittorrent runs, stop qBittorrent at once (`docker stop`) and open the `qbittorrent-stopped-by-audit` marker. The early write in Step 1 is this rule applied before Step 5. This rule is the only text that stops qBittorrent for a Leak. Two other stops exist, and neither is a leak response: ladder step 1, which is a repair step, and step c of "Start qBittorrent safely", which undoes its own start.
 
-If the leak check gave cannot evaluate, hold the queue and seed torrent actions until the qBittorrent-side check passes. The VPN ladder still runs. Its start gate needs both checks to pass, so a missing read keeps qBittorrent stopped. Put the item first in the report.
+If the leak check gave cannot evaluate, hold the queue and seed torrent actions until the qBittorrent-side check passes. Put the item first in the report. The hold does not stop qBittorrent, and it does not block the VPN ladder.
 
-These fixes use two checks. Each check does its own fresh reads:
+These fixes use two checks. Each check does its own fresh reads, as "Reading an IP" in Step 1 says:
 
-- **The Gluetun-side check:** `tunnel_up` is true, and a fresh `exit_ip` read inside Gluetun is present and different from `wan_ip` in each IP family that the host has, as Safe requires. It can run while qBittorrent is stopped.
-- **The qBittorrent-side check:** a fresh `NetworkMode` read and a fresh exit IP read inside qBittorrent show that the route of qBittorrent is Safe, in each IP family that the host has.
+- **The Gluetun-side check:** `tunnel_up` is true, and fresh reads inside Gluetun meet Safe in each IP family that counts. The `NetworkMode` part of Safe does not apply. If `tunnel_up` is false, the check is a fault, even when a read is unknown. It can run while qBittorrent is stopped.
+- **The qBittorrent-side check:** a fresh `NetworkMode` read and fresh reads inside qBittorrent, in each IP family that counts, show that the route of qBittorrent is Safe.
 
-Both checks obey the IP rule in Step 1.
+Each check passes on Safe and is cannot evaluate on Unproven. Any other result is a fault. A check fails only on a fault. Cannot evaluate is never a pass and never a fail. It never starts qBittorrent. It never starts the VPN ladder, ladder steps 2 to 4, or the probe. It stops qBittorrent only in step c of "Start qBittorrent safely". Both checks obey the IP rule in Step 1.
 
 - **Start qBittorrent safely.** This procedure is the only text that can start, restart, or recreate qBittorrent. Each start path calls it, and no other text repeats its steps. It starts only a stopped qBittorrent. It has exactly three outcomes, and every caller handles all three: "started", "stopped again", and "not started".
   - **a.** Run it only when the Gluetun-side check passed in this run, and an open `qbittorrent-stopped-by-audit` marker exists. With no open marker, qBittorrent was stopped outside the audit: never start it. The outcome is "not started".
   - **b.** Read the `NetworkMode` of qBittorrent and the current Gluetun ID, both with `docker inspect --format`. If `NetworkMode` is `container:<current Gluetun ID>`, start qBittorrent with `docker start`. If not, recreate it stopped: `docker compose -p <project> -f <files> up --no-start --no-deps --pull never <qbittorrent service>`. If compose cannot recreate it stopped, do not recreate it: keep qBittorrent stopped, keep the marker open, put it under "Needs your decision" as a compose routing fault, and end the procedure. The outcome is "not started". Then read `NetworkMode` again. If it is now `container:<current Gluetun ID>`, start qBittorrent with `docker start`. If it is still not, keep qBittorrent stopped, keep the marker open, put it under "Needs your decision" as a compose routing fault, and end the procedure. The outcome is "not started".
-  - **c.** Do the qBittorrent-side check. If it fails, stop qBittorrent (`docker stop`) to undo this start, keep the marker open, and report it. The outcome is "stopped again".
+  - **c.** Do the qBittorrent-side check. If it does not pass (a fault or cannot evaluate), stop qBittorrent (`docker stop`) to undo this start, keep the marker open, and report the result. The outcome is "stopped again".
   - **d.** If the qBittorrent-side check passes, keep qBittorrent running, and write the start time into the marker. The outcome is "started". Then read `current_network_interface`. If it is wrong, do not stop qBittorrent. Put it under "Needs your decision" as a qBittorrent setting.
 - **Leak.** If qBittorrent ran, the standing stop rule stopped it and opened the `qbittorrent-stopped-by-audit` marker. The VPN leak fault starts the VPN ladder. qBittorrent starts again only through "Start qBittorrent safely", from ladder step 6, and ladder step 7 handles its outcome.
 - **qBittorrent stopped by an earlier audit.** This applies when a kept run folder has a `qbittorrent-stopped-by-audit` marker with no start time (an open marker). A marker that holds a start time no longer counts.
-  - If qBittorrent is stopped, do the Gluetun-side check. If it passes, run "Start qBittorrent safely". If it fails, use the VPN ladder. After "started", nothing more is needed. After "stopped again" or "not started", qBittorrent stays stopped and the marker stays open: report the outcome.
-  - If qBittorrent runs, do the qBittorrent-side check. If it passes, write the start time into the marker, with the note "started outside the audit". If it fails, the standing stop rule applies, and the VPN ladder runs.
+  - If qBittorrent is stopped, do the Gluetun-side check. If it passes, run "Start qBittorrent safely". If it fails, use the VPN ladder. After "started", nothing more is needed. After "stopped again" or "not started", qBittorrent stays stopped and the marker stays open: report the outcome. If it is cannot evaluate, qBittorrent stays stopped and the marker stays open: report it.
+  - If qBittorrent runs, do the qBittorrent-side check. If it passes, write the start time into the marker, with the note "started outside the audit". If it fails, the standing stop rule applies, and the VPN ladder runs. If it is cannot evaluate, leave qBittorrent running and the marker open, and report it.
 - **Interface only.** If qBittorrent runs with no open marker, the Gluetun-side check and the qBittorrent-side check pass, and the only false condition of the VPN tunnel row is `current_network_interface`, do not use the VPN ladder, and do not stop qBittorrent. Put it under "Needs your decision" as a qBittorrent setting.
 - **VPN ladder.** Use it when the VPN leak row is a fault, the VPN tunnel row is a fault (except "Interface only"), or Gluetun is stopped. Steps 2 to 4 run only while the Gluetun-side check still fails. Once the ladder starts, steps 5 to 7 always run, in order, unless step 2 ends the ladder:
   1. Before the first step, if qBittorrent runs, stop qBittorrent (`docker stop`), and write the `qbittorrent-stopped-by-audit` marker. This stop is a repair step, not a leak response. If qBittorrent is already stopped, write no new marker. If it is already stopped and no open marker exists, the ladder repairs Gluetun but never starts qBittorrent: skip step 6, and report that qBittorrent was stopped before the audit.
@@ -405,9 +415,9 @@ Both checks obey the IP rule in Step 1.
   4. Restart Gluetun (`docker restart`).
   5. Do the Gluetun-side check.
   6. Only if step 5 passed, reattach qBittorrent: run "Start qBittorrent safely".
-  7. Judge the result. The ladder fails only when step 5 fails, or when the procedure ends "stopped again". It never fails on `current_network_interface` alone. After "started", qBittorrent runs Safe. After "not started", qBittorrent stays stopped and the marker stays open: report the reason that the procedure gave. If the ladder fails, qBittorrent stays stopped, or step c of "Start qBittorrent safely" stopped it again (`docker stop`), and the marker stays open: report it.
+  7. Judge the result. The ladder fails only when step 5 fails, or when the procedure ends "stopped again". It never fails on `current_network_interface` alone. If step 5 is cannot evaluate, the ladder does not fail, and step 6 does not run: qBittorrent stays stopped, the marker stays open, and the report names the unknown IP family. After "started", qBittorrent runs Safe. After "not started", qBittorrent stays stopped and the marker stays open: report the reason that the procedure gave. If the ladder fails, qBittorrent stays stopped, or step c of "Start qBittorrent safely" stopped it again (`docker stop`), and the marker stays open: report it.
 - **Port or encryption-preset probe.** This is the only compose or `.env` edit of this skill. Do it only when all of these are true:
-  - The VPN ladder ran steps 2 to 4 in this run, and the Gluetun-side check in step 5 still failed. Never probe when the ladder ended at step 2 or failed only at the qBittorrent-side check.
+  - The VPN ladder ran steps 2 to 4 in this run, and the Gluetun-side check in step 5 was still a fault. Cannot evaluate never starts the probe. Never probe when the ladder ended at step 2 or failed only at the qBittorrent-side check.
   - Memory or the vault lists candidate values for the key. Try at most 2 candidates in a run. If no candidates are listed, report it, and make no probe.
   - The candidate stays inside the same provider. A candidate never changes the region.
   - The key is the port key or the preset key that memory records. Its name does not match `PASS`, `SECRET`, `TOKEN`, `KEY`, `AUTH`, or `CREDENTIAL`, in any case.
@@ -420,7 +430,7 @@ Both checks obey the IP rule in Step 1.
   4. Apply it with `docker compose -p <project> -f <files> up -d --no-deps --pull never <gluetun service>`.
   5. Read that one key back from the running Gluetun container by its name. The Gluetun-side check counts only after the new value shows.
   6. Do the Gluetun-side check. If the Gluetun-side check passes, the candidate succeeded: keep it, try no more candidates, and do not write the original value back. Then, because the check passed, reattach qBittorrent: run "Start qBittorrent safely". Report its outcome ("started", "stopped again", or "not started") separately, as ladder step 7 does.
-  7. If the Gluetun-side check fails, the candidate fails, and qBittorrent stays stopped, because the procedure runs only after a pass. Try the next listed candidate with steps 2 to 7. Write the original value back only when every candidate failed the Gluetun-side check. Then recreate Gluetun the same way, keep the marker open, and report it.
+  7. If the Gluetun-side check fails, the candidate fails, and qBittorrent stays stopped, because the procedure runs only after a pass. Try the next listed candidate with steps 2 to 7. Write the original value back only when every candidate failed the Gluetun-side check. Then recreate Gluetun the same way, keep the marker open, and report it. If the Gluetun-side check is cannot evaluate, stop the probe: keep the candidate, try no more candidates, keep qBittorrent stopped and the marker open, and put the key under "Needs your decision" with the original value that step 8 recorded.
   8. Record the original value in the run folder before step 2 writes the edit. Record it in the report and in memory at the end.
 - **Port mismatch.** Do this only after the Gluetun-side check and the qBittorrent-side check pass. If memory records a port-forward mechanism, report its failure first. Write `listen_port` through the qBittorrent API (`/api/v2/app/setPreferences`) only when no mechanism exists, or when it failed. Record the old value. Read `connection_status` again after the write. If memory records no mechanism, add one "Left as is" line that recommends the port-forward up-command of Gluetun. Do not repeat it as a decision item in each run.
 - **Seed lifecycle.** Remove each imported, complete torrent that is past its effective limit under these seed-limit rules (`seed-expired`):
@@ -572,7 +582,7 @@ If they apply, these lines come first, in this order:
 1. qBittorrent is still stopped by the audit, and why. If the container has a restart policy, say that a `docker stop` lasts only until Docker or the host restarts.
 2. The leak check gave cannot evaluate, and why.
 
-For `wan_ip` and `exit_ip`, the report gives only "equal" or "different". It never prints either IP.
+For `wan_ip` and each exit IP, the report gives only the family result, under the IP rule in Step 1. It never prints an IP or a part of one.
 
 Then give the result in one sentence. Then give four short lists:
 
