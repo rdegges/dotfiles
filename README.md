@@ -54,6 +54,21 @@ wins. As a result, a migrated config that sets `Hostname` or `Port` for
 `github.com` or under `Host *` quietly cancels port 443.
 
 
+## Tests
+
+From the repository root, run the suite in Docker.
+
+```sh
+docker run --rm --pull=always -v "$PWD:/src:ro" -w /src node:latest bash /src/tests/run-in-docker.sh
+```
+
+The driver installs its tools inside the container and tests a writable copy of the source.
+A pass means every test file ran and every required case passed.
+The legacy matrix checks managed paths, LaunchAgent labels, nonempty hooks, and Git settings with the Darwin override.
+The report counts TODO cases separately and names the two private inventory checks that need owner-supplied files.
+Actual launchd behavior still needs a Mac.
+
+
 ## Scheduled jobs (launchd)
 
 On macOS, per-user launchd agents run the scheduled jobs. Each job has one
