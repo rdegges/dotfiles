@@ -1,6 +1,6 @@
 ---
 name: audit-media
-description: "Audit the home media library and its downloads, and fix what is wrong with few questions: stuck, fake, or wrong downloads in Sonarr, Radarr, qBittorrent, and SABnzbd, and library files that do not work well in Infuse, Jellyfin, or Seerr (file and folder names, audio and subtitle languages, default-track flags, subtitle files, metadata matches, Seerr sync, Bazarr gaps). It fixes each fault that has one clear answer and asks only for the decisions that belong to the user. Use when the user runs /audit-media, says they downloaded new media, or asks to make sure that the library works in Jellyfin, Infuse, or Seerr. Also cleans up series folders and matches, and finds leftovers of deleted media. Args: none (new media since the last audit), 'all' (whole library), 'series', 'leftovers', or a title or path."
+description: "Audit the home media library, its downloads, and the stack health, and fix what is wrong with few questions: stuck, fake, or wrong downloads in Sonarr, Radarr, qBittorrent, and SABnzbd, library files that do not work well in Infuse, Jellyfin, or Seerr (file and folder names, audio and subtitle languages, default-track flags, subtitle files, metadata matches, Seerr sync, Bazarr gaps), and the stack itself (the Gluetun VPN tunnel, torrent seeding and cleanup, usenet-first settings, and indexer and provider health in Prowlarr, SABnzbd, and Bazarr). It fixes each fault that has one clear answer and asks only for the decisions that belong to the user. Use when the user runs /audit-media, says they downloaded new media, or asks to make sure that the library works in Jellyfin, Infuse, or Seerr. Also cleans up series folders and matches, and finds leftovers of deleted media. Args: none (new media since the last audit), 'all' (whole library), 'series', 'leftovers', or a title or path."
 ---
 
 # Audit media
@@ -19,8 +19,11 @@ It asks the user only about the "Hard limits" items and the items that fail a co
 | Radarr | Movie downloads | Original language, renames, queue. |
 | Prowlarr | Indexers | Find the indexer that served a fake release. |
 | Bazarr | Subtitles | Search for missing subtitles. |
-| qBittorrent | Download client | Torrent states. Remove fake torrents and their files (through the Sonarr or Radarr queue). |
+| qBittorrent | Download client | Torrent states, the network interface, the listen port, and the seed limits. Remove fake torrents and their files (through the Sonarr or Radarr queue). Remove a torrent past its seed limit through the Sonarr or Radarr queue, or, with no queue row, through `torrents/delete` with `deleteFiles=true`. |
 | SABnzbd | Usenet download client | Job states in the queue and history, and the health of the usenet servers. Fake jobs are removed through the Sonarr or Radarr queue. |
+| Gluetun | VPN tunnel for qBittorrent | The leak check, the tunnel state, and the forwarded port. The VPN fixes in "Stack fixes" can restart it and refresh its server list. |
+| Cleanuparr | Queue cleaner | Its last cycle shows if stalled and finished torrents leave on time. |
+| Muxarr | Remux-on-import tool | Its language allow-list, and its webhook in Sonarr and Radarr. |
 
 The host, the paths, the URLs, and the API keys are not in this skill. Step 1 finds them.
 This skill is public. Never write a host name, an address, a key, an account name, a provider name, a release-group name, or a library title into it. Facts about the setup go to memory and to the notes vault.
@@ -37,6 +40,10 @@ This skill is public. Never write a host name, an address, a key, an account nam
    - English audio for a title in a different language is wanted. It is a grab-time preference only. It never replaces a file that has the required audio and subtitles, and the skill never gives up a required track to get it.
    - **Wrong language** means: a file or release has no audio track in the original language, under the evidence rules in the track policy.
 3. **No clutter.** See "Undo data" in Step 5.
+4. **VPN.** All torrent traffic goes through the Gluetun tunnel. If the tunnel is down, no torrent traffic flows.
+5. **Usenet first.** Sonarr and Radarr try usenet first. A torrent release waits for the torrent delay.
+6. **Seed, then remove.** A complete torrent seeds until its seed limit. Then it leaves qBittorrent with its download data.
+7. **Indexers and providers work.** An expired account or a rejected login goes to the user first.
 
 A recorded preference in memory or the notes wins over this text.
 
@@ -74,14 +81,17 @@ Act with no question when all three of these conditions are true:
 | `remux-temp` | Temp file left by a failed remux, deleted in the same run | "Library fixes": MP4 that needs a flag or tag change |
 | `failed-replacement` | A failed better-release replacement, deleted through Sonarr or Radarr into the recycle bin | "Library fixes": No audio in the original language |
 | `housekeeping` | Dated helper copies, and run folders past the newest 5 | "Housekeeping" |
+| `seed-expired` | Imported, complete torrent and its download data, more than 1 day past its seed limit, after the library file is confirmed | "Stack fixes": Seed lifecycle |
 
 These deletes are allowed because the owner approved each one by name. Any other delete goes under "Needs your decision".
+
+One undo is not on this list, because it deletes no user data: "Webhook restore" in "Stack fixes" can delete the notification that this run created, when its test fails.
 
 Step 5 lists the fix classes. Apply the three conditions to a fault that Step 5 does not list.
 
 ### Hard limits
 
-Do these only after the user answers, and put each one under "Needs your decision" with the fix that you recommend. There are only two exceptions: the two delete cases in "The only copy", and the API-key copy in "Money and credentials". The skill does those without asking, under the conditions in the bullet. An account credential is a user name, password, or token that signs in to an account; an API key here is a key that a stack app made for its own API.
+Do these only after the user answers, and put each one under "Needs your decision" with the fix that you recommend. There are only these exceptions: the two delete cases in "The only copy", the API-key copy in "Money and credentials", the restarts and starts that "Restart any container" lists, and the one compose edit in "Outside the stack, and host-level changes". The skill does those without asking, under the conditions in the bullet. An account credential is a user name, password, or token that signs in to an account; an API key here is a key that a stack app made for its own API.
 
 - **The only copy.** Delete a library video only in one of these cases:
   - (a) `replaced`: a replacement for the same item is imported and passed Step 6.
@@ -104,8 +114,14 @@ Do these only after the user answers, and put each one under "Needs your decisio
 - **Policy and taste.** Quality profiles and scores. A new or changed custom format or release profile. An indexer or a subtitle provider that you add or remove. A Jellyfin plugin or library setting. A re-encode. A series that moves between libraries, or a change of its series type.
 - **Remove or unmonitor a series or movie** in Sonarr or Radarr. Never offer to remove an item that never had a file. After the user approves, make sure that Seerr no longer shows it as "available".
 - **Turn on monitoring** for an item.
-- **Restart any container.** Never restart Jellyfin while a session is active.
-- **Outside the stack, and host-level changes.** Host-level means the OS, the NAS task scheduler, sysctl, packages, and the Docker engine. Any other change in a compose file is also a decision for the user.
+- **VPN provider, region, and kill switch.** A change of VPN provider. Any change that turns off the firewall or the kill switch of Gluetun. A change of VPN region.
+- **Restart any container.** Also start no stopped container. Never restart Jellyfin while a session is active. The exceptions are all in "Stack fixes", and this is the full list:
+  - The Gluetun restart in the VPN ladder, and the Gluetun recreate in the port or preset probe.
+  - The qBittorrent reattach in the VPN ladder.
+  - One starvation restart of each app in a run, through the app's own API.
+  - The start of a qBittorrent that has the `qbittorrent-stopped-by-audit` marker, after the leak check passes.
+  - The start of Gluetun inside the VPN ladder, only when its `ExitCode` is not 0, 137, or 143.
+- **Outside the stack, and host-level changes.** Host-level means the OS, the NAS task scheduler, sysctl, packages, and the Docker engine. Image updates belong to update-homelab: this skill pulls no image and changes no image tag. Its only compose edit is the VPN port or preset under "Stack fixes". Any other change in a compose file is also a decision for the user. Each container recreate in this skill uses `--no-deps --pull never <service>`. Record each compose or `.env` edit in memory, so that the next update-homelab baseline knows about it.
 - **A fix that failed two times** in one run. For wrong-language removals, the count runs across the 5 kept run folders.
 
 ## Scope
@@ -116,7 +132,7 @@ Do these only after the user answers, and put each one under "Needs your decisio
 - `series`: audit the layout and matches of every series, even when no file changed. See "Series layout" in Step 4.
 - `leftovers`: look for media that was deleted but not fully cleaned up. See "Leftovers from deleted media" in Step 4.
 
-A full `all` run includes the `series` and `leftovers` checks.
+A full `all` run includes the `series` and `leftovers` checks. Each scope includes the stack health checks.
 
 ## Step 1: Find the setup
 
@@ -131,10 +147,33 @@ A full `all` run includes the `series` and `leftovers` checks.
    - The recorded preferences: languages, the known-bad release groups, the default quality profile for added folders, the series that need manual episode matching, and each standing answer.
    - The queue cleaner and the remux-on-import tool, if memory records them, and the language allow-list of the remux tool.
    - The open items of the last audit.
+   - The VPN route: that qBittorrent routes through the network namespace of Gluetun, the tunnel interface, the IP-echo service, and if the host has IPv6.
+   - The Compose project, files, and service names of Gluetun and qBittorrent, and the server-list refresh command of Gluetun.
+   - The port key and the preset key, and the candidate values that memory or the vault lists for each key. The port forwarding: if it is used, and its up-command, if one exists. Never record or print the VPN login.
+   - The seed limits and the stalled-torrent age limit.
+   - The usenet-first values that the user chose.
+   - The webhook config of the remux-on-import tool. The recorded config holds no key and no secret URL.
+   - The interval of each helper job: the queue cleaner and the scheduled search job.
+   - The free-space pause limit of SABnzbd, and the restart count of each container at the last audit.
 2. If a fact is not on record, look for it on the host with read-only commands. If you cannot find it, ask the user one question that covers all the missing facts. Do not guess a host, a credential, or a path.
 3. When the audit is complete, record new facts in memory and in the vault runbook, never in this skill.
 
-Use read-only commands until Step 5. SABnzbd API writes are GET calls; a GET is not read-only by itself. Run `ffprobe` from inside the Jellyfin container (`/usr/lib/jellyfin-ffmpeg/ffprobe`). Do not pull a Jellyfin image to get the tool. Read the API keys at run time. Pipe text samples. Write no file before Step 5.
+Use read-only commands until Step 5. The one early write below is the only exception. SABnzbd API writes are GET calls; a GET is not read-only by itself. Run `ffprobe` from inside the Jellyfin container (`/usr/lib/jellyfin-ffmpeg/ffprobe`). Do not pull a Jellyfin image to get the tool. Read the API keys at run time. Pipe text samples. Write no file before Step 5, except the marker of the one early write.
+
+**The leak check.** Do it as soon as you know how to reach the host, before every other read on the host:
+
+- Read the `NetworkMode` of qBittorrent and the ID of the current Gluetun container with `docker inspect`.
+- Read `wan_ip`: the public IP of the host, from the recorded IP-echo service, outside the tunnel.
+- Read `exit_ip` only when `NetworkMode` is `container:<current Gluetun ID>`. It is the public IP that the same service gives inside Gluetun (`docker exec`). If the service gives no answer there, `exit_ip` is absent.
+- Read IPv4, and IPv6 too when the host has IPv6.
+
+**The one early write.** If one of the triggers below is true, stop the qBittorrent container at once (`docker stop`). Then write the marker `qbittorrent-stopped-by-audit` to the run folder, with the time and the trigger. This is the only write before Step 5. Start qBittorrent again only in Step 5, after the VPN checks pass. The triggers:
+- `exit_ip` equals `wan_ip` in either IP family.
+- `NetworkMode` is `host`, `bridge`, `default`, a named network, or `container:<ID>` of a running container that is not the current Gluetun. This trigger applies only when memory records that qBittorrent routes through the network namespace of Gluetun. If that is not on record, it is a missing fact for the Step 1 question.
+
+If `NetworkMode` is `container:<ID>` of a container that no longer exists, qBittorrent is offline. That is not a leak, and the result is cannot evaluate. Do not stop qBittorrent. Step 5 reattaches it.
+
+If the leak check cannot be evaluated, do not stop qBittorrent. Hold every torrent action, and put the item first in the report.
 
 ## Step 2: List the files to audit
 
@@ -169,8 +208,21 @@ Use read-only commands until Step 5. SABnzbd API writes are GET calls; a GET is 
     - The files in the SABnzbd download folders from Step 1, with sizes.
 12. Read the resumable items of each Jellyfin user in every library: `/Items` with `userId`, `Filters=IsResumable`, `Recursive=true`, and `Fields=Path`. Also read the active sessions (`/Sessions`).
 13. Read the Sonarr and Radarr `recycleBin` setting.
-14. Read the Prowlarr indexer status, only to find out if an indexer is at its query cap before a release search.
+14. Read the Prowlarr indexer status. Use it to find out if an indexer is at its query cap before a release search, and for the Indexers row of "Stack health".
 15. For suspect files only, take the three decode samples of "The only copy" in "Hard limits".
+16. Read the remaining VPN values inside Gluetun: `tunnel_up` (the tunnel interface exists and is up) and `forwarded_port` (the port that Gluetun forwarded, when port forwarding is used). Read the last 200 lines of the Gluetun log. Print only the lines that match error, warning, retry, or port-forward patterns, and never the settings block. From `docker inspect`, print only the values that this step names. The compose file, the `.env` file, and a full `docker inspect` hold the VPN login.
+17. Read the qBittorrent preferences `current_network_interface`, `listen_port`, `max_seeding_time`, and `max_ratio`. Read the `seeding_time`, `ratio`, `seeding_time_limit`, and `ratio_limit` of each torrent.
+18. Read from Sonarr and Radarr:
+    - The health list.
+    - The delay profiles: `preferredProtocol`, `torrentDelay`, `bypassIfHighestQuality`, `bypassIfAboveCustomFormatScore`, and the tags of each profile.
+    - The download clients (`enable`), the indexers (`protocol` and `priority`), and `autoRedownloadFailed`.
+    - The commands, with their start times.
+    - The `downloadFailed` history events.
+    - The notification connections. Print only the name and the kind of each one, and if it points at the remux-on-import tool. Never print the URL or the fields.
+    - The count of monitored, released items with no file: the total count of `wanted/missing`, and no item list.
+19. Read the Prowlarr failed queries, with their causes from the Prowlarr log.
+20. Read the Bazarr health list.
+21. Read the state, `ExitCode`, and `RestartCount` of each stack container, the free space of each media volume, and the logs of the helper jobs, with the time of their last cycle.
 
 ## Step 4: Find the faults
 
@@ -242,6 +294,47 @@ Deleted media can leave data in six places. Examine each one:
 
 Give the size of each leftover, and the total disk space that the cleanup can make free.
 
+### Stack health
+
+Do each check in the table. Each check gives one result: pass, fault, or cannot evaluate. Each Pass cell says what a pass proves.
+
+| Check | Pass | Fault | Cannot evaluate |
+|---|---|---|---|
+| VPN leak | `exit_ip` is different from `wan_ip` in each IP family that the host has. An absent `exit_ip` (no exit at all) is not a leak. Proves: at read time, no torrent traffic leaves through the home IP. Does not prove: that no leak occurred before, that DNS does not leak, or that the kill switch holds when the tunnel drops. | A trigger of "The one early write" in Step 1 is true. The early write already stopped qBittorrent. | `wan_ip` or `exit_ip` cannot be read, the route through Gluetun is not on record, or `NetworkMode` points at a container that no longer exists. |
+| VPN tunnel | `tunnel_up` is true, the `NetworkMode` of qBittorrent is `container:<current Gluetun ID>`, `current_network_interface` is the tunnel interface, and `exit_ip` is present. Proves: at read time, the tunnel is up and qBittorrent is bound to it. Docker "healthy" proves nothing. | One of these conditions is false. If the VPN ladder in "Stack fixes" fails, and the ladder shows the same failure in the Gluetun log for each server tried, recommend a region change under "Needs your decision". | A value cannot be read. |
+| VPN port | `forwarded_port` equals `listen_port`, and `connection_status` is `connected`. Proves: at read time, qBittorrent listens on the forwarded port, and peers can connect to it. | The ports are different, or `connection_status` is `firewalled` or `disconnected`. | `forwarded_port` or `listen_port` cannot be read, or qBittorrent is stopped. |
+| Seed lifecycle | A seed limit is set (time, ratio, or both), and no imported, complete torrent is more than 1 day past its effective limit. The effective limit is the limit of the torrent (`seeding_time_limit`, `ratio_limit`), else the global one (`max_seeding_time`, `max_ratio`). Proves: at read time, torrents leave qBittorrent after their seed limit. | An imported, complete torrent is more than 1 day past its effective limit (by `seeding_time` or `ratio`). If no seed limit is set, report it as a decision for the user. | A read fails, or qBittorrent is stopped. |
+| Stalled torrents | No torrent has zero seeds (`num_complete` is 0) and a `last_activity` older than the recorded age limit. Proves: at read time, no dead torrent holds a download slot past the limit. | A torrent has zero seeds and no activity for longer than the recorded age limit. "Stalled" in "Queue fixes" removes it. If no age limit is on record, report the torrent. | A read fails, or qBittorrent is stopped. |
+| Usenet first | In the untagged default delay profile, `preferredProtocol` is usenet and `torrentDelay` is more than 0. The usenet indexers have a better `priority` (a lower number) than the torrent indexers. Both download clients are on (`enable`). `autoRedownloadFailed` is on. The row prints `bypassIfHighestQuality` and the custom-format-score bypass (`bypassIfAboveCustomFormatScore`). Proves: a release that usenet and torrents both have waits for usenet for the torrent delay. Does not prove: that a release that meets a bypass condition waits for usenet. | A value is different from the recorded value, or, with no recorded value, from the Pass values. | A read fails. |
+| Usenet servers | No active server (`serveractive`) has a `servererror`, and no warning `text` names a server. Proves: at read time, SABnzbd can connect and sign in to each active server. | A server has an error, or a warning names a server. Classify it under "Classify a service failure". | The status read fails. |
+| Indexers | Each indexer failure in the Prowlarr status, the Prowlarr failed queries, and the Sonarr and Radarr health lists classifies as Limit, with its reset time. No failure at all is a pass too. Proves: at read time, each indexer takes queries, or waits only for a known reset. | A failure classifies as Outage, Account, Local, or Unknown. | A read fails. |
+| Subtitle providers | Each Bazarr provider failure, in the provider state or the Bazarr health list, classifies as Limit, with its reset time. No failure at all is a pass too. Proves: at read time, each provider takes searches, or waits only for a known reset. | A failure classifies as Outage, Account, Local, or Unknown. | A read fails. |
+| Searches and imports | No search command in Sonarr or Radarr runs for more than 2 h while the command that refreshes the monitored downloads waits. Proves: at read time, searches do not block the import of finished downloads. | Search commands hold the command slots for more than 2 h, and the refresh command waits (starvation). | The commands cannot be read. |
+| Helper jobs | The queue cleaner and the scheduled search job each ran within 2 times their recorded interval. The webhook of the remux-on-import tool is in Sonarr and in Radarr. Proves: at read time, the helpers run on time and the webhook exists. | A helper did not run within 2 times its interval, or the webhook is missing. If no scheduled search job is on record, or it failed its last cycle, the item goes under "Needs your decision". | A log cannot be read, or no interval is on record for a helper. |
+| Disk and containers | Each stack container runs, and its `RestartCount` did not grow since the count that the last audit recorded. Free space on each media volume is more than the SABnzbd pause limit that memory records, and more than 10% of the volume. Proves: at read time, no container is down or in a restart loop, and downloads have space. | A container is stopped or restarts in a loop, or free space is less than one of the limits. | A read fails, or memory records no pause limit or restart counts. |
+
+Rules for the table:
+
+- Each row judges an outcome. Only the Helper jobs row judges if a helper ran.
+- If a row matches both Pass and Fault, the result is fault.
+- Cannot evaluate is reported, with the reason. It is never counted as a pass.
+- If memory records no port forwarding, leave out the VPN port row, and give the reason.
+- If memory records a queue cleaner, leave out the Stalled torrents row, with the reason "covered by Helper jobs".
+- After the early write, each row that reads qBittorrent (VPN tunnel, VPN port, Seed lifecycle, Stalled torrents) is cannot evaluate. Step 6 checks these rows again when qBittorrent runs again. Cannot evaluate stays only if qBittorrent does not come back.
+- A Usenet first fault is a fault in "Stack health", and it goes under "Needs your decision" with the recommended value, unless memory records the target value. List the tagged delay profiles as information only. They are the policy of single series.
+
+### Classify a service failure
+
+Use this evidence to put each failure of an indexer, a subtitle provider, or a usenet server in one class:
+
+- **Limit:** the message of the app says that a query or grab limit was reached, or that a provider is throttled, with a reset time. This is no fault. Give the time that the limit resets.
+- **Account:** the message names a login, an API key, an account, or a subscription, or the HTTP status is 401. It goes first in "Needs your decision".
+- **Outage:** timeouts, 5xx errors, DNS errors, or a bare 403 on one service while the others work. Test it again in Step 6. If the last audit also saw it, give the count of days. If it persists across 2 audits, put it under "Needs your decision". A service that fails behind a proxy outside the stack is an Outage too. Report it, and restart nothing.
+- **Local:** every service fails at once. Report it only.
+- **Unknown:** any other failure. It is a fault. Report it with the exact error.
+
+Before you print an error text, remove its query strings and each `apikey=` value. Prowlarr errors carry indexer URLs that hold keys.
+
 ### The track policy
 
 Use this policy to find the correct default tracks. If the user has a recorded language preference, that preference wins.
@@ -269,7 +362,58 @@ Settle an uncertain track with evidence:
 
 ## Step 5: Fix the faults
 
-Do the queue fixes first, then the library fixes, then the housekeeping. A tag in backticks, like `replaced`, names the delete in "The deletes this skill can do".
+Do the stack fixes first, then the queue fixes, then the library fixes, then the housekeeping. A tag in backticks, like `replaced`, names the delete in "The deletes this skill can do".
+
+### Stack fixes
+
+Do these before all other fixes. If the leak check gave cannot evaluate, hold every torrent action in Step 5, and put the item first in the report.
+
+- **Leak.** The early write already stopped qBittorrent. Keep it stopped while the VPN ladder runs. Start it only after the tunnel check and the leak check pass. Then write the start time into the `qbittorrent-stopped-by-audit` marker. A marker that holds a start time no longer counts.
+- **qBittorrent stopped by an earlier audit.** If a kept run folder has a `qbittorrent-stopped-by-audit` marker with no start time, and qBittorrent is stopped, do the tunnel check and the leak check. Start qBittorrent (`docker start`) only after both pass. Then write the start time into the marker.
+- **VPN ladder.** Use it when the VPN tunnel row is a fault, or Gluetun is stopped. Do each step only while the check still fails:
+  1. Before the first step, stop qBittorrent (`docker stop`), and write the `qbittorrent-stopped-by-audit` marker.
+  2. If Gluetun is stopped, read its `ExitCode`. If the code is not 0, 137, or 143, Gluetun crashed: start it (`docker start`). A `docker stop` exits with 0 or 143, and 137 can also mean an out-of-memory kill. For these three codes, do not start Gluetun. Put it under "Needs your decision".
+  3. Refresh the server list with the updater inside the running Gluetun container (`docker exec`). Never `docker run` an image. If memory records no refresh command, skip this step, and record cannot evaluate for it.
+  4. Restart Gluetun (`docker restart`).
+  5. Check the tunnel and `exit_ip` inside Gluetun.
+  6. Reattach qBittorrent. If Gluetun kept its container ID, use `docker restart` on qBittorrent. If the ID changed, use `docker compose -p <project> -f <files> up -d --no-deps --pull never <qbittorrent service>`.
+  7. Do the leak check from the side of qBittorrent: read the exit IP inside qBittorrent, and compare it with `wan_ip`.
+
+  If `NetworkMode` points at a container that no longer exists, do steps 5 to 7 only. If the ladder fails, leave qBittorrent stopped, and report it.
+- **Port or encryption-preset probe.** This is the only compose or `.env` edit of this skill. Do it only when all of these are true:
+  - The full VPN ladder failed with the current value in this run.
+  - Memory or the vault lists candidate values for the key. Try at most 2 candidates in a run. If no candidates are listed, report it, and make no probe.
+  - The candidate stays inside the same provider. A candidate never changes the region.
+  - The key is the port key or the preset key that memory records. Its name does not match `PASS`, `SECRET`, `TOKEN`, `KEY`, `AUTH`, or `CREDENTIAL`, in any case.
+  - The key matches exactly one line in the file. Count with `grep -c`: it prints only the count, never the line.
+
+  Then do these steps in this order:
+  1. Keep qBittorrent stopped.
+  2. Change only the value on that one line. Never read out or print the credentials. Make no copy of the file.
+  3. Make sure that the match count is still 1, and that the line count of the file did not change.
+  4. Apply it with `docker compose -p <project> -f <files> up -d --no-deps --pull never <gluetun service>`.
+  5. Read that one key back from the running Gluetun container by its name. The tunnel check counts only after the new value shows.
+  6. Check the tunnel and `exit_ip` inside Gluetun. Then reattach qBittorrent and do the leak check, as in the VPN ladder.
+  7. If a check fails, write the old value back the same way, and recreate Gluetun the same way. Leave qBittorrent stopped, and report it.
+  8. Record the old value in the run folder, in the report, and in memory.
+- **Port mismatch.** Do this only after the tunnel checks in this step pass. If memory records a port-forward mechanism, report its failure first. Write `listen_port` through the qBittorrent API (`/api/v2/app/setPreferences`) only when no mechanism exists, or when it failed. Record the old value. Read `connection_status` again after the write. If memory records no mechanism, add one "Left as is" line that recommends the port-forward up-command of Gluetun. Do not repeat it as a decision item in each run.
+- **Seed lifecycle.** Remove each imported, complete torrent that is more than 1 day past its effective limit (`seed-expired`). First make sure that the library file is safe:
+  - The import record names the download ID of the torrent.
+  - The library file exists at the imported path, outside the save path of the torrent.
+  - The size is the same. If the remux-on-import tool changed the file after the import, the ffprobe duration agrees within 1 s instead.
+
+  With a queue row, remove the torrent through the Sonarr or Radarr queue (`removeFromClient=true`, `blocklist=false`). With no queue row, use qBittorrent `torrents/delete` with `deleteFiles=true`. The report says "the cleanup failed" or "the cleanup does not cover this torrent". If no seed limit is set, report it as a decision for the user.
+- **Usenet first.** Check only the untagged default delay profile. If memory records the target value, write it back. Give the old and the new value in the report. If memory records no value, put the fault under "Needs your decision" with the recommended value. The answer of the user becomes the recorded value: record it in memory. The next run then fixes the drift with no question.
+- **Service failures.** Act on each class as "Classify a service failure" in Step 4 says.
+- **Starvation.** Restart each app at most one time in a run, through its own `system/restart` API, not through Docker. After the restart, queue again only item-scoped searches, with explicit episode or movie IDs. Queue them one at a time, each after the last one finishes. Never queue a backlog-wide missing or cutoff search again: the scheduled search job owns those. If starvation comes back in the same run, report it, and name the class of the indexers behind the slow searches.
+- **Webhook restore.** If the webhook of the remux-on-import tool is missing in Sonarr or Radarr, restore it only when all of these are true:
+  - Memory records its config.
+  - The recorded config holds no key and no secret URL.
+  - The container of the tool runs and answers.
+
+  Read the key live from the source app, under "Money and credentials". After the create, call the notification test endpoint of the app. If the test fails, delete the notification that this run created, and report it.
+- **Scheduled search job.** If no scheduled search job is on record, or it failed its last cycle, put it under "Needs your decision", with a recommendation to set one up. Give the count of monitored, released items with no file. Never start a missing-items search instead.
+- **Report only.** A failed helper job, a stopped container, a restart loop, or low disk: report it. Never rerun a failed helper job. Start no stopped container other than the two starts in "Restart any container".
 
 ### Queue fixes
 
@@ -277,20 +421,20 @@ All removals go through the Sonarr or Radarr queue, with `skipRedownload=true`. 
 
 "Remove and block" means `blocklist=true`, with `removeFromClient` set as follows. Apply the client-fault rule first. Use `removeFromClient=true` for usenet jobs, fakes (no video, an executable, or ads), and incomplete torrents. Use `removeFromClient=false` for every other complete torrent, so that it keeps seeding.
 
-If the recorded seed cleanup does not act on torrents that have no queue row, keep those torrents seeding anyway. Report them one time, with a count, as one policy item. Name the Prowlarr indexer.
+If the recorded seed cleanup does not act on torrents that have no queue row, keep those torrents seeding anyway. Report them one time, with a count, as one policy item. Name the Prowlarr indexer. "Seed lifecycle" in "Stack fixes" removes such a torrent only after its seed limit.
 
 - **Import blocked, identity proven.** All of these must be true: the title and year agree, the parse result and the preview agree on one episode for each file, ffprobe shows a real video of normal length, and the file has audio in the original language. For a block reason that questions the identity ("matched by ID", "unexpected considering"), the episode title or the air date in the file name must also agree, for every series. Then use Manual Import by download ID, with explicit IDs. Import only into episodes or movies that have no file. Set `importMode` explicitly: `copy` for torrents, `move` for usenet. With hardlinks on, the imported file has a link count of 2. The seeding guard then defers its edits until the torrent is gone.
 - **Import blocked, identity not proven.** If the parse API does not give one episode for the file, map the file by its title, air date, and absolute number against the episodes that have no file. If the mapping finds exactly one episode, and ffprobe shows a real video of normal length with audio in the original language, import the file into that episode with Manual Import, explicit IDs, and the `importMode` above. If the parse API and the mapping both fail, the identity is not proven. A file that maps to an episode that already has a file counts as not proven, unless the block reason is "not an upgrade" or "already imported". Otherwise, remove and block the item (`queue-removal`). Then start a search if the item has no file. If Step 4 counted more than 3 identity failures for a series, make no removals for that series, and put it under "Needs your decision". For a series that memory marks for manual matching, put the unmatched items under "Needs your decision", with no blocklist.
 - **Not wanted.** Remove the queue row, and the download data that nothing seeds (`not-wanted`). A complete torrent keeps seeding, as above.
 - **Wrong release, wrong language, fake.** Remove and block (`queue-removal`). Then start a search if the item has no file. Wrong language is as defined in "The target state". If the kept run folders show a wrong-language removal for the same item, put the second one under "Needs your decision".
 - **Bad release groups.** The known-bad list belongs to the user, and only the user adds a group to it. If one group failed two times in the run folders, for fake, executable, or not-the-title reasons, propose it under "Needs your decision" as an addition to the known-bad list. Cite the two run folders, and recommend a custom format. Wrong-language and identity failures never count toward this.
-- **Stalled.** Apply the client-fault rule. If the client is healthy, put the item under "Left as is".
+- **Stalled.** Apply the client-fault rule. If the client is healthy and the Stalled torrents row of "Stack health" is a fault for the torrent, remove and block it (`queue-removal`). Then start a search if the item has no file. If not, put the item under "Left as is".
 - **Failed SABnzbd job.** If the history shows no new grab or search for the item, start one search. Do this for monitored items only.
 - **No owner.** If the identity rule maps the download to an item with no file, use Manual Import. If not, apply the leftover rules in "Library fixes".
 
 ### The client-fault rule
 
-A stuck or stalled state does not prove that a release is dead. If `dht_nodes` is 0, `connection_status` is `disconnected`, or at least two stuck torrents share one tracker error, report the client fault and do not remove or blocklist these torrents while it holds. A usenet server connection or login error (a `servererror` in the server status, or a warning `text` that names a server), or a queue-level `paused` of true (a manual, scheduled, or disk-full pause), is a client fault too: report it, and do not remove or blocklist failed SABnzbd jobs while it holds. Marking a grab failed through `/history/failed` blocklists it and starts a re-search, so treat that as a removal.
+A stuck or stalled state does not prove that a release is dead. Fix the client through the stack fixes first. Then read its health again. If `dht_nodes` is 0, `connection_status` is `disconnected`, or at least two stuck torrents share one tracker error, report the client fault and do not remove or blocklist these torrents while it holds. A usenet server connection or login error (a `servererror` in the server status, or a warning `text` that names a server), or a queue-level `paused` of true (a manual, scheduled, or disk-full pause), is a client fault too: report it, and do not remove or blocklist failed SABnzbd jobs while it holds. Marking a grab failed through `/history/failed` blocklists it and starts a re-search, so treat that as a removal.
 
 ### Library fixes
 
@@ -363,6 +507,8 @@ A stuck or stalled state does not prove that a release is dead. If `dht_nodes` i
 | Replacement | Recycle-bin path, and the paths of both files |
 | Queue removal | Title, indexer, download ID, reason. Label it a **record**, not undo data. |
 | `rule-b` delete | Path, size, and the evidence. Label it a **record**, not undo data. |
+| `seed-expired` removal | Torrent, download ID, library path, and the reason. Label it a **record**, not undo data. |
+| Compose or `.env` edit | Key name and old value, never a credential. Also record it in memory. |
 | Standing answers | Each standing answer used |
 
 ## Step 6: Make sure that the fixes worked
@@ -381,22 +527,30 @@ A stuck or stalled state does not prove that a release is dead. If `dht_nodes` i
 8. After the Bazarr search is complete, list each file that still has no English subtitle. Put it under "Left as is", with what you tried.
 9. After a remux, check the streams, the flags, and the duration (within 1 s). Make sure that the MP4 is gone and that no temp file is left.
 10. After an "only copy" delete, make sure that (a) the replacement passed, or (b) a search started.
+11. After the stack fixes, do each Stack health check again that was a fault, and check again each setting that you changed. The leak check must pass before qBittorrent starts.
+12. After the early write, do the checks of the rows that read qBittorrent again when qBittorrent runs again. Cannot evaluate stays only if qBittorrent does not come back.
 
 Do not report a fix as done until this step passes. If a check fails, try one more time. If it fails again, report the item with both results.
 
 ## Step 7: Report
 
-Start with the result in one sentence. Then give three short lists:
+If they apply, these lines come first, in this order:
 
+1. qBittorrent is still stopped by the audit, and why.
+2. The leak check gave cannot evaluate, and why.
+
+Then give the result in one sentence. Then give four short lists:
+
+- **Stack health:** one line per check, with its result: pass, fault and the action, or cannot evaluate and the reason. Cannot evaluate is never counted as a pass. Give the count of monitored, released items with no file.
 - **Fixed:** each item, the fault, and the change.
-- **Needs your decision:** the hard-limit items, and the items that fail a condition of the act rule. Give each item the fault, the fix you recommend, and what it changes. The target is 0 to 3 items. It is not a cap: never drop or downgrade a hard-limit item to meet it.
+- **Needs your decision:** the hard-limit items, and the items that fail a condition of the act rule. Account failures go first. Give each item the fault, the fix you recommend, and what it changes. The target is 0 to 3 items. It is not a cap: never drop or downgrade a hard-limit item to meet it.
 - **Left as is:** each low-impact fault, and the reason.
 
 For each renamed or moved item, say that its played status can reset. List each standing answer that the run used, and how to revoke it.
 
 If Infuse reads the library over SMB, it keeps its own metadata. If it shows wrong episode data after a numbering fix, tell the user to fix the match in Infuse. If Infuse uses a Jellyfin share, the fix is the Jellyfin match.
 
-Record in memory and in the vault runbook: the date of this audit (it sets the next default scope), the deferred files, each answer of the user under the standing-answer rules, new facts about the setup, and any new pitfall.
+Record in memory and in the vault runbook: the date of this audit (it sets the next default scope), the deferred files, each answer of the user under the standing-answer rules, each answer that becomes a recorded value, each compose or `.env` edit with its old value, the restart count of each container, new facts about the setup, and any new pitfall.
 
 ## Known pitfalls
 
@@ -416,3 +570,7 @@ Record in memory and in the vault runbook: the date of this audit (it sets the n
 - A container can write a file as root. Then the apps cannot rename or move that file.
 - A packet count reads the whole file. On a large file it takes minutes, so count packets only for files with an uncertain track.
 - `/UserItems/Resume` hides the libraries that a user excludes from Continue Watching. Use `/Items` with `Filters=IsResumable` for the resume read.
+- Gluetun can show "healthy" in Docker when the tunnel is down. Use the VPN tunnel check.
+- A qBittorrent that is attached to a Gluetun container that no longer exists is offline. That is not a leak.
+- "Indexer unavailable due to failures" hides the cause. A local query cap gives the same message as an outage. Read the Prowlarr log for the cause.
+- `docker restart` does not apply a change in the compose file or the `.env` file. Recreate the container to apply it.
