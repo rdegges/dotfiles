@@ -2364,3 +2364,16 @@ test('the early write never starts a qBittorrent that was stopped with no open m
 test('the report names the restart-policy limit only for policies that restart a stopped container', () => {
   assert.match(flat(section('Step 7')), /If the restart policy of the container is not `no` or `unless-stopped`, say that a `docker stop` can last only until Docker or the host restarts\./)
 })
+
+// --- Marker times and the tunnel wait: scope and unreadable values -------------
+test('the marker time rule covers every stop and start, and an unreadable time starts nothing', () => {
+  const fixes = subsection(section('Step 5'), 'Stack fixes').replace(/\s+/g, ' ')
+  assert.match(fixes, /This rule covers every stop and every start of qBittorrent in this skill, the early write in Step 1 and step c of "Start qBittorrent safely" included/)
+  assert.match(fixes, /If a time that a compare needs cannot be read, do not start qBittorrent, and report it/)
+})
+
+test('a read from the tunnel wait never decides the Gluetun-side check', () => {
+  const fixes = subsection(section('Step 5'), 'Stack fixes').replace(/\s+/g, ' ')
+  assert.match(fixes, /Then do the Gluetun-side check\. The check does its own fresh reads, and judges only those\. A read from the wait never decides the check\./)
+})
+
