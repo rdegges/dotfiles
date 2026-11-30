@@ -1491,9 +1491,9 @@ test('port or preset probe: after the ladder fails, listed candidates only, a si
   assert.match(b, /Change only the value on that one line\. Never read out or print the credentials\. Make no copy of the file/)
   assert.match(b, /the match count is still 1, and that the line count of the file did not change/)
   assert.match(b, /Read that one key back from the running Gluetun container by its name\. The Gluetun-side check counts only after the new value shows/)
-  assert.match(b, /If the Gluetun-side check passes, the candidate succeeded: keep it, try no more candidates, and do not write the original value back\. Then, because the check passed, reattach qBittorrent: run "Start qBittorrent safely"\. Report its outcome \("started", "stopped again", or "not started"\) separately, as ladder step 7 does/)
+  assert.match(b, /If the Gluetun-side check passes, the candidate succeeded: keep it, try no more candidates, and do not write the original value back\. Record in the run folder that the probe ended with a passing candidate\. Then, because the check passed, reattach qBittorrent: run "Start qBittorrent safely"\. Report its outcome \("started", "stopped again", or "not started"\) separately, as ladder step 7 does/)
   assert.match(b, /When this run has no candidate left to try \(every listed candidate was tried, or 2 were tried in this run\), and each one failed the Gluetun-side check, write the original value back\. Then recreate Gluetun the same way, keep the marker open, record in the run folder that the probe ended with no passing candidate, and report it/)
-  assert.match(b, /Record the original value in the run folder before step 2 writes the edit\. Record it in the report and in memory at the end/)
+  assert.match(b, /Record the original value in the run folder and in memory before step 2 writes the edit, and in the report at the end/)
   inOrder(raw, ['Keep qBittorrent stopped', 'Change only the value', 'match count is still 1', '--pull never <gluetun service>', 'Read that one key back',
     'Wait for the tunnel as ladder step 5 says', 'Then do the Gluetun-side check', 'reattach qBittorrent: run "Start qBittorrent safely"', 'When this run has no candidate left to try', 'Record the original value'], 'the probe steps')
 })
@@ -1887,7 +1887,7 @@ test('the probe runs only after a Gluetun-side failure at ladder step 5, and rec
   const b = flat(rawBullet(stackFixes(), 'Port or encryption-preset probe.'))
   assert.match(b, /ran steps 2 to 4[^.]*step 5 was still a fault/)
   assert.match(b, /Never probe when the ladder ended at step 2 or failed only at the qBittorrent-side check/)
-  assert.match(b, /original value in the run folder before step 2 writes the edit/)
+  assert.match(b, /original value in the run folder and in memory before step 2 writes the edit/)
 })
 
 test('marker lifecycle: the ladder never starts a qBittorrent the user stopped; a running qBittorrent with an open marker is checked and closed', () => {
@@ -2260,7 +2260,7 @@ test('the running branch says which rule stops qBittorrent when its check fails'
 test('the probe never repeats across runs after every candidate failed the Gluetun-side check', () => {
   const raw = rawBullet(stackFixes(), 'Port or encryption-preset probe.')
   const gate = flat(raw.slice(0, raw.indexOf('Then do these steps')))
-  assert.match(gate, /- No kept run folder records a probe that ended with no passing candidate, or a probe that stopped on cannot evaluate\. If one does, make no probe, and put the key under "Needs your decision"\./)
+  assert.match(gate, /- No kept run folder records a probe that ended with no passing candidate, a probe that stopped on cannot evaluate, or an original value with no recorded ending\. If one does, make no probe, and put the key under "Needs your decision" with each original value that those records hold\./)
   assert.ok(gate.indexOf('Try at most 2 candidates in a run') < gate.indexOf('No kept run folder records a probe'), 'the cross-run gate is not after the candidate bullet')
 })
 
@@ -2284,7 +2284,7 @@ test('the probe records the result that the cross-run probe gate reads', () => {
   const fixes = subsection(section('Step 5'), 'Stack fixes').replace(/\s+/g, ' ')
   assert.match(fixes, /record in the run folder that the probe ended with no passing candidate, and report it/)
   assert.match(fixes, /record in the run folder that the probe stopped on cannot evaluate/)
-  assert.match(fixes, /No kept run folder records a probe that ended with no passing candidate, or a probe that stopped on cannot evaluate/)
+  assert.match(fixes, /No kept run folder records a probe that ended with no passing candidate, a probe that stopped on cannot evaluate, or an original value with no recorded ending/)
 })
 
 
@@ -2348,7 +2348,7 @@ test('the probe writes the original value back when the run has no candidate lef
   const b = flat(stackFix('Port or encryption-preset probe.'))
   assert.match(b, /When this run has no candidate left to try \(every listed candidate was tried, or 2 were tried in this run\), and each one failed the Gluetun-side check, write the original value back\. Then recreate Gluetun the same way, keep the marker open, record in the run folder that the probe ended with no passing candidate, and report it\./)
   assert.match(b, /keep qBittorrent stopped and the marker open, record in the run folder that the probe stopped on cannot evaluate, and put the key under "Needs your decision"/)
-  assert.match(b, /No kept run folder records a probe that ended with no passing candidate, or a probe that stopped on cannot evaluate\. If one does, make no probe, and put the key under "Needs your decision"\./)
+  assert.match(b, /No kept run folder records a probe that ended with no passing candidate, a probe that stopped on cannot evaluate, or an original value with no recorded ending\. If one does, make no probe, and put the key under "Needs your decision" with each original value that those records hold\./)
 })
 
 test('ladder step 7 names the unknown family or the unreadable value, in both places', () => {
@@ -2444,7 +2444,29 @@ test('every Gluetun start, restart, or recreate in the ladder and the probe is f
 // restores the candidate. Memory gets the value only "at the end", and run-folder
 // rotation can delete the only record. Any fix passes, for example: gate on a kept
 // run folder that records an original value with no recorded ending.
-test('PROPOSED CONTRACT: a probe with a recorded original value and no recorded ending blocks the next probe', { todo: true }, () => {
+test('a probe with a recorded original value and no recorded ending blocks the next probe', () => {
   const gate = flat(rawBullet(stackFixes(), 'Port or encryption-preset probe.').split('Then do these steps')[0])
   assert.match(gate, /original value[^.]*(no|without)[^.]*(ending|result|record)/i)
 })
+
+// --- The probe never loses the original value across runs ----------------------
+//
+// The probe gate is an allow-list: only a recorded ending clears a probe. An
+// original value with no recorded ending (a run that stopped part way) blocks
+// the next probe, and the original value is in memory before the first edit.
+test('probe step 6 records that the probe ended with a passing candidate', () => {
+  const fixes = subsection(section('Step 5'), 'Stack fixes').replace(/\s+/g, ' ')
+  assert.match(fixes, /do not write the original value back\. Record in the run folder that the probe ended with a passing candidate\./)
+})
+
+test('probe step 8 records the original value in the run folder and in memory before the edit', () => {
+  const fixes = subsection(section('Step 5'), 'Stack fixes').replace(/\s+/g, ' ')
+  assert.match(fixes, /Record the original value in the run folder and in memory before step 2 writes the edit, and in the report at the end\./)
+  assert.doesNotMatch(fixes, /in memory at the end/)
+})
+
+test('the probe gate blocks on an original value with no recorded ending, and gives each original value to the user', () => {
+  const fixes = subsection(section('Step 5'), 'Stack fixes').replace(/\s+/g, ' ')
+  assert.match(fixes, /No kept run folder records a probe that ended with no passing candidate, a probe that stopped on cannot evaluate, or an original value with no recorded ending\. If one does, make no probe, and put the key under "Needs your decision" with each original value that those records hold\./)
+})
+
