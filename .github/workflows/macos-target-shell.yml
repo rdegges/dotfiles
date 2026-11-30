@@ -1,0 +1,42 @@
+name: macOS target shells
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  target-shell:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      CRC_MACOS_SH: /bin/bash
+      TMPDIR: /private/tmp
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '26'
+          package-manager-cache: false
+      - name: Install test tools
+        run: |
+          brew install chezmoi shfmt
+          mkdir "$RUNNER_TEMP/test-bin"
+          for tool in node chezmoi shfmt; do
+            ln -s "$(command -v "$tool")" "$RUNNER_TEMP/test-bin/$tool"
+          done
+      - name: Test Apple's shells and system tools
+        shell: /bin/bash -e -o pipefail {0}
+        run: |
+          export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$RUNNER_TEMP/test-bin"
+          sw_vers
+          for shell in /bin/bash /bin/sh; do
+            "$shell" -c 'echo "$BASH_VERSION $MACHTYPE"'
+          done
+          for tool in awk sed mktemp plutil; do
+            test "$(command -v "$tool")" = "/usr/bin/$tool"
+          done
+          /bin/bash tests/macos-test-files.sh > "$RUNNER_TEMP/test-files"
+          node tests/run-on-macos.mjs "$RUNNER_TEMP/test-files"

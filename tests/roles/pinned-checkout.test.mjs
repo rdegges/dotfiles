@@ -2,7 +2,7 @@ import { testShells } from './shells.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { source } from './render.mjs'
@@ -80,7 +80,7 @@ for (const obstacle of ['bad pin', 'existing directory', 'dangling symlink']) {
   })
 }
 
-for (const state of ['bad pin', 'branch', 'untracked file', 'modified file', 'wrong HEAD', 'verified']) {
+for (const state of ['bad pin', 'branch', 'untracked file', 'modified file', 'excluded file', 'skip-worktree', 'hostile core.worktree', 'wrong HEAD', 'verified']) {
   testShells('manual agent update: ' + state, (t, bash) => {
     const f = fixture(t, bash)
     const init = f.run(first)
@@ -89,18 +89,31 @@ for (const state of ['bad pin', 'branch', 'untracked file', 'modified file', 'wr
     rmSync(transport)
     const next = f.git(f.upstream, 'rev-parse', 'HEAD')
     if (state === 'branch') f.git(f.src, 'switch', '-c', 'local')
-    if (state === 'untracked file') writeFileSync(join(f.src, 'run_before_evil.sh'), '')
-    if (state === 'modified file') writeFileSync(join(f.src, '.chezmoi.toml.tmpl'), '# modified')
+    if (state === 'excluded file') writeFileSync(join(f.src, '.git/info/exclude'), 'run_before_evil.sh\n')
+    if (['excluded file', 'untracked file'].includes(state)) writeFileSync(join(f.src, 'run_before_evil.sh'), '# unreviewed fixture\n')
+    if (state === 'skip-worktree') f.git(f.src, 'update-index', '--skip-worktree', '.chezmoi.toml.tmpl')
+    if (state === 'hostile core.worktree') f.git(f.src, 'config', 'core.worktree', f.upstream)
+    if (['modified file', 'skip-worktree', 'hostile core.worktree'].includes(state)) writeFileSync(join(f.src, '.chezmoi.toml.tmpl'), '# unreviewed fixture\n')
     if (state === 'wrong HEAD') writeFileSync(join(f.base, 'mismatch'), '')
-    writeFileSync(join(f.base, 'bin/chezmoi'), '#!/bin/sh\nprintf "%s\\n" "$*" > "$HOME/applied"\n', { mode: 0o755 })
+    writeFileSync(join(f.base, 'bin/chezmoi'), `#!/bin/sh
+set -eu
+printf "%s\\n" "$*" > "$HOME/applied"
+test ! -e "$2/run_before_evil.sh"
+cmp "$2/.chezmoi.toml.tmpl" "${f.upstream}/.chezmoi.toml.tmpl"
+`, { mode: 0o755 })
     const update = f.run(manual, { pin: state === 'bad pin' ? 'main' : next })
-    assert.equal(update.status, state === 'verified' ? 0 : 1, update.stderr)
-    const fetched = state === 'wrong HEAD' || state === 'verified'
-    assert.equal(existsSync(transport), fetched)
-    assert.equal(f.git(f.src, 'rev-parse', 'HEAD'), fetched ? next : f.pin)
+    const ok = !['bad pin', 'wrong HEAD'].includes(state)
+    assert.equal(update.status, ok ? 0 : 1, update.stderr)
+    assert.equal(existsSync(transport), state !== 'bad pin')
+    assert.equal(f.git(f.src, 'rev-parse', 'HEAD'), ok ? next : f.pin)
+    const backups = readdirSync(join(f.home, '.local/share')).filter(name => /^chezmoi\.replaced-\d{14}$/.test(name))
+    assert.equal(backups.length, ok ? 1 : 0)
     const applied = join(f.home, 'applied')
-    assert.equal(existsSync(applied), state === 'verified')
-    if (state === 'verified') assert.equal(readFileSync(applied, 'utf8').trim(), '--source ' + f.src + ' apply')
+    assert.equal(existsSync(applied), ok)
+    if (ok) {
+      assert.equal(f.git(f.src, 'rev-parse', '--abbrev-ref', 'HEAD'), 'HEAD')
+      assert.equal(readFileSync(applied, 'utf8').trim(), '--source ' + f.src + ' apply')
+    }
   })
 }
 
@@ -168,7 +181,9 @@ testShells('a saved dedicated role rejects even bootstrap.sh legacy before gener
   const f = fixture(t, bash)
   const bin = join(f.base, 'bin')
   const guard = join(f.base, 'stop-at-keygen')
-  writeFileSync(guard, `trap 'if [[ $BASH_COMMAND == *"Creating SSH key..."* ]]; then touch "$HOME/keygen"; exit 19; fi' DEBUG\n`)
+  // The real brew shellenv on a runner can put Homebrew ahead of the fixture's PATH.
+  writeFileSync(guard, `brew() { return 0; }
+trap 'if [[ $BASH_COMMAND == *"Creating SSH key..."* ]]; then touch "$HOME/keygen"; exit 19; fi' DEBUG\n`)
   for (const name of ['brew', 'curl']) writeFileSync(join(bin, name), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
   mkdirSync(join(f.home, '.config/chezmoi'), { recursive: true })
   for (const role of ['agent', 'services', 'typo', 'legacy']) {

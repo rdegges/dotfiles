@@ -14,8 +14,7 @@
 // What a pass proves, with stub claude, scutil, plutil (reads the JSON file and
 // the dotted key path like the real one), himalaya (like 1.2.0: the message on
 // stdin, a panic on an empty stdin), launchctl, and find, with the wrapper itself run by
-// Debian sh (dash) and by bash --posix (and by a bash 3.2 `sh`, as macOS
-// /bin/sh, when CRC_MACOS_SH names one), started the way the plist starts it
+// Debian sh (dash), bash --posix, and the macOS runner's /bin/sh, started the way the plist starts it
 // (`exec ... >> log 2>&1`):
 // - the wrapper starts claude in ~/Code with exactly
 //   `remote-control --name <LocalHostName> --spawn same-dir --permission-mode
@@ -72,8 +71,7 @@
 // What a pass does not prove: that the real server registers with claude.ai
 // under that name, the real trust prompt or ~/.claude.json format beyond
 // hasTrustDialogAccepted, real launchd KeepAlive and throttle timing, that the
-// server reconnects after sleep or wake, real plutil or scutil output, Apple's own
-// /bin/sh build (CRC_MACOS_SH is a Linux build of bash 3.2.57), or real mail
+// server reconnects after sleep or wake, real scutil output, or real mail
 // delivery. Nor that the real claude repaints the way the stub does (only the
 // stub's fixture, modeled on 2.1.330, is tested), what the real claude (Node)
 // does when the filter dies and its writes fail (EPIPE), or macOS awk
@@ -85,13 +83,13 @@
 // that launchd's bootout TERM leaves the filter running through the drain.
 // Those are the rollout checks on each Mac.
 
-import { testShells } from '../roles/shells.mjs'
+import { macosShell, macosSkip, testShells } from '../roles/shells.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, existsSync, chmodSync, rmSync, readdirSync, cpSync, appendFileSync, utimesSync, statSync, realpathSync, symlinkSync } from 'node:fs'
 import { spawn, spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 const SOURCE = new URL('../../', import.meta.url).pathname
@@ -230,22 +228,15 @@ const STUBS = {
 // The shells that run the wrapper itself. The plist's `exec "$0"` goes through
 // the #!/bin/sh line, so a shell named only as the outer `-c` shell never runs
 // the wrapper: each variant here execs the wrapper with that shell. 'sh' is the
-// plist's own path (Debian /bin/sh, dash). 'macos-sh' is a bash 3.2 binary
-// started under the name sh (POSIX mode), as macOS /bin/sh is; it runs only
-// when CRC_MACOS_SH names one (a symlink called sh), and skips otherwise. To
-// build one in the Docker run: apt-get install bison, then bash-3.2.57 from
-// ftp.gnu.org with CC="gcc -std=gnu89 -fpermissive -Wno-error
-// -Wno-implicit-function-declaration -Wno-int-conversion
-// -Wno-incompatible-pointer-types -Wno-implicit-int -Wno-return-mismatch".
-const MACOS_SH = process.env.CRC_MACOS_SH
+// plist's own path. The macos-sh variant runs the system /bin/sh on the macOS runner.
 const WRAPPER_SHELLS = {
   sh: null,
   'bash --posix': ['bash', '--posix'],
-  'macos-sh': MACOS_SH ? [MACOS_SH] : null,
+  'macos-sh': macosSkip ? null : [macosShell('sh')],
 }
-const shellSkip = (shell) => (shell === 'macos-sh' && !(MACOS_SH && existsSync(MACOS_SH)) ? 'CRC_MACOS_SH does not name a bash 3.2 `sh` (see WRAPPER_SHELLS)' : false)
+const shellSkip = (shell) => shell === 'macos-sh' && macosSkip
 // The binary that must be the wrapper's process for that variant.
-const shellBinary = (shell) => realpathSync(shell === 'sh' ? '/bin/sh' : shell === 'macos-sh' ? MACOS_SH : spawnSync('sh', ['-c', 'command -v bash'], { encoding: 'utf8' }).stdout.trim())
+const shellBinary = (shell) => realpathSync(shell === 'bash --posix' ? spawnSync('sh', ['-c', 'command -v bash'], { encoding: 'utf8' }).stdout.trim() : '/bin/sh')
 
 // The awk binary with that name, for the awk the wrapper runs (bin/awk). A
 // missing one fails the test (see the run command at the top).
@@ -259,7 +250,7 @@ function awkPath(name) {
 // 'missing', 'syntax', or 'no-lines' (the real lib cut short before lines).
 // awk: the awk that bin/awk links to (original-awk, a BWK awk like macOS
 // /usr/bin/awk, by default), or null for no bin/awk.
-function wrapperSandbox({ homelab = false, trusted = { Code: true }, code = true, stubs = Object.keys(STUBS), lib = 'ok', homeName = 'home dir', awk = 'original-awk' } = {}) {
+function wrapperSandbox({ homelab = false, trusted = { Code: true }, code = true, stubs = Object.keys(STUBS), lib = 'ok', homeName = 'home dir', awk = process.platform === 'darwin' ? null : 'original-awk' } = {}) {
   const base = mkdtempSync(join(tmpdir(), 'crc-'))
   const home = join(base, homeName)
   const bin = join(base, 'bin')
@@ -269,6 +260,7 @@ function wrapperSandbox({ homelab = false, trusted = { Code: true }, code = true
   if (awk) symlinkSync(awkPath(awk), join(bin, 'awk'))
   if (code) mkdirSync(join(home, 'Code'))
   for (const s of stubs) {
+    if (s === 'plutil' && process.platform === 'darwin') continue
     writeFileSync(join(bin, s), STUBS[s])
     chmodSync(join(bin, s), 0o755)
   }
@@ -818,8 +810,16 @@ for (const shell of Object.keys(WRAPPER_SHELLS)) {
 
 const hasProc = existsSync('/proc/self/stat')
 const NEEDS_PROC = hasProc ? false : 'needs Linux /proc (run it in Docker, see the top)'
-// Every process: pid, state, ppid, and comm, from /proc.
+const needsProcessTable = process.platform !== 'darwin' && NEEDS_PROC
 function procs() {
+  if (process.platform === 'darwin') {
+    const r = spawnSync('/bin/ps', ['-ax', '-o', 'pid=,ppid=,state=,comm='], { encoding: 'utf8' })
+    assert.equal(r.status, 0, r.stderr)
+    return r.stdout.trim().split('\n').map(line => {
+      const [, pid, ppid, state, command] = line.trim().match(/^(\d+)\s+(\d+)\s+(\S+)\s+(.+)$/)
+      return { pid: Number(pid), ppid: Number(ppid), state: state[0], comm: basename(command) }
+    })
+  }
   return readdirSync('/proc')
     .filter((d) => /^\d+$/.test(d))
     .flatMap((d) => {
@@ -921,7 +921,7 @@ test(`filter (${shell}): a process that claude started still holds the FIFO (sle
 }
 
 for (const shell of Object.keys(WRAPPER_SHELLS)) for (const how of ['a TERM', 'claude\'s own exit']) {
-  test(`filter (${shell}): after ${how}, the wrapper exits and its filter, settle timer, and backstop loop are gone; the temp folder is removed`, { skip: NEEDS_PROC || shellSkip(shell) }, () =>
+  test(`filter (${shell}): after ${how}, the wrapper exits and its filter, settle timer, and backstop loop are gone; the temp folder is removed`, { skip: shellSkip(shell) || needsProcessTable }, () =>
     withWrapper({}, async (sb) => {
       const { child, exit } = sb.start({ STUB_CLAUDE: 'repaint', STUB_REPAINTS: '3', STUB_STAY: '1' }, shell)
       await until(() => sb.claudePid() && filterOf(child) && childrenOf(child.pid).length >= 4, 'claude, the filter, the timer, and the backstop')
@@ -937,7 +937,7 @@ for (const shell of Object.keys(WRAPPER_SHELLS)) for (const how of ['a TERM', 'c
 }
 
 for (const shell of Object.keys(WRAPPER_SHELLS)) for (const then of ['TERM', 'claude exits']) {
-  test(`filter (${shell}): killed while the server runs: the wrapper does not hang, and on ${then} it still ${then === 'TERM' ? 'forwards the TERM (exit 0)' : 'writes the marker'}`, { skip: NEEDS_PROC || shellSkip(shell) }, () =>
+  test(`filter (${shell}): killed while the server runs: the wrapper does not hang, and on ${then} it still ${then === 'TERM' ? 'forwards the TERM (exit 0)' : 'writes the marker'}`, { skip: shellSkip(shell) || needsProcessTable }, () =>
     withWrapper({}, async (sb) => {
       const { child, exit } = sb.start({ STUB_CLAUDE: 'repaint', STUB_REPAINTS: '3', STUB_STAY: '1' }, shell)
       await until(() => sb.claudePid() && filterOf(child), 'claude and the filter')

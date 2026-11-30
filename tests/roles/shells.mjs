@@ -1,24 +1,22 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import test from 'node:test'
 
-// Bash chooses POSIX mode from argv[0]. Use the name from the production shebang.
+export function macosShell(interpreter) {
+  const bash = process.env.CRC_MACOS_SH
+  const probe = (shell, script) => execFileSync(shell, ['-c', script], { encoding: 'utf8' })
+  assert.match(probe(bash, 'echo "$MACHTYPE"'), /apple-darwin/, 'CRC_MACOS_SH must be an Apple shell')
+  assert.equal(process.platform, 'darwin')
+  assert.equal(bash, '/bin/bash')
+  const shell = interpreter === 'sh' ? '/bin/sh' : bash
+  const mode = interpreter === 'sh' ? 'shopt -oq posix' : '! shopt -oq posix'
+  assert.match(probe(shell, mode + ' && echo "$BASH_VERSION $MACHTYPE"'), /^3\.2\.57\(.*apple-darwin/)
+  return shell
+}
+
+export const macosSkip = process.env.CRC_MACOS_SH === undefined && 'CRC_MACOS_SH is unset'
+
 export function testShells(name, fn, interpreter = 'bash') {
   test('linux ' + interpreter + ': ' + name, t => fn(t, interpreter))
-  const build = process.env.CRC_MACOS_SH
-  test('macos ' + interpreter + ': ' + name, {
-    skip: !build && 'CRC_MACOS_SH is unset (run tests/run-in-docker.sh)',
-  }, t => {
-    const bin = mkdtempSync(join(tmpdir(), 'target-shell-'))
-    t.after(() => rmSync(bin, { recursive: true, force: true }))
-    const shell = join(bin, interpreter)
-    symlinkSync(realpathSync(build), shell)
-    const mode = interpreter === 'sh' ? 'shopt -oq posix' : '! shopt -oq posix'
-    const version = execFileSync(shell, ['-c', mode + ' && echo "$BASH_VERSION"'], { encoding: 'utf8' })
-    assert.match(version, /^3\.2\.57\(/)
-    return fn(t, shell)
-  })
+  test('macos ' + interpreter + ': ' + name, { skip: macosSkip }, t => fn(t, macosShell(interpreter)))
 }

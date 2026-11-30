@@ -61,28 +61,35 @@ Obtain the full commit ID independently through the review channel. In Bash at t
 Both roles turn off chezmoi's Git auto-commit and auto-push. Services checks the literal and effective origin, source path, clean tree and tracked branch before each hourly fast-forward. Its first pull requires the enable file from the successful console procedure. After a failed first apply, fix the cause at the console. Check the same full ID and clean tree before repeating the explicit init and enabling the pull.
 
 For a later agent update, obtain a new reviewed ID and set `pin` in Bash. Run the following block.
+The pin verifies the reviewed source tree, while the agent can still change its chezmoi configuration, hooks and other writable files.
 
 ```bash
 (
   set -eu
   [[ $pin =~ ^[0-9a-f]{40}$ ]] || exit 1
   src="$HOME/.local/share/chezmoi"
-  scratch=$(mktemp -d)
+  scratch=$(mktemp -d "${src%/*}/.chezmoi-update.XXXXXXXX")
   trap 'rm -rf "$scratch"' EXIT
-  git_local() { git -c core.hooksPath=/dev/null -C "$src" "$@"; }
-  branch=$(git_local rev-parse --abbrev-ref HEAD)
-  [[ $branch == HEAD ]] || exit 1
-  dirty=$(git_local status --porcelain --untracked-files=all)
-  [[ -z $dirty ]] || exit 1
-  env -i HOME="$scratch" PATH="$PATH" GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
-    GIT_ALLOW_PROTOCOL=https GIT_ASKPASS=/usr/bin/false git -c credential.helper= \
-    -c http.extraHeader= -c http.followRedirects=false clone --bare \
-    https://github.com/rdegges/dotfiles.git "$scratch/review"
-  GIT_ALLOW_PROTOCOL=file git_local fetch --no-tags --no-recurse-submodules "$scratch/review" "$pin"
-  git_local checkout --detach "$pin"
-  head=$(git_local rev-parse --verify HEAD)
-  dirty=$(git_local status --porcelain --untracked-files=all)
-  [[ $head == "$pin" && -z $dirty ]] || exit 1
+  cd "$scratch" || exit 1
+  git_clean() {
+    env -i PATH="$PATH" HOME="$scratch" GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+      GIT_ASKPASS=/usr/bin/false GIT_ALLOW_PROTOCOL=https git -c credential.helper= \
+      -c http.extraHeader= -c http.followRedirects=false -c core.hooksPath=/dev/null "$@"
+  }
+  verify_pin() {
+    local head dirty
+    head=$(git_clean -C "$1" rev-parse --verify HEAD) || return 1
+    dirty=$(git_clean -C "$1" status --porcelain --untracked-files=all) || return 1
+    [[ $head == "$pin" && -z $dirty ]]
+  }
+  git_clean clone --no-checkout https://github.com/rdegges/dotfiles.git "$scratch/review"
+  git_clean -C "$scratch/review" checkout --detach "$pin"
+  verify_pin "$scratch/review"
+  backup="$src.replaced-$(date +%Y%m%d%H%M%S)"
+  [[ ! -e $backup && ! -L $backup ]] || exit 1
+  mv "$src" "$backup"
+  mv "$scratch/review" "$src"
+  verify_pin "$src"
   chezmoi --source "$src" apply
 )
 ```
@@ -176,10 +183,12 @@ docker run --rm --pull=always -v "$PWD:/src:ro" -w /src node:latest bash /src/te
 ```
 
 The driver installs its tools inside the container and tests a writable copy of the source.
-A pass means every test file ran and every required case passed.
 The legacy matrix checks managed paths, LaunchAgent labels, nonempty hooks, and Git settings with the Darwin override.
-The report counts TODO cases separately and names the two private inventory checks that need owner-supplied files.
-Actual launchd behavior still needs a Mac.
+The Docker report names each macOS skip, checks the separate Himalaya probe, and counts TODOs and private inventory skips.
+Merge requires a passing Docker report and a passing **macOS target shells** workflow on the same revision.
+The workflow runs the macOS cases with Apple's shells and system tools and requires zero skips.
+Its fidelity checks compare both shells with the recorded macOS 27.2.1 results.
+Check login, locking, reboots, Homebrew bundles and VLAN access during commissioning.
 
 
 ## Scheduled jobs (launchd)

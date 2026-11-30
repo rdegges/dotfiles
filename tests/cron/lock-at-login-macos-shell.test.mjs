@@ -3,9 +3,7 @@
 // them with the container's bash 5 and mawk, which hides shell differences:
 // bash 3.2 does not exit under `set -e` when a bare `[[ ... ]]` statement
 // fails (bash 4.1 changed that). Each case here runs under both shells.
-// 'macos' needs CRC_MACOS_SH (the bash 3.2 build from tests/run-in-docker.sh)
-// and original-awk; without CRC_MACOS_SH it skips, which the Docker report
-// rejects as an unexpected skip.
+// The macOS workflow uses the runner's own bash, awk and plutil.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -13,19 +11,14 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { render } from '../roles/render.mjs'
+import { macosShell, macosSkip } from '../roles/shells.mjs'
 
-const MACOS_SH = process.env.CRC_MACOS_SH
 const which = name => spawnSync('sh', ['-c', 'command -v "$0"', name], { encoding: 'utf8' }).stdout.trim()
 const SHELLS = {
   linux: () => ({ bash: realpathSync(which('bash')), awk: realpathSync(which('awk')) }),
-  macos: () => {
-    const awk = which('original-awk')
-    assert.ok(awk, 'original-awk is not installed (tests/run-in-docker.sh installs it)')
-    return { bash: realpathSync(MACOS_SH), awk }
-  },
+  macos: () => ({ bash: macosShell('bash') }),
 }
-const skipFor = shell => shell === 'macos' && !(MACOS_SH && existsSync(MACOS_SH))
-  ? 'CRC_MACOS_SH does not name a bash 3.2 build (run tests/run-in-docker.sh)' : false
+const skipFor = shell => shell === 'macos' && macosSkip
 
 const missing = 'The domain/default pair of (/Library/Preferences/com.apple.loginwindow, autoLoginUser) does not exist'
 const missingKey = "Error: Could not find key 'autoLoginUser' in domain 'com.apple.loginwindow'."
@@ -44,7 +37,7 @@ function fixture(t, shell, data) {
   const bin = join(home, 'bin')
   mkdirSync(bin)
   symlinkSync(bash, join(bin, 'bash'))
-  symlinkSync(awk, join(bin, 'awk'))
+  if (awk) symlinkSync(awk, join(bin, 'awk'))
   const stub = (name, body) => writeFileSync(join(bin, name),
     '#!/bin/sh\nprintf "%s\\n" "' + name + ' $*" >> "$HOME/calls"\n' + body + '\n', { mode: 0o755 })
   stub('defaults', [
@@ -56,7 +49,7 @@ function fixture(t, shell, data) {
   ].join('\n'))
   stub('sysadminctl', 'printf "%s\\n" "$POLICY"')
   stub('pmset', 'exit 0')
-  stub('plutil', 'exec python3 -c \'import plistlib,sys; plistlib.load(open(sys.argv[1],"rb"))\' "$2"')
+  if (shell === 'linux') stub('plutil', 'exec python3 -c \'import plistlib,sys; plistlib.load(open(sys.argv[1],"rb"))\' "$2"')
   stub('launchctl', [
     '[ -z "$NOGUI" ] || { echo "Bad request." >&2; exit 125; }',
     'case $1 in',

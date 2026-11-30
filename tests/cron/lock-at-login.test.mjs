@@ -39,7 +39,6 @@ function fixture(t, data, bash) {
   mkdirSync(bin)
   const interpreter = join(bin, 'bash')
   symlinkSync(bash === 'bash' ? '/bin/bash' : bash, interpreter)
-  if (bash !== 'bash') symlinkSync('/usr/bin/original-awk', join(bin, 'awk'))
   const useShell = text => text.replaceAll('#!/bin/bash', '#!' + interpreter)
   const stub = (name, body) => writeFileSync(join(bin, name), '#!/bin/bash\nprintf "%s\\n" "' + name + ' $*" >> "$HOME/calls"\n' + body, { mode: 0o755 })
   stub('defaults', [
@@ -52,7 +51,7 @@ function fixture(t, data, bash) {
   ].join('\n'))
   stub('sysadminctl', 'printf "%s\\n" "$POLICY"')
   stub('pmset', 'exit 0')
-  stub('plutil', 'exec python3 -c \'import plistlib,sys; plistlib.load(open(sys.argv[1],"rb"))\' "$2"')
+  if (process.platform === 'linux') stub('plutil', 'exec python3 -c \'import plistlib,sys; plistlib.load(open(sys.argv[1],"rb"))\' "$2"')
   stub('launchctl', [
     // NOGUI: no Aqua session (an SSH apply before anyone signs in at the console).
     '[[ -z $NOGUI ]] || { echo "Bad request." >&2; exit 125; }',
@@ -68,7 +67,7 @@ function fixture(t, data, bash) {
   const run = (extra = {}, input = script) => spawnSync(bash, [], {
     input, encoding: 'utf8', env: { PATH: bin + ':' + process.env.PATH, HOME: home, PROBE: missingKey, PROBE_RC: '1', DISABLED: printDisabled, POLICY: immediate, ...extra },
   })
-  return { home, run, useShell, calls: () => readFileSync(join(home, 'calls'), 'utf8') }
+  return { home, run, script, useShell, calls: () => readFileSync(join(home, 'calls'), 'utf8') }
 }
 
 testShells('the first unexpected launchctl print status fails even if a retry would succeed', (t, bash) => {
@@ -154,7 +153,7 @@ for (const [saved, flags, key] of [
     const read = name => readFileSync(join(source, name), 'utf8')
     const hook = 'run_before_00-session-policy.sh.tmpl'
     writeFileSync(join(src, hook), useShell(read(hook)))
-    writeFileSync(join(src, '.chezmoi.toml.tmpl'), read('.chezmoi.toml.tmpl').replaceAll('eq .chezmoi.os "darwin"', 'eq .chezmoi.os "linux"'))
+    writeFileSync(join(src, '.chezmoi.toml.tmpl'), read('.chezmoi.toml.tmpl').replaceAll('eq .chezmoi.os "darwin"', `eq .chezmoi.os "${process.platform}"`))
     const lock = '.chezmoitemplates/lock-at-login.sh'
     writeFileSync(join(src, lock), useShell(read(lock)).replaceAll(/\/usr\/(s?bin)\/(defaults|sysadminctl|pmset)/g, (_, path, name) => join(home, 'bin', name)))
     writeFileSync(join(src, 'run_after_forbidden.sh'), '#!/bin/sh\ntouch "$HOME/forbidden"\n')
@@ -249,12 +248,12 @@ testShells('unrelated service lines and repeated enabled overrides do not block 
 })
 
 testShells('a legacy apply without an Aqua session is not blocked by the guard hook', (t, bash) => {
-  const { run, home, calls } = fixture(t, {}, bash)
-  const r = run({ NOGUI: '1' })
+  const { run, script, home, calls } = fixture(t, {}, bash)
+  const r = run({ NOGUI: '1' }, 'set -x\n' + script)
   assert.equal(r.status, 0, r.stderr)
   assert.ok(existsSync(join(home, '.cron/lock-at-login.sh')))
   assert.ok(existsSync(join(home, 'Library/LaunchAgents/com.rdegges.lock-at-login.plist')))
-  assert.match(calls(), /plutil -lint/)
+  assert.match(r.stderr, /plutil -lint/)
   assert.match(calls(), /launchctl print gui\/\d+\n/)
   assert.doesNotMatch(calls(), /print-disabled|bootstrap|autoLoginUser|sysadminctl|pmset/)
   const marker = join(home, '.cron/logs/session-policy.FAILED')

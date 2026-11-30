@@ -1334,7 +1334,7 @@ test('property: across random outages and mail failures, no outage is lost and n
 })
 
 testShells('services reports an outage and recovery through the marker with a mail executable present', (t, sh) =>
-  withSandbox({ backend: 'NeedsLogin' }, sb => {
+  withSandbox({ backend: 'NeedsLogin', stubs: ['pgrep', 'open', 'himalaya', 'hostname'] }, sb => {
     const options = { shell: [sh], args: ['--markers-only'] }
     assert.equal(sb.run({}, options).status, 1)
     assert.ok(existsSync(sb.marker))
