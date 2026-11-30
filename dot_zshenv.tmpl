@@ -1,3 +1,4 @@
+{{- $role := includeTemplate ".chezmoitemplates/machine-role" . -}}
 # Sourced by every zsh invocation, including non-interactive SSH commands
 # (`ssh host cmd`), which skip .zprofile and .zshrc. Without this, remote
 # tooling like herdr's --remote bridge can't resolve brew- or ~/.local/bin-
@@ -8,6 +9,7 @@
 # harmless no-op.
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/local/sbin:$PATH"
 
+{{ if eq $role "legacy" -}}
 # 1Password CLI finds the desktop app by reading a settings file in 1Password's
 # Group Container, which macOS blocks without Full Disk Access. op then falls
 # back to `eval $(op signin)` with the master password. Forcing app integration
@@ -20,6 +22,8 @@ export OP_BIOMETRIC_UNLOCK_ENABLED=true
 # Claude Code reads the file itself: GUI apps never source this file.
 [ -r "$HOME/.config/parallel/api-key" ] && export PARALLEL_API_KEY="$(<"$HOME/.config/parallel/api-key")"
 
+{{ end -}}
+{{ if has $role (list "legacy" "agent") -}}
 # Bypass mode (settings.json permissions.defaultMode) still blocks a few destructive
 # commands such as `rm -rf ~`. This lifts that last block on every box, by
 # choice. It must live here: Claude Code reads it only from the environment it
@@ -29,3 +33,4 @@ export OP_BIOMETRIC_UNLOCK_ENABLED=true
 # waiver off for that session; that is how vault-agent-settings.json keeps the
 # guard. Remove this line to get the guard back.
 export CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1
+{{ end -}}

@@ -1,4 +1,5 @@
-{{- if eq .chezmoi.os "darwin" -}}
+{{- $role := includeTemplate ".chezmoitemplates/machine-role" . -}}
+{{- if and (has $role (list "legacy" "agent")) (eq .chezmoi.os "darwin") -}}
 #!/bin/bash
 # ~/.tool-versions hash: {{ include "dot_tool-versions" | sha256sum }}
 # cf-update.sh hash: {{ include "dot_cron/executable_cf-update.sh" | sha256sum }}

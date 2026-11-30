@@ -2,6 +2,11 @@
 #
 # Bootstrap my dotfiles.
 
+if [[ $# != 1 || $1 != legacy ]]; then
+    printf '%s\n' 'Usage: bash bootstrap.sh legacy. For a dedicated mini, follow the pinned README procedure.' >&2
+    exit 2
+fi
+
 # Install Homebrew.
 echo "Installing Homebrew..."
 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"

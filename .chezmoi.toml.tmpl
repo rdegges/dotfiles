@@ -1,19 +1,26 @@
+{{- $role := "legacy" -}}
+{{- if eq .chezmoi.os "darwin" -}}
+{{- $stored := includeTemplate ".chezmoitemplates/machine-role" . -}}
+{{- if hasPrefix "invalid" $stored }}{{ fail $stored }}{{ end -}}
+{{- $role = promptChoiceOnce . "role" "role" (list "legacy" "services" "agent") "legacy" -}}
+{{- if not (has $role (list "legacy" "services" "agent")) }}{{ fail "invalid data.role" }}{{ end -}}
+{{- end -}}
+[git]
+  autoCommit = {{ eq $role "legacy" }}
+  autoPush = {{ eq $role "legacy" }}
+
+{{ if eq $role "legacy" -}}
 {{- $work := promptBoolOnce . "work" "Is this a work (Snyk) machine" false -}}
 {{- $homelab := promptBoolOnce . "homelab" "Is this the homelab server Mac" false -}}
-# Allow chezmoi to automatically handle Git `commit` and `push` operations
-# to simplify dotfile management.
-[git]
-  autoCommit = true
-  autoPush = true
-
-# Per-machine flags, stored in this machine's local config (never synced to the
-# dotfiles repo). `work` is true only on the work laptop; it gates work-specific
-# config and tooling, e.g. the Snyk account in the himalaya template. Asked once
-# at `chezmoi init` time -- re-run `chezmoi init` to change the answer.
-# `homelab` is true only on the homelab server Mac; it gates that Mac's own
-# scheduled jobs (.chezmoiignore). A machine that has not re-run `chezmoi init`
-# since this flag was added has no `homelab` key, so templates read it as
-# `(index . "homelab")`, which is false when the key is missing.
 [data]
   work = {{ $work }}
   homelab = {{ $homelab }}
+{{ else -}}
+{{- if index . "work" }}{{ fail "invalid data.work" }}{{ end -}}
+{{- if index . "homelab" }}{{ fail "invalid data.homelab" }}{{ end -}}
+[data]
+  work = false
+  homelab = false
+{{ end -}}
+{{ if eq .chezmoi.os "darwin" }}  role = {{ $role | quote }}
+{{ end -}}

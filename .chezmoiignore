@@ -1,3 +1,4 @@
+{{- $role := includeTemplate ".chezmoitemplates/machine-role" . -}}
 README.md
 bootstrap.sh
 tests
@@ -20,7 +21,6 @@ Library/Application Support/com.vorssaint.utils
 
 {{/* Codex delegation skill is work-only (needs an authenticated Codex sub). */}}
 {{ if not .work }}
-.claude/skills/codex-computer-use
 .claude/skills/codex-delegation
 {{/* AI Engineering membership needs Snyk accounts. */}}
 .claude/skills/ai-eng-membership
@@ -38,8 +38,6 @@ Library/Application Support/com.vorssaint.utils
      (run_onchange_after_load-launch-agents.sh.tmpl) skips the same labels
      under the same condition; keep the two lists equal. */}}
 {{ if not (index . "homelab") }}
-Library/LaunchAgents/com.rdegges.tailscale-watchdog.plist
-.cron/tailscale-watchdog.sh
 Library/LaunchAgents/com.rdegges.app-update.plist
 .cron/app-update.sh
 {{ end }}
@@ -56,4 +54,47 @@ Library/LaunchAgents/com.rdegges.claude-remote-control.plist
 {{/* launchd agents are macOS-only, like the crontab installer they replace. */}}
 {{ if ne .chezmoi.os "darwin" }}
 Library/LaunchAgents
+{{ end }}
+
+{{ if and (not .work) (ne $role "agent") }}
+.claude/skills/codex-computer-use
+{{ end }}
+{{ if not (or (eq $role "services") (and (eq $role "legacy") (index . "homelab"))) }}
+Library/LaunchAgents/com.rdegges.tailscale-watchdog.plist
+.cron/tailscale-watchdog.sh
+{{ end }}
+{{ if ne $role "services" }}
+.brew/Brewfile.services
+{{ end }}
+{{ if ne $role "agent" }}
+.brew/Brewfile.agent
+{{ end }}
+{{ if ne $role "legacy" }}
+.brew/Brewfile
+.brew/Brewfile.work
+.config/aws
+.config/himalaya
+.cron/tool-versions-bump.sh
+.cron/app-update.sh
+Library/LaunchAgents/com.rdegges.app-update.plist
+.claude/skills/work-tracking
+{{ end }}
+{{ if and (ne $role "legacy") (ne $role "agent") }}
+.claude
+.codex
+.agents
+.config/opencode
+.config/herdr
+.config/vorssaint
+.tool-versions
+.cron/cf-update.sh
+.cron/claude-remote-control.sh
+Library/LaunchAgents/com.rdegges.claude-remote-control.plist
+Library/LaunchAgents/com.rdegges.docker-prune.plist
+{{ end }}
+{{ if and (ne $role "legacy") (ne $role "services") }}
+.cron/chezmoi-update.sh
+.cron/vault-snapshot.sh
+Library/LaunchAgents/com.rdegges.chezmoi.plist
+Library/LaunchAgents/com.rdegges.vault-snapshot.plist
 {{ end }}

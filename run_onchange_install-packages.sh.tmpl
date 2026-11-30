@@ -1,5 +1,17 @@
-{{- if eq .chezmoi.os "darwin" -}}
+{{- $role := includeTemplate ".chezmoitemplates/machine-role" . -}}
+{{- if and (has $role (list "legacy" "agent" "services")) (eq .chezmoi.os "darwin") -}}
 #!/bin/bash
+{{ if ne $role "legacy" -}}
+# ~/.brew/Brewfile.{{ $role }} hash: {{ include (printf "dot_brew/Brewfile.%s" $role) | sha256sum }}
+set -e
+marker="$HOME/.cron/logs/brew-bundle.FAILED"
+mkdir -p "${marker%/*}"
+trap 'printf "%s\n" "brew bundle failed; rerun chezmoi apply at the console" > "$marker"' ERR
+# launchd has no controlling terminal. Refuse password or graphical prompts.
+if ! [ -t 0 ]; then export SUDO_ASKPASS=/usr/bin/false HOMEBREW_SUDO_ASKPASS=/usr/bin/false; fi
+brew bundle --file="$HOME/.brew/Brewfile.{{ $role }}"
+rm -f "$marker"
+{{ else -}}
 # ~/.brew/Brewfile hash: {{ include "dot_brew/Brewfile" | sha256sum }}
 {{- if .work }}
 # ~/.brew/Brewfile.work hash: {{ include "dot_brew/Brewfile.work" | sha256sum }}
@@ -42,6 +54,7 @@ else
     echo "Homebrew not found. Skipping Brewfile installation."
 fi
 
+{{ end -}}
 # Install oh-my-zsh
 function is_zsh_shell {
   [ "$SHELL" == "/bin/zsh" ]
