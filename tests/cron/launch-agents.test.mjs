@@ -111,7 +111,9 @@ const SERVICE_AGENTS = {
   },
 }
 const SERVICE_LABELS = Object.keys(SERVICE_AGENTS).map((j) => `com.rdegges.${j}`).sort()
-const ALL_LABELS = [...LABELS, ...HOMELAB_LABELS, ...SERVICE_LABELS].sort()
+const LEGACY_HOMELAB_LABELS = [...LABELS, ...HOMELAB_LABELS, ...SERVICE_LABELS].sort()
+const HERDR_LABEL = 'com.rdegges.herdr-server'
+const ALL_LABELS = [...LEGACY_HOMELAB_LABELS, HERDR_LABEL].sort()
 // What a personal Mac that is not the homelab manages: the default render.
 const MANAGED = [...LABELS, ...SERVICE_LABELS].sort()
 // The labels a Mac manages, by its flags (a missing key is false).
@@ -174,7 +176,7 @@ function hostileHome() {
 
 // --- Agents ---------------------------------------------------------------------
 
-test('agents: exactly one plist template per job (old crontab jobs and homelab jobs), named com.rdegges.<job>.plist.tmpl', () => {
+test('agents: exactly one plist template per job, named com.rdegges.<job>.plist.tmpl', () => {
   const files = readdirSync(join(SOURCE, AGENTS_DIR)).sort()
   assert.deepEqual(files, ALL_LABELS.map((l) => `${l}.plist.tmpl`).sort())
 })
@@ -217,13 +219,11 @@ for (const job of Object.keys(AGENTS)) {
   })
 }
 
-// The exact XML each scheduled agent rendered to before the template got its
-// `service` key (the template at that time, written out in JS), so adding the
-// key changed no existing agent and reloaded no job with a new plist.
+// Pin the scheduled and service XML from before the login mode.
 const xmlEscape = (s) => s.replace(/&/g, '&amp;').replace(/'/g, '&#39;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&#34;')
-function scheduledXml(label, { command, schedule }, home) {
+function previousXml(label, { command, schedule }, home) {
   const entries = schedule
-    .map((e) => '\n\t\t<dict>' + Object.keys(e).sort().map((k) => `\n\t\t\t<key>${k}</key>\n\t\t\t<integer>${e[k]}</integer>`).join('') + '\n\t\t</dict>')
+    ?.map((e) => '\n\t\t<dict>' + Object.keys(e).sort().map((k) => `\n\t\t\t<key>${k}</key>\n\t\t\t<integer>${e[k]}</integer>`).join('') + '\n\t\t</dict>')
     .join('')
   const h = xmlEscape(home)
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -238,10 +238,10 @@ function scheduledXml(label, { command, schedule }, home) {
 \t\t<string>/bin/sh</string>
 \t\t<string>-c</string>
 \t\t<string>${xmlEscape(command)}</string>
-\t</array>
+\t</array>${schedule ? `
 \t<key>StartCalendarInterval</key>
 \t<array>${entries}
-\t</array>
+\t</array>` : ''}
 \t<key>EnvironmentVariables</key>
 \t<dict>
 \t\t<key>PATH</key>
@@ -254,9 +254,13 @@ function scheduledXml(label, { command, schedule }, home) {
 \t\t<string>1</string>
 \t</dict>
 \t<key>RunAtLoad</key>
-\t<false/>
+\t${schedule ? '<false/>' : `<true/>
+\t<key>KeepAlive</key>
+\t<true/>
+\t<key>ThrottleInterval</key>
+\t<integer>60</integer>`}
 \t<key>ProcessType</key>
-\t<string>Background</string>
+\t<string>${schedule ? 'Background' : 'Interactive'}</string>
 </dict>
 </plist>
 `
@@ -268,7 +272,7 @@ test('agents: every scheduled agent renders byte for byte as before the `service
     for (const job of Object.keys(AGENTS)) {
       const label = `com.rdegges.${job}`
       const xml = execTemplate(read(`${AGENTS_DIR}/${label}.plist.tmpl`), { home })
-      assert.equal(xml, scheduledXml(label, AGENTS[job], home), label)
+      assert.equal(xml, previousXml(label, AGENTS[job], home), label)
       assert.doesNotMatch(xml, /KeepAlive|ThrottleInterval|Interactive/, label)
     }
   } finally {
@@ -285,6 +289,7 @@ for (const job of Object.keys(SERVICE_AGENTS)) {
       assert.ok(xml.startsWith('<?xml version="1.0" encoding="UTF-8"?>\n'), 'XML declaration is not at byte 0')
       const p = parsePlist(xml)
       const want = SERVICE_AGENTS[job]
+      assert.equal(xml, previousXml(label, want, home), label)
       assert.equal(p.Label, label)
       assert.deepEqual(p.ProgramArguments, ['/bin/sh', '-c', want.command])
       assert.equal(Buffer.compare(Buffer.from(p.ProgramArguments[2]), Buffer.from(want.command)), 0)
@@ -309,6 +314,19 @@ for (const job of Object.keys(SERVICE_AGENTS)) {
     }
   })
 }
+
+test('Herdr runs once at Aqua login with TERM and a fresh log', () => {
+  const plist = parsePlist(execTemplate(read(`${AGENTS_DIR}/${HERDR_LABEL}.plist.tmpl`)))
+  assert.equal(plist.Label, HERDR_LABEL)
+  assert.deepEqual(plist.ProgramArguments, ['/bin/sh', '-c',
+    'TERM=xterm-256color exec "$HOME/.cron/herdr-server.sh" > "$HOME/.cron/logs/herdr-server.log" 2>&1'])
+  assert.equal(plist.RunAtLoad, true)
+  assert.equal(plist.ProcessType, 'Interactive')
+  assert.equal(plist.LimitLoadToSessionType, 'Aqua')
+  assert.deepEqual(Object.keys(plist).sort(), [
+    'EnvironmentVariables', 'Label', 'LimitLoadToSessionType', 'ProcessType', 'ProgramArguments', 'RunAtLoad',
+  ])
+})
 
 test('loader: its services list is exactly the agents whose plist sets KeepAlive', () => {
   const keepAlive = readdirSync(join(SOURCE, AGENTS_DIR))
@@ -510,7 +528,7 @@ const loaderLabels = (script) => script.match(/^labels=\(\n([\s\S]*?)\n\)$/m)[1]
 for (const [name, extra] of HOMELAB_CASES) {
   test(`loader: homelab ${name}: renders, and its labels and hash header are ${isHomelab(extra) ? 'every agent' : 'every agent but the homelab-only ones'}`, () => {
     const s = renderLoader({ data: JSON.stringify({ chezmoi: { os: 'darwin' }, ...extra }) })
-    const want = isHomelab(extra) ? ALL_LABELS : MANAGED
+    const want = isHomelab(extra) ? LEGACY_HOMELAB_LABELS : MANAGED
     assert.deepEqual(loaderLabels(s), want)
     const hashes = [...s.matchAll(/^# (\S+) hash: ([0-9a-f]{64})$/gm)].map((m) => m[1])
     assert.deepEqual(hashes, ['launchagent.plist', ...want.map((l) => `${l}.plist.tmpl`).sort()])
@@ -1300,7 +1318,7 @@ for (const [name, extra] of HOMELAB_CASES) {
       const r = sb.apply()
       assert.equal(r.status, 0, r.stdout + r.stderr)
       const labels = loaderLabels(renderLoader({ data: JSON.stringify({ chezmoi: { os: 'darwin' }, ...extra }) }))
-      assert.deepEqual(labels, isHomelab(extra) ? ALL_LABELS : MANAGED)
+      assert.deepEqual(labels, isHomelab(extra) ? LEGACY_HOMELAB_LABELS : MANAGED)
       assert.deepEqual(readdirSync(sb.agents).sort(), labels.map((l) => `${l}.plist`).sort())
       assert.deepEqual(sb.loaded(), labels)
     } finally {
@@ -1309,13 +1327,24 @@ for (const [name, extra] of HOMELAB_CASES) {
   })
 }
 
+test('apply: only the agent role loads the Herdr login job', t => {
+  for (const role of ['legacy', 'services', 'agent']) {
+    const sb = applySandbox({ role })
+    t.after(sb.cleanup)
+    const result = sb.apply()
+    assert.equal(result.status, 0, result.stdout + result.stderr)
+    assert.ok(sb.loaded().includes('com.rdegges.chezmoi'))
+    assert.equal(sb.loaded().includes(HERDR_LABEL), role === 'agent', role)
+  }
+})
+
 test('apply: homelab true -> false -> true: the watchdog is booted out (its plist file stays) and then loaded again', () => {
   const sb = applySandbox()
   const watchdog = 'com.rdegges.tailscale-watchdog'
   try {
     let r = sb.apply({}, { homelab: true })
     assert.equal(r.status, 0, r.stdout + r.stderr)
-    assert.deepEqual(sb.loaded(), ALL_LABELS)
+    assert.deepEqual(sb.loaded(), LEGACY_HOMELAB_LABELS)
 
     sb.resetCalls()
     r = sb.apply({}, { homelab: false })
@@ -1330,7 +1359,7 @@ test('apply: homelab true -> false -> true: the watchdog is booted out (its plis
     sb.resetCalls()
     r = sb.apply({}, { homelab: true })
     assert.equal(r.status, 0, r.stdout + r.stderr)
-    assert.deepEqual(sb.loaded(), ALL_LABELS)
+    assert.deepEqual(sb.loaded(), LEGACY_HOMELAB_LABELS)
     assert.ok(sb.calls().includes(`bootstrap gui/${process.getuid()} ${join(sb.agents, `${watchdog}.plist`)}`), sb.calls().join('\n'))
   } finally {
     sb.cleanup()

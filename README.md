@@ -121,6 +121,28 @@ Of the two minis, only agent installs Claude Code and the pkms plugin.
 4. Observe a scheduled services pull at :15, a Personal vault commit at :05, a watchdog check, and the 10:00 update. Inspect their logs and the vault history. Temporarily remove the pull-enable file for one scheduled run. Confirm a new shell displays `chezmoi.FAILED`, restore the file, and check recovery on the next run.
 5. On agent, create `~/Code`, open Claude there, accept its trust prompt, and start a real remote session. Check the lock plist, lock script and loaded label are absent. After reboot and more than five idle minutes, run a real Computer Use action. Confirm Screen Sharing and Remote Management remain off. Check that `launchctl print gui/$UID/com.rdegges.chezmoi` shows the job loaded. Watch one pull at :15. Remove `~/.cron/agent-pull-enabled` for one run and check that a new shell displays `chezmoi.FAILED`. Restore the enable file and check that the next run clears the marker.
 
+### Herdr on the agent mini
+
+Automatic login starts the Herdr CLI server after a reboot without opening a terminal window.
+Herdr 0.9.5 needs a pseudoterminal because it has no headless start for a detached server and saved SSH machines reject `herdr server`.
+The login job starts the client, waits for the detached server, then hangs up the client.
+Changes to the plist or wrapper take effect at the next login or kickstart.
+When an hourly apply reloads the job, the wrapper leaves any running server alone.
+
+After a reboot, check the saved SSH machine from the MacBook:
+
+1. On the mini, run `herdr status server --json`. Check that `running` and `capabilities.detached_server_daemon` are both `true`.
+2. On the MacBook, use `herdr machine status` to check that the saved machine is reachable. Open a pane on it.
+3. In that pane, read a known login keychain item with `security find-generic-password -s "$service" -w >/dev/null`. Check that `echo $?` prints `0`. Repeat the same read over bare SSH and check that it exits nonzero.
+4. In the pane, `launchctl managername` prints `Background` on the mini, as Herdr documents. The login job itself runs in Aqua.
+5. On the mini, check that the Herdr server has no TCP listener. Check that `ls -l ~/.config/herdr/{herdr,herdr-client}.sock` shows `srw-------` for both sockets.
+
+After a crash or an incompatible Herdr upgrade, stop any running server with `herdr server stop`.
+Then run `launchctl kickstart gui/$UID/com.rdegges.herdr-server` on the mini. This also works over SSH.
+If you run `herdr machine add` over SSH while the server is down, its panes lack keychain access.
+Use the same stop and kickstart commands to recover.
+There is no automatic restart hook because a restart ends every pane and agent on the machine.
+
 ## Legacy usage
 
 The login guard skips locking only when `defaults` exits 1 with one of these messages:

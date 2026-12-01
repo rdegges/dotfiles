@@ -8,7 +8,7 @@
               `{ date; <job>; } > $HOME/.cron/logs/<job>.log 2>&1`.
     schedule  a list of StartCalendarInterval dicts (Minute, Hour, Weekday;
               a missing key means "every", like a cron `*`). Not read when
-              `service` is true.
+              `service` or `login` is true.
     home      .chezmoi.homeDir.
 
   launchd, not cron: cron skips a job whose time passes while the Mac sleeps,
@@ -43,6 +43,7 @@
             process is long-lived. Read with `index`, so a missing key is
             false: an agent without it renders byte for byte as before the key
             existed (tests/cron/launch-agents.test.mjs checks this).
+  login     optional; true runs the job once when loaded in an Aqua session.
 */ -}}
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -57,7 +58,7 @@
 		<string>-c</string>
 		<string>{{ .command | html }}</string>
 	</array>
-{{- if not (index . "service") }}
+{{- if not (or (index . "service") (index . "login")) }}
 	<key>StartCalendarInterval</key>
 	<array>
 {{- range .schedule }}
@@ -81,13 +82,18 @@
 		<key>HOMEBREW_NO_ASK</key>
 		<string>1</string>
 	</dict>
-{{- if index . "service" }}
+{{- if or (index . "service") (index . "login") }}
 	<key>RunAtLoad</key>
 	<true/>
+{{- if index . "login" }}
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
+{{- else }}
 	<key>KeepAlive</key>
 	<true/>
 	<key>ThrottleInterval</key>
 	<integer>60</integer>
+{{- end }}
 	<key>ProcessType</key>
 	<string>Interactive</string>
 {{- else }}

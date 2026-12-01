@@ -69,6 +69,8 @@ Library/LaunchAgents/com.rdegges.tailscale-watchdog.plist
 {{ end }}
 {{ if ne $role "agent" }}
 .brew/Brewfile.agent
+.cron/herdr-server.sh
+Library/LaunchAgents/com.rdegges.herdr-server.plist
 {{ end }}
 {{ if ne $role "legacy" }}
 .brew/Brewfile

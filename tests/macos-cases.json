@@ -43,6 +43,28 @@
     "filter (macos-sh): a TERM, then a second TERM during the 5s drain (a process that claude started holds the FIFO): exit 0, no marker, temp folder removed",
     "macos bash: restart: no ~/Code transcript folder: bootout, then bootstrap, exit 0, the marker cleared"
   ],
+  "tests/cron/herdr-server.test.mjs": [
+    "macos sh: missing herdr writes FAILED",
+    "macos sh: a running server is left alone regardless of its capabilities",
+    "macos sh: detached server readiness and client cleanup: ready",
+    "macos sh: detached server readiness and client cleanup: stopped",
+    "macos sh: detached server readiness and client cleanup: attached",
+    "macos sh: detached server readiness and client cleanup: invalid",
+    "macos sh: detached server readiness and client cleanup: hung",
+    "macos sh: detached server readiness and client cleanup: ignore-hup",
+    "macos sh: pty size fails closed: set-fails",
+    "macos sh: pty size fails closed: wrong-size",
+    "macos bash: missing herdr writes FAILED",
+    "macos bash: a running server is left alone regardless of its capabilities",
+    "macos bash: detached server readiness and client cleanup: ready",
+    "macos bash: detached server readiness and client cleanup: stopped",
+    "macos bash: detached server readiness and client cleanup: attached",
+    "macos bash: detached server readiness and client cleanup: invalid",
+    "macos bash: detached server readiness and client cleanup: hung",
+    "macos bash: detached server readiness and client cleanup: ignore-hup",
+    "macos bash: pty size fails closed: set-fails",
+    "macos bash: pty size fails closed: wrong-size"
+  ],
   "tests/cron/launch-agents.test.mjs": [
     "macos bash: loader: fresh machine: bootstraps every agent from ~/Library/LaunchAgents, exits 0, makes ~/.cron/logs",
     "macos bash: retire: `crontab -l` empty: no removal, marker cleared, exit 0",
