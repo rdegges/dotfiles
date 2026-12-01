@@ -573,3 +573,81 @@ test('services without the enable file fails closed and never falls back to chez
     assert.match(readFileSync(sb.marker, 'utf8'), /^services pull\/apply failed: exit \d+/)
     assert.deepEqual(sb.calls(), [])
   }))
+
+// The network wait moved into a function that each valid branch calls. For the
+// legacy (no argument) and the services and agent runs, it must still run once
+// and before anything else: a network-down run is a quiet skip, never a pull
+// failure from the enable-file check. An invalid argument never waits.
+function recordWait(sb) {
+  const wait = join(sb.base, 'recording-wait')
+  writeFileSync(wait, '#!/bin/sh\necho wait >> "$CALLS"\nexit "${STUB_WAIT_RC:-0}"\n')
+  chmodSync(wait, 0o755)
+  return wait
+}
+
+for (const shell of SHELLS) {
+  const t = (name, fn) => test(`[${shell.name}] ${name}`, { skip: shell.skip }, fn)
+  const run = (sb, args, env) =>
+    spawnSync(shell.argv[0], [...shell.argv.slice(1), SCRIPT, ...args], { encoding: 'utf8', env: sb.env({ WAIT_FOR_NETWORK: recordWait(sb), ...env }) })
+
+  t('legacy: the network wait runs once, before chezmoi update', () =>
+    withSandbox({}, (sb) => {
+      const r = run(sb, [], {})
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+      assert.deepEqual(sb.calls(), ['wait', 'chezmoi update --force'])
+    }))
+
+  for (const role of ['services', 'agent']) {
+    t(`${role}: network down, fresh stamp: quiet skip before the enable-file check, no marker`, () =>
+      withSandbox({}, (sb) => {
+        setStamp(sb, 60)
+        const r = run(sb, [role], { STUB_WAIT_RC: '1' })
+        assert.equal(r.status, 0, r.stdout + r.stderr)
+        assert.equal(r.stdout, 'chezmoi-update: network not up; skipped\n')
+        assert.deepEqual(sb.calls(), ['wait'])
+        assert.equal(existsSync(sb.marker), false)
+      }))
+
+    t(`${role}: network down, no success in 24 hours: the backstop marker, not a pull failure`, () =>
+      withSandbox({}, (sb) => {
+        const r = run(sb, [role], { STUB_WAIT_RC: '1' })
+        assert.equal(r.status, 0, r.stdout + r.stderr)
+        assert.deepEqual(sb.calls(), ['wait'])
+        assertBackstop(sb)
+      }))
+
+    t(`${role}: network down keeps an existing pull-failure marker byte for byte`, () =>
+      withSandbox({}, (sb) => {
+        mkdirSync(sb.logs, { recursive: true })
+        writeFileSync(sb.marker, `${role} pull/apply failed: exit 1 (see ~/.cron/logs/chezmoi.log)\n`)
+        const before = readFileSync(sb.marker)
+        assert.equal(run(sb, [role], { STUB_WAIT_RC: '1' }).status, 0)
+        assert.deepEqual(readFileSync(sb.marker), before)
+      }))
+
+    t(`${role}: wait cannot evaluate (2): the pull still runs and fails closed without the enable file`, () =>
+      withSandbox({}, (sb) => {
+        const r = run(sb, [role], { STUB_WAIT_RC: '2' })
+        assert.notEqual(r.status, 0, r.stdout + r.stderr)
+        assert.equal(readFileSync(sb.marker, 'utf8'), `${role} pull/apply failed: exit ${r.status} (see ~/.cron/logs/chezmoi.log)\n`)
+        assert.deepEqual(sb.calls(), ['wait'])
+      }))
+  }
+
+  for (const args of [['legacy'], ['agent', 'extra'], ['']]) {
+    t(`invalid argument ${JSON.stringify(args)} never runs the network wait`, () =>
+      withSandbox({}, (sb) => {
+        const r = run(sb, args, { STUB_WAIT_RC: '1' })
+        assert.notEqual(r.status, 0, r.stdout + r.stderr)
+        assert.deepEqual(sb.calls(), [])
+      }))
+  }
+}
+
+test('agent without the enable file fails closed and never falls back to chezmoi update', () =>
+  withSandbox({}, (sb) => {
+    const r = spawnSync('sh', [SCRIPT, 'agent'], { encoding: 'utf8', env: sb.env() })
+    assert.notEqual(r.status, 0, r.stdout + r.stderr)
+    assert.match(readFileSync(sb.marker, 'utf8'), /^agent pull\/apply failed: exit \d+/)
+    assert.deepEqual(sb.calls(), [])
+  }))
