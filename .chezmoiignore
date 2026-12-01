@@ -97,12 +97,12 @@ Library/LaunchAgents/com.rdegges.claude-remote-control.plist
 Library/LaunchAgents/com.rdegges.docker-prune.plist
 {{ end }}
 {{ if and (ne $role "legacy") (ne $role "services") }}
-.cron/chezmoi-update.sh
 .cron/vault-snapshot.sh
-Library/LaunchAgents/com.rdegges.chezmoi.plist
 Library/LaunchAgents/com.rdegges.vault-snapshot.plist
 {{ end }}
 {{ if hasPrefix "invalid" $role }}
+.cron/chezmoi-update.sh
+Library/LaunchAgents/com.rdegges.chezmoi.plist
 .cron/update.sh
 Library/LaunchAgents/com.rdegges.update.plist
 {{ end }}

@@ -9,7 +9,7 @@ import { render, source } from './render.mjs'
 
 const jobs = {
   services: ['chezmoi', 'tailscale-watchdog', 'update', 'vault-snapshot'],
-  agent: ['claude-remote-control', 'docker-prune', 'update'],
+  agent: ['chezmoi', 'claude-remote-control', 'docker-prune', 'update'],
 }
 const common = ['00-session-policy', 'preserve-ssh-config', 'install-packages', 'load-launch-agents']
 const hooks = {
@@ -27,6 +27,15 @@ test('every cron and launchd source has a role classification', () => {
 })
 
 const compare = (actual, expected) => assert.deepEqual([...actual].sort(), [...expected].sort())
+
+// A change here would make the hourly job try to reload itself on a live Mac.
+for (const role of ['legacy', 'services']) {
+  test(role + ' hourly plist matches the bytes loaded at 984f8c7', () => {
+    const plist = render('private_Library/LaunchAgents/com.rdegges.chezmoi.plist.tmpl',
+      { role, chezmoi: { os: 'darwin', homeDir: '/Users/mini' } })
+    assert.deepEqual(Buffer.from(plist), readFileSync(join(source, 'tests/roles/chezmoi-' + role + '.plist')))
+  })
+}
 
 test('the services hook check rejects a source that enables the Claude installer', t => {
   const home = mkdtempSync(join(tmpdir(), 'seeded-role-'))
@@ -95,14 +104,14 @@ for (const role of Object.keys(jobs)) {
         const cmd = parsed.ProgramArguments.at(-1)
         if (job === 'update') assert.ok(cmd.includes('update.sh ' + role + ';'))
         if (job === 'vault-snapshot') assert.ok(cmd.includes('--strict "$HOME/Vault/Personal"'))
-        if (job === 'chezmoi') assert.ok(cmd.includes('chezmoi-update.sh services;'))
+        if (job === 'chezmoi') assert.ok(cmd.includes('chezmoi-update.sh ' + role + ';'))
         if (job === 'tailscale-watchdog') assert.ok(cmd.includes('--markers-only'))
         return job
       })
       compare(plists, jobs[role])
       compare(readdirSync(join(home, '.brew')), ['Brewfile.' + role])
       compare(readdirSync(join(home, '.cron')), (role === 'agent' ? ['claude-remote-control.sh', 'cf-update.sh'] :
-        ['chezmoi-update.sh', 'vault-snapshot.sh', 'tailscale-watchdog.sh']).concat(['lib', 'update.sh', 'wait-for-network.sh']))
+        ['vault-snapshot.sh', 'tailscale-watchdog.sh']).concat(['chezmoi-update.sh', 'lib', 'update.sh', 'wait-for-network.sh']))
       for (const path of ['.config/aws', '.config/himalaya', '.agents/skills/work-tracking']) assert.equal(existsSync(join(home, path)), false)
       for (const path of ['.claude', '.codex', '.agents', '.config/herdr', '.config/opencode', '.config/vorssaint', '.tool-versions'])
         assert.equal(existsSync(join(home, path)), role === 'agent', path)

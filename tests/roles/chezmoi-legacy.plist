@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Managed by chezmoi (source: private_Library/LaunchAgents/com.rdegges.chezmoi.plist.tmpl). Do not edit in place. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.rdegges.chezmoi</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/sh</string>
+		<string>-c</string>
+		<string>{ date; $HOME/.cron/chezmoi-update.sh; } &gt; $HOME/.cron/logs/chezmoi.log 2&gt;&amp;1</string>
+	</array>
+	<key>StartCalendarInterval</key>
+	<array>
+		<dict>
+			<key>Minute</key>
+			<integer>15</integer>
+		</dict>
+	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>/Users/mini/.asdf/shims:/Users/mini/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+		<key>HOMEBREW_NO_ENV_HINTS</key>
+		<string>1</string>
+		<key>HOMEBREW_NO_AUTO_UPDATE</key>
+		<string>1</string>
+		<key>HOMEBREW_NO_ASK</key>
+		<string>1</string>
+	</dict>
+	<key>RunAtLoad</key>
+	<false/>
+	<key>ProcessType</key>
+	<string>Background</string>
+</dict>
+</plist>
