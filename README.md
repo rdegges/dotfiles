@@ -123,7 +123,7 @@ Of the two minis, only agent installs Claude Code and the pkms plugin.
 
 ### Herdr on the agent mini
 
-Automatic login starts the Herdr CLI server after a reboot without opening a terminal window.
+The Herdr CLI server starts at login without opening a terminal window. It depends on automatic login on the agent mini: without it, nothing starts after a reboot until someone logs in at the console.
 Herdr 0.9.5 needs a pseudoterminal because it has no headless start for a detached server and saved SSH machines reject `herdr server`.
 The login job starts the client, waits for the detached server, then hangs up the client.
 Changes to the plist or wrapper take effect at the next login or kickstart.
@@ -136,6 +136,7 @@ After a reboot, check the saved SSH machine from the MacBook:
 3. In that pane, read a known login keychain item with `security find-generic-password -s "$service" -w >/dev/null`. Check that `echo $?` prints `0`. Repeat the same read over bare SSH and check that it exits nonzero.
 4. In the pane, `launchctl managername` prints `Background` on the mini, as Herdr documents. The login job itself runs in Aqua.
 5. On the mini, check that the Herdr server has no TCP listener. Check that `ls -l ~/.config/herdr/{herdr,herdr-client}.sock` shows `srw-------` for both sockets.
+6. Check that an hourly reload leaves the server alone. On the mini, with the server running and the pane from step 2 still open, run `launchctl bootout gui/$UID/com.rdegges.herdr-server` and then `launchctl bootstrap gui/$UID ~/Library/LaunchAgents/com.rdegges.herdr-server.plist`. Check that `~/.cron/logs/herdr-server.log` says `already running; left alone`, that `herdr status server --json` still shows `running` and `capabilities.detached_server_daemon` as `true`, and that the pane is still open.
 
 After a crash or an incompatible Herdr upgrade, stop any running server with `herdr server stop`.
 Then run `launchctl kickstart gui/$UID/com.rdegges.herdr-server` on the mini. This also works over SSH.
