@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { testShells } from '../roles/shells.mjs'
+import test from 'node:test'
+import { macosShell, macosSkip, testShells } from '../roles/shells.mjs'
 
 const wrapper = fileURLToPath(new URL('../../dot_cron/executable_herdr-server.sh', import.meta.url))
 const read = path => readFileSync(path, 'utf8').trim()
@@ -22,6 +23,7 @@ wait "$child"
 const herdr = `#!/bin/sh
 if [ "$#" = 0 ]; then
     [ "$PWD" = "$HOME" ] || exit 4
+    [ "$CASE" != client-crash ] || exit 1
     exec python3 -c '
 import os, time
 with open("client", "w") as log: print(os.getpid(), file=log)
@@ -30,12 +32,18 @@ time.sleep(10)
 fi
 [ "$*" = 'status server --json' ] || exit 5
 if [ "$CASE" = already ]; then
-    echo '{"running":true,"capabilities":{"detached_server_daemon":false}}'
+    echo '{"running":true,"version":null,"capabilities":{"detached_server_daemon":false}}'
 elif [ ! -f "$HOME/client" ]; then
-    echo '{"running":false}'
+    case "$CASE" in
+        initial-hung) echo "$$" > "$HOME/hung"; exec /bin/sleep 10 ;;
+        initial-error) exit 1 ;;
+        *) echo '{"running":false}' ;;
+    esac
 else
     echo probe >> "$HOME/probes"
     case "$CASE" in
+        late) if [ "$(wc -l < "$HOME/probes")" -lt 5 ]; then echo '{"running":false}'; exit 0; fi
+            echo '{"running":true,"capabilities":{"detached_server_daemon":true}}' ;;
         invalid) echo '{' ;;
         stopped) echo '{"running":false,"capabilities":{"detached_server_daemon":true}}' ;;
         attached) echo '{"running":true,"capabilities":{"detached_server_daemon":false}}' ;;
@@ -64,7 +72,7 @@ if key == 'capabilities.detached_server_daemon' and value:
     open('ready', 'w').close()
 `
 
-function run(t, shell, scenario, success) {
+function run(t, shell, scenario, success, { realPlutil = false } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'herdr login '))
   t.after(() => rmSync(home, { recursive: true, force: true }))
   const path = name => join(home, name)
@@ -77,12 +85,14 @@ function run(t, shell, scenario, success) {
   if (scenario !== 'missing') stub('herdr', herdr)
   stub('script', script)
   stub('stty', stty)
-  stub('plutil', plutil)
+  if (!realPlutil) stub('plutil', plutil)
+  const tmp = path('tmp')
+  if (scenario !== 'no-tmp') mkdirSync(tmp)
   stub('sleep', '#!/bin/sh\n[ "$1" = 1 ] || exit 1\necho tick >> "$HOME/ticks"\n[ ! -f "$HOME/ready" ] || echo tick >> "$HOME/grace"\nexec /bin/sleep 0.05\n')
   for (const name of ['pkill', 'killall']) stub(name, '#!/bin/sh\necho "$0 $*" >> "$HOME/unsafe"\nexit 1\n')
   const result = spawnSync(shell, [wrapper], {
     cwd: '/', input: 'not /dev/null', encoding: 'utf8', timeout: 8000,
-    env: { HOME: home, PATH: bin + ':/usr/bin:/bin', CASE: scenario, TERM: 'xterm-256color' },
+    env: { HOME: home, PATH: bin + ':/usr/bin:/bin', CASE: scenario, TERM: 'xterm-256color', TMPDIR: tmp },
   })
   assert.ifError(result.error)
   assert.equal(result.status, success ? 0 : 1, result.stdout + result.stderr)
@@ -90,6 +100,8 @@ function run(t, shell, scenario, success) {
   if (!success) assert.match(read(marker), /herdr-server: .+ \(see ~\/.cron\/logs\/herdr-server\.log\)/)
   assert.equal(existsSync(path('.cron/logs/herdr-server.ok')), success)
   assert.equal(existsSync(path('unsafe')), false)
+  // The EXIT trap removes the status file on every path, including a killed probe.
+  if (scenario !== 'no-tmp') assert.deepEqual(readdirSync(tmp), [])
   return { path, log: result.stdout + result.stderr }
 }
 
@@ -131,4 +143,49 @@ for (const shell of ['sh', 'bash']) {
       assert.equal(existsSync(path('client')), false)
     })
   }
+}
+
+// Tester additions: the paths above leave the initial-probe timeout, a failed
+// first probe, an early client exit, a late server and mktemp failure unpinned.
+for (const shell of ['sh', 'bash']) {
+  const check = (name, fn) => testShells(name, fn, shell)
+  check('a hung first status probe fails within the budget and starts no client', (t, shell) => {
+    const { path, log } = run(t, shell, 'initial-hung', false)
+    assert.match(log, /initial server status timed out/)
+    assert.equal(existsSync(path('scripts')), false)
+    assert.throws(() => process.kill(Number(read(path('hung'))), 0), { code: 'ESRCH' })
+    const ticks = read(path('ticks')).split('\n').length
+    assert.ok(ticks >= 30 && ticks <= 31, String(ticks))
+  })
+  check('a failing first status probe counts as no server and starts the client', (t, shell) => {
+    const { path, log } = run(t, shell, 'initial-error', true)
+    assert.match(log, /detached server ready/)
+    assert.equal(read(path('hup')), read(path('scripts')))
+  })
+  check('a client that exits before the server is ready fails fast without a hangup', (t, shell) => {
+    const { path, log } = run(t, shell, 'client-crash', false)
+    assert.match(log, /client exited or detached server did not become ready/)
+    assert.equal(existsSync(path('hup')), false)
+    assert.ok(read(path('ticks')).split('\n').length <= 3)
+  })
+  check('a server that becomes ready after several probes succeeds', (t, shell) => {
+    const { path, log } = run(t, shell, 'late', true)
+    assert.match(log, /detached server ready/)
+    assert.equal(read(path('probes')).split('\n').length, 5)
+    assert.throws(() => process.kill(Number(read(path('client'))), 0), { code: 'ESRCH' })
+  })
+  check('an unusable TMPDIR fails closed before any probe', (t, shell) => {
+    const { path, log } = run(t, shell, 'no-tmp', false)
+    assert.match(log, /cannot create status file/)
+    assert.equal(existsSync(path('scripts')), false)
+  })
+}
+
+// The stubs above replace plutil. Only macOS has the real one; it must read the
+// JSON that herdr prints, including a null field and a false flag.
+for (const scenario of ['ready', 'already', 'attached']) {
+  test('macos sh: real plutil reads herdr status JSON: ' + scenario, { skip: macosSkip }, t => {
+    const { path } = run(t, macosShell('sh'), scenario, scenario !== 'attached', { realPlutil: true })
+    assert.equal(existsSync(path('scripts')), scenario !== 'already')
+  })
 }

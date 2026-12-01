@@ -63,7 +63,20 @@
     "macos bash: detached server readiness and client cleanup: hung",
     "macos bash: detached server readiness and client cleanup: ignore-hup",
     "macos bash: pty size fails closed: set-fails",
-    "macos bash: pty size fails closed: wrong-size"
+    "macos bash: pty size fails closed: wrong-size",
+    "macos sh: a hung first status probe fails within the budget and starts no client",
+    "macos sh: a failing first status probe counts as no server and starts the client",
+    "macos sh: a client that exits before the server is ready fails fast without a hangup",
+    "macos sh: a server that becomes ready after several probes succeeds",
+    "macos sh: an unusable TMPDIR fails closed before any probe",
+    "macos bash: a hung first status probe fails within the budget and starts no client",
+    "macos bash: a failing first status probe counts as no server and starts the client",
+    "macos bash: a client that exits before the server is ready fails fast without a hangup",
+    "macos bash: a server that becomes ready after several probes succeeds",
+    "macos bash: an unusable TMPDIR fails closed before any probe",
+    "macos sh: real plutil reads herdr status JSON: ready",
+    "macos sh: real plutil reads herdr status JSON: already",
+    "macos sh: real plutil reads herdr status JSON: attached"
   ],
   "tests/cron/launch-agents.test.mjs": [
     "macos bash: loader: fresh machine: bootstraps every agent from ~/Library/LaunchAgents, exits 0, makes ~/.cron/logs",

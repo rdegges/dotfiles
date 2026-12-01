@@ -218,3 +218,13 @@ testShells('agent Cloudflare install passes the shim path and returns the update
   assert.equal(r.status, 19, r.stderr)
   assert.equal(r.stdout, home + '/.asdf/shims:/usr/bin:/bin\ntrue\n')
 })
+
+// Tester addition: the role render above covers services and agent only. The
+// Herdr wrapper and its login plist must also stay off every legacy Mac.
+for (const data of [{}, { role: 'legacy' }, { role: 'legacy', work: true }, { role: 'legacy', homelab: true }, { role: 'services' }, { role: 'agent' }]) {
+  test('only the agent role manages the Herdr login files ' + JSON.stringify(data), () => {
+    const ignored = render('.chezmoiignore', data).split('\n').map(line => line.trim())
+    for (const file of ['.cron/herdr-server.sh', 'Library/LaunchAgents/com.rdegges.herdr-server.plist'])
+      assert.equal(ignored.includes(file), data.role !== 'agent', file)
+  })
+}
