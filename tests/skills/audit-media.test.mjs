@@ -1256,7 +1256,8 @@ test('leak check: a gone Gluetun container and a failed read are cannot evaluate
   // Updated: the paragraph covers each dependent.
   // Updated in gate round 3 (Design A): the watchdog reattaches a running one; the audit reports it.
   assert.match(s1, /If `NetworkMode` is `container:<ID>` of a container that no longer exists, or of a stopped container that is not Gluetun, the dependent is offline\. That is not a Leak, and the result is cannot evaluate\. Do not stop the dependent\. If the dependent runs, the watchdog reattaches it: report it, and do not fix it, as "Tunnel or route fault" in Step 5 says\. If it is stopped on purpose and no open marker exists, report it\. The audit does not start it/)
-  assert.match(s1, /If the leak check cannot be evaluated, do not stop qBittorrent\. Hold the torrent actions as "Stack fixes" says, and put the item first in the report/)
+  // Updated in gate round 4: the rule names each dependent, not only qBittorrent.
+  assert.match(s1, /If the leak check cannot be evaluated, do not stop a running dependent\. Hold the torrent actions as "Stack fixes" says, and put the item first in the report/)
   assert.match(flat(stackFixes()), /If the leak check gave cannot evaluate, hold the queue and seed torrent actions until the qBittorrent-side check passes\. Put the item first in the report\. The hold does not stop qBittorrent\./)
 })
 
@@ -1520,7 +1521,7 @@ test('every recreate uses --pull never; the only recreate is the stopped one of 
   assert.equal(gluetun.length, 0, `${gluetun.length} Gluetun \`up -d\` calls found, not 0`)
   assert.doesNotMatch(skill, /docker pull|--pull (always|missing)/)
   const out = hardLimit('Outside the stack, and host-level changes.')
-  assert.match(out, /Image updates belong to update-homelab: this skill pulls no image and changes no image tag\. It edits no compose file and no `\.env` file: each such change is a decision for the user\. Its only compose calls are the dry run and the stopped recreate in "Start a Gluetun dependent safely", and it runs no compose `up -d`\./)
+  assert.match(out, /Image updates belong to update-homelab: this skill pulls no image and changes no image tag\. It edits no compose file and no `\.env` file: each such change is a decision for the user\. Its only compose calls are the route read, the dry run, and the stopped recreate in "Start a Gluetun dependent safely", and it runs no compose `up -d`\./)
   assert.match(out, /Each container recreate in this skill uses `--pull never`\. Every compose call that creates, recreates, or starts a dependent also names the Gluetun service, and never uses `--no-deps`/)
   assert.doesNotMatch(skill, /compose or `\.env` edit/)
 })
@@ -1588,7 +1589,8 @@ test('missing items: a read-only count, no sweep, and "Needs your decision" when
 test('Step 6: stack checks again; a stopped dependent starts only through the "Start a Gluetun dependent safely" procedure', () => {
   const s6 = flat(section('Step 6'))
   assert.match(s6, /After the stack fixes, do each Stack health check again that was a fault, and check again each setting that you changed\. A stopped dependent starts only through "Start a Gluetun dependent safely" in "Stack fixes"/)
-  assert.match(s6, /After the early write, do the checks of the rows that read qBittorrent again when qBittorrent runs again/)
+  // Updated in gate round 4: item 12 names each dependent, not only qBittorrent.
+  assert.match(s6, /After the early write, do the checks of the rows that read a stopped dependent \(qBittorrent or SABnzbd\) again when that dependent runs again\. Cannot evaluate stays only if the dependent does not come back\./)
 })
 
 test('Step 7: a Stack health list first, one line per check, and the stop and leak lines before the result', () => {
@@ -1853,6 +1855,9 @@ test('the procedure re-reads NetworkMode before any start, and keeps a misrouted
   assert.match(p, /If `NetworkMode` is `container:<current Gluetun ID>`, start the dependent/)
   // Updated: the stopped recreate is gated on an unchanged Gluetun config hash, and names Gluetun.
   // Updated in gate round 2: a dry run of the same `up` gates the stopped recreate (no config-hash compare).
+  // Updated in gate round 4: the route read comes first, before any write of step b, then the dry run.
+  assert.match(p, /First read the route that compose gives the dependent/)
+  assert.match(p, /If the route read passes, read the `NetworkMode` of the dependent and the current Gluetun ID/)
   assert.match(p, /If not, first run the same recreate as a dry run/)
   assert.match(p, /If the dry run names no Recreate, Create, or Start for the Gluetun container, recreate the dependent stopped, in one `up` that names Gluetun/)
   assert.match(p, /Then read `NetworkMode` again\. If it is now `container:<current Gluetun ID>`, start the dependent/)
@@ -2457,15 +2462,17 @@ test('"Start a Gluetun dependent safely" replaces "Start qBittorrent safely" and
   assert.match(flat(stackFix('Tunnel or route fault.')), /run "Start a Gluetun dependent safely" once for each dependent that has an open marker/)
 })
 
-test('the watchdog pause file wraps only the procedure\'s writes, a stale one mails an error, and its log is a read-only input', () => {
+test('the watchdog pause file wraps only the procedure\'s reads and writes, a forgotten one stops all repair, and its log is a read-only input', () => {
   const sf = flat(stackFixes())
   // Updated in gate round 2: the pause covers only the writes to Gluetun or a dependent and their checks.
   // Updated in gate round 3 (Design A): the audit writes nothing to Gluetun, so the pause wraps only each
   // call of the procedure, and is never held while the watchdog must repair Gluetun.
-  const first = 'Do these before all other fixes. If memory records a watchdog with a pause file for the VPN project, create the pause file right before the first write of each call of "Start a Gluetun dependent safely" (its stopped recreate or its `docker start`). Delete it when that call ends, on every exit path. Report a pause file you could not create or delete.'
+  // Updated in gate round 4: the pause covers step b's reads too, and the 6-hour expiry is not current behaviour.
+  const first = 'Do these before all other fixes. If memory records a watchdog with a pause file for the VPN project, create the pause file right before the reads of step b of each call of "Start a Gluetun dependent safely" (the route read, the `NetworkMode` and Gluetun ID reads, and the dry run), so that the reads that gate a write and the write run under one pause. Delete it when that call ends, on every exit path. Report a pause file you could not create or delete.'
   assert.match(sf, /Create it at no other time: while it exists, the watchdog repairs neither Gluetun nor a dependent\./)
   assert.ok(sf.trim().startsWith(first), `the pause-file step does not follow "Do these before all other fixes.": ${sf.slice(0, 160)}`)
-  assert.match(sf, /The watchdog treats a pause file older than 6 hours as stale and mails an error\./)
+  assert.match(sf, /The watchdog does not clear a pause file, and a forgotten one stops all repair\. Memory records whether the watchdog alerts on a stale one\./)
+  assert.doesNotMatch(skill, /6 hours/)
   assert.ok(sf.indexOf('pause file') < sf.indexOf('**The standing stop rule.**'), 'the pause-file step comes after a stack-fix rule')
   // The pause file is the one file delete outside the tagged list; it is named, like the webhook undo.
   assert.match(flat(subsection(act(), 'The deletes this skill can do')), /The watchdog pause file in "Stack fixes" is not on it either: the run deletes only the pause file that it created, and that file is no user data\./)
@@ -2527,10 +2534,12 @@ test('both skills define "stopped on purpose" with the same exit codes and the s
   assert.match(flat(stackFix('Tunnel or route fault.')), /If Gluetun is stopped on purpose, the watchdog leaves it stopped/)
 })
 
-test('both skills give the same watchdog pause-file rule: create before the first write, delete on every exit path, stale after 6 hours', () => {
+// Updated in gate round 4: the watchdog has no age check (autoheal.sh logs "paused" and exits 0), so
+// neither skill states the 6-hour expiry as current behaviour.
+test('both skills give the same watchdog pause-file rule: delete on every exit path, and the watchdog does not clear a forgotten one', () => {
   const am = flat(stackFixes())
   const uh = flat(homelab)
-  for (const t of ['on every exit path. Report a pause file you could not create or delete.', 'The watchdog treats a pause file older than 6 hours as stale and mails an error.']) {
+  for (const t of ['on every exit path. Report a pause file you could not create or delete.', 'The watchdog does not clear a pause file, and a forgotten one stops all repair. Memory records whether the watchdog alerts on a stale one.']) {
     assert.ok(am.includes(t), `audit-media lacks "${t}"`)
     assert.ok(uh.includes(t), `update-homelab lacks "${t}"`)
   }
@@ -2595,7 +2604,8 @@ test('design rule: every compose call on a Gluetun dependent, in either skill, n
 // Updated in gate round 2: the config-hash compare is replaced by a dry run of the same `up`.
 test('procedure step b: a dry run of the same up first, then one stopped recreate that names Gluetun, with no --no-deps', () => {
   const p = flat(procedure())
-  inOrder(p, ['If not, first run the same recreate as a dry run', '`docker compose -p <project> -f <files> up --dry-run --no-start --pull never <gluetun service> <dependent service>`',
+  // Updated in gate round 4: the route read precedes the dry run.
+  inOrder(p, ['First read the route that compose gives the dependent', 'If the route read passes, read the `NetworkMode`', 'If not, first run the same recreate as a dry run', '`docker compose -p <project> -f <files> up --dry-run --no-start --pull never <gluetun service> <dependent service>`',
     'If the dry run names no Recreate, Create, or Start for the Gluetun container, recreate the dependent stopped',
     '`docker compose -p <project> -f <files> up --no-start --pull never <gluetun service> <dependent service>`'], 'procedure step b')
   assert.match(p, /If the dry run fails, its output cannot be read, or it names a Recreate, Create, or Start for the Gluetun container, do not recreate: the real `up` would recreate Gluetun and leave it created but not running, which strands each running dependent\. A changed Gluetun config and a moved Gluetun image tag both show here\. Keep the dependent stopped, keep the marker open, put it under "Needs your decision" as a compose routing fault, and end the procedure\. The outcome is "not started"/)
@@ -2840,7 +2850,8 @@ test('the procedure states the outcome when a call leaves the dependent `created
   assert.match(p, /\*\*e\.\*\* Last, on every path, read the `\.State\.Status`, `\.State\.ExitCode`, and `\.State\.Error` of the dependent/)
   assert.match(p, /If it does not run and is not stopped on purpose, the start failed: for example, the stopped recreate of step b left it `created`, or a `docker start` failed and set `State\.Error`\./)
   assert.match(p, /A `docker stop` does not change a `created` container, and no call makes a container stopped on purpose without a start\. So make no other call on it\./)
-  assert.match(p, /Keep the marker open, write the state into it, and put the item first in the report: the watchdog can bring the dependent up outside this procedure once Gluetun is healthy and no pause file exists\. The outcome is "not started"\./)
+  // Updated in gate round 4: the watchdog hand-off is now on a route that the procedure proved before the write.
+  assert.match(p, /Keep the marker open, write the state into it, and put the item first in the report\. The watchdog can bring the dependent up once Gluetun is healthy and no pause file exists\. It then starts on the Gluetun namespace, a route that this procedure proved before the write: step b writes only after the route read gave `service:<gluetun service>`, and starts only on `container:<current Gluetun ID>`\. The outcome is "not started"\./)
 })
 
 // --- Gate round 3 rework: the watchdog owns Gluetun recovery (Design A) -------
@@ -2914,7 +2925,8 @@ test('design A: the report puts a failed start and a check still down first, wit
 
 test('design A: the pause file is never held while the watchdog must act', () => {
   const sf = flat(stackFixes())
-  assert.match(sf, /create the pause file right before the first write of each call of "Start a Gluetun dependent safely" \(its stopped recreate or its `docker start`\)\. Delete it when that call ends, on every exit path\./)
+  // Updated in gate round 4: the pause starts before step b's reads, not before its first write.
+  assert.match(sf, /create the pause file right before the reads of step b of each call of "Start a Gluetun dependent safely" \(the route read, the `NetworkMode` and Gluetun ID reads, and the dry run\), so that the reads that gate a write and the write run under one pause\. Delete it when that call ends, on every exit path\./)
   assert.match(flat(stackFix('Tunnel or route fault.')), /Make sure that no pause file of this run exists, so that the watchdog can act\./)
   assert.doesNotMatch(sf, /before the first stack fix|through the queue and library fixes/)
 })
@@ -2967,10 +2979,16 @@ test('the procedure never hands the watchdog a recreated dependent whose route i
   assert.ok(stillNot.length > 'If it is still not'.length && b.indexOf('If it is still not', realUp) > realUp, 'premise: step b has no "still not" branch after the stopped recreate')
   assert.match(stillNot, /do not start it/, 'premise: the "still not" branch no longer refuses the start')
   assert.match(e, /on every path/, 'premise: step e no longer runs on every path')
-  // The requirement: one of the two guards exists.
-  const routeGatedBeforeRecreate = /network_mode|compose config|planned route/i.test(b.slice(0, realUp))
-  const handoffExcludesBadRoute = /NetworkMode|route/.test(e) || /watchdog[^.]*\b(not|never|cannot)\b/.test(stillNot)
-  assert.ok(routeGatedBeforeRecreate || handoffExcludesBadRoute,
+  // The requirement. Tightened in gate round 4, as the bdfl ruled: only a real route gate passes, not
+  // wording. Step b must hold a filtered compose `config` read of the dependent's `network_mode` that
+  // passes only on `service:<gluetun service>`, placed before the dry run and before the real `up --no-start`.
+  const dryRun = b.indexOf('`docker compose -p <project> -f <files> up --dry-run --no-start')
+  assert.ok(dryRun >= 0 && dryRun < realUp, 'premise: step b has no dry run before the stopped recreate')
+  const gateRead = b.indexOf('`docker compose -p <project> -f <files> config --format json | python3 -c \'import json,sys; print(json.load(sys.stdin)["services"]["<dependent service>"]["network_mode"])\'`')
+  const passRule = b.indexOf('Only an exit code of 0 and a value of exactly `service:<gluetun service>` pass')
+  const refuse = b.indexOf('do not run the dry run or the recreate')
+  const routeGatedBeforeRecreate = gateRead >= 0 && passRule > gateRead && refuse > passRule && refuse < dryRun
+  assert.ok(routeGatedBeforeRecreate,
     'step b can leave a misrouted dependent `created` ("If it is still not, do not start it"), and step e hands every ' +
     '`created` dependent to the watchdog, which starts it: the audit refuses the start and the watchdog makes it.\n' +
     `step b, after the recreate: "${stillNot.slice(0, 220)}"\nstep e: "${e.slice(0, 400)}"`)
@@ -2993,7 +3011,8 @@ test('the stopped-on-purpose set holds 137, the exit code of a timed-out `docker
 // left `created` by an `up --no-start` that met a half-done watchdog recreate.
 // One way: create the pause file before the first read that gates a write (the
 // step b reads and the dry run), and delete it on every exit path as now.
-test('PROPOSED CONTRACT: the pause file covers the reads and the dry run that gate the procedure\'s writes', { todo: true }, () => {
+// Promoted in gate round 4 (bdfl item 4).
+test('the pause file covers the reads and the dry run that gate the procedure\'s writes', () => {
   assert.match(flat(stackFixes()), /create the pause file (right )?before (the reads of step b|step b|the dry run)/)
 })
 
@@ -3004,6 +3023,70 @@ test('PROPOSED CONTRACT: the pause file covers the reads and the dry run that ga
 // that cannot come, and the report does not say why. One way: read whether any
 // pause file exists in step 3; if one exists that this run did not create, report
 // it (with its age) and skip the rechecks.
-test('PROPOSED CONTRACT: "Tunnel or route fault" reports a pause file this run did not create instead of waiting on a paused watchdog', { todo: true }, () => {
+// Promoted in gate round 4 (bdfl item 5).
+test('"Tunnel or route fault" reports a pause file this run did not create instead of waiting on a paused watchdog', () => {
   assert.match(flat(stackFix('Tunnel or route fault.')), /pause file (that|which) this run did not create|pause file of another (tool|run)/)
+  assert.match(flat(stackFix('Tunnel or route fault.')), /If there is a pause file that this run did not create, the watchdog cannot act: put it first in the report, with its age, and skip step 4\./)
+})
+
+// --- Gate round 4 rework: one invariant for every audit write -----------------
+//
+// The bdfl's invariant (round 4): the audit makes no write that leaves a
+// dependent in a state the watchdog would start, unless the audit has already
+// proven the route the dependent would have once started. Measured with Compose
+// 2.20.1 in docker:dind (proof-r5): `config --format json` exists; piped into the
+// step b filter it prints `service:owner` for `network_mode: service:owner`,
+// `host` for `network_mode: host`, and exits 1 with KeyError for a service on a
+// named bridge network, for a service with no network key, and for an unknown
+// service; a failed compose read exits 1; the unfiltered output holds a planted
+// environment secret and the filtered output does not; no container changed.
+// A pass proves only that the skill text states these rules.
+
+test('round 4, item 1: the invariant is stated once, in the skill\'s own words', () => {
+  const inv = 'The audit makes no write that leaves a dependent in a state the watchdog would start, unless the audit has already proven the route the dependent would have once started.'
+  assert.equal(skill.split(inv).length - 1, 1, 'the invariant is not stated exactly once')
+  assert.ok(flat(stackFixes()).includes(inv), 'the invariant is not in "Stack fixes"')
+})
+
+test('round 4, item 1: step b makes no write (no start, no dry run, no recreate) when the route read fails or is not exactly the Gluetun service', () => {
+  const p = flat(procedure())
+  assert.match(p, /If the read fails, its output cannot be parsed, the `network_mode` key is missing, or the value is anything else, make no write: do not start the dependent, and do not run the dry run or the recreate\. Keep the dependent stopped\. This branch makes no write, so a dependent that `docker stop` left stopped on purpose stays so, and the watchdog leaves it alone\. Keep the marker open, put it under "Needs your decision" as a compose routing fault, and end the procedure\. The outcome is "not started"\./)
+  assert.match(p, /The read prints one value, and the unfiltered output is never printed, saved, or logged\./)
+  // The route read comes before every write of step b: the `docker start`, the dry run, and the stopped recreate.
+  // The watchdog brings a dependent up through compose, so the compose route is the one a watchdog start gives it.
+  inOrder(p, ['First read the route that compose gives the dependent', 'config --format json', 'make no write: do not start the dependent', 'start the dependent with `docker start`', 'up --dry-run --no-start', 'up --no-start --pull never'], 'procedure step b')
+  assert.match(p, /The watchdog brings a dependent up through compose, so this is the route that the dependent gets if the watchdog starts it\./)
+})
+
+test('round 4, owner rule: every compose `config` call in either skill is filtered to one value, and none prints the full config', () => {
+  let seen = 0
+  for (const [name, text] of [['audit-media', skill], ['update-homelab', homelab]]) {
+    for (const m of text.matchAll(/`([^`\n]*)`/g)) {
+      // A compose `config` subcommand: "config" followed by a flag, a pipe, or the end of the span.
+      if (!/(^|\s)config(\s+--|\s*\||\s*$)/.test(m[1])) continue
+      seen++
+      assert.doesNotMatch(m[1], /--hash/, `${name}: a config --hash call: ${m[1]}`)
+      assert.match(m[1], /^docker compose -p <project> -f <files> config --format json \| python3 -c 'import json,sys; print\(json\.load\(sys\.stdin\)(\["[^"\]]+"\])+\)'$/,
+        `${name}: a compose config call that is not filtered to one value prints the VPN login: ${m[1]}`)
+    }
+  }
+  assert.equal(seen, 1, `${seen} compose config calls found, not 1 (the step b route read)`)
+  assert.match(flat(section('Step 1')), /Never print, save, or log the full output of a compose config call: it holds the VPN login too\./)
+})
+
+test('round 4, item 3: a dependent that the kill-switch probe stopped is not started again, because the Gluetun-side check does not run the probe', () => {
+  const sf = flat(stackFixes())
+  assert.match(sf, /The marker records the trigger: the `NetworkMode`, an equal IP family, or the kill-switch probe\./)
+  const a = flat(procedure()).match(/\*\*a\.\*\*[^*]*/)[0]
+  assert.match(a, /If the trigger in any open marker of the dependent is the kill-switch probe, do not start it: the Gluetun-side check does not run the probe, so it cannot prove that this leak is gone\. Keep the marker open, put it under "Needs your decision" as a Gluetun firewall fault, and end the procedure\. The outcome is "not started"\./)
+  // The premise: the Gluetun-side check really excludes the probe.
+  assert.match(sf, /The kill-switch part of Safe and of Unproven does not apply either: the probe runs inside a dependent/)
+})
+
+test('round 4, item 7: the cannot-evaluate leak check and the Step 6 recheck name each dependent, not only qBittorrent', () => {
+  assert.match(flat(section('Step 1')), /If the leak check cannot be evaluated, do not stop a running dependent\./)
+  assert.doesNotMatch(flat(section('Step 1')), /If the leak check cannot be evaluated, do not stop qBittorrent/)
+  const s6 = flat(section('Step 6'))
+  assert.match(s6, /12\. After the early write, do the checks of the rows that read a stopped dependent \(qBittorrent or SABnzbd\) again when that dependent runs again\./)
+  assert.doesNotMatch(s6, /rows that read qBittorrent again when qBittorrent runs again/)
 })
