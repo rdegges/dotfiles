@@ -2538,7 +2538,7 @@ test('kill-switch probe: an unbound read, a tunnel-bound read, and bound reads i
   const k = killSwitch()
   assert.match(k, /Run the probe inside the dependent \(`docker exec`\)/)
   // Updated: names come from /sys/class/net or have the @ifN suffix removed, and each bound read forces the interface (`if!`).
-  assert.match(k, /Take the interface names of the container from `\/sys\/class\/net` \(each entry that is a folder\), or from `ip -o link show` with the `@ifN` suffix removed: `eth0@if112` is `eth0`/)
+  assert.match(k, /Take the interface names of the container from `\/sys\/class\/net`, but only each entry that has an `ifindex` file \(`\/sys\/class\/net\/<name>\/ifindex` exists\)[^.]*\. Or take them from `ip -o link show` with the `@ifN` suffix removed: `eth0@if112` is `eth0`/)
   for (const t of ['The unbound read: `curl -4`', 'The tunnel read: `curl -4 --interface \'if!<tunnel interface>\'`',
     'The bound reads: `curl -4 --interface \'if!<interface>\'` and `curl -6 --interface \'if!<interface>\'`, for each interface that is not the tunnel and not loopback']) {
     assert.ok(k.includes(t), `the kill-switch probe lacks "${t}"`)
@@ -2848,4 +2848,30 @@ test('a crashed dependent goes into the Gluetun up; only a dependent stopped on 
   assert.match(ladderStep(4), /A dependent that crashed \(stopped, but not on purpose\) goes into this `up`, and step 5 checks it\./)
   // qBittorrent is never in that `up`: a crashed one gets a marker in step 1 and returns through the procedure.
   assert.match(ladderStep(1), /unless it crashed \(it is stopped, but not on purpose, as step 4 defines it\) and no open marker exists: then write the marker/)
+})
+
+// --- Gate round 1, live read: the probe form on the real dependents -----------
+//
+// Read-only run inside qBittorrent and SABnzbd (curl 8.23.0, musl):
+// `/sys/class/net` lists `bonding_masters`, a plain file with no `ifindex`, and
+// `curl --interface 'if!bonding_masters'` exits 45, so a plain listing made the
+// probe unproven on every run. `-6` reads against an echo service with no AAAA
+// record exit 6 (could not resolve), also on the tunnel; against a service with
+// AAAA they exit 7 on `eth0`. So exit 6 on a `-6` read says nothing about the
+// interface. A pass proves only that the skill text states these rules.
+
+test('kill-switch probe: only /sys/class/net entries with an ifindex file are interfaces', () => {
+  const k = killSwitch()
+  assert.match(k, /only each entry that has an `ifindex` file \(`\/sys\/class\/net\/<name>\/ifindex` exists\): `bonding_masters` is a plain file, not an interface\./)
+  assert.doesNotMatch(k, /each entry that is a folder/)
+})
+
+test('kill-switch probe: exit 6 on a -6 read moves to an echo service with IPv6 and never makes the probe unproven; on a -4 read it stays "cannot run"', () => {
+  const k = killSwitch()
+  assert.match(k, /On a `-4` read, exit 6 \(could not resolve the host\) is such a miss\./)
+  assert.match(k, /On a `-6` read, exit 6 means that the echo service has no IPv6 address, so that try is not a `-6` read: try another recorded echo service that has one\./)
+  assert.match(k, /If no recorded echo service resolves in IPv6, the `-6` reads count toward neither pass nor unproven\./)
+  assert.match(k, /A `-6` read that gives an IP on an interface that is not the tunnel is still a leak\./)
+  // The IPv4 side stays fail-closed: the bind and miss rule still makes the read "cannot run".
+  assert.ok(k.indexOf('that bound read cannot run') < k.indexOf('On a `-4` read, exit 6'), 'the exit-6 rule does not follow the bind rule that it refines')
 })
