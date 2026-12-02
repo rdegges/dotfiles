@@ -2,11 +2,12 @@
 {{- $role := includeTemplate ".chezmoitemplates/machine-role" . -}}
 {{- $excluded := list -}}
 {{- if eq $role "services" -}}
-{{-   $excluded = list "docker-prune" "claude-remote-control" "app-update" -}}
+{{-   $excluded = list "docker-prune" "claude-remote-control" "app-update" "herdr-server" -}}
 {{- else if eq $role "agent" -}}
 {{-   $excluded = list "vault-snapshot" "tailscale-watchdog" "app-update" -}}
 {{- else if eq $role "legacy" -}}
 {{-   if not (index . "homelab") }}{{ $excluded = list "tailscale-watchdog" "app-update" }}{{ end -}}
+{{-   $excluded = append $excluded "herdr-server" -}}
 {{-   if index . "work" }}{{ $excluded = append $excluded "claude-remote-control" }}{{ end -}}
 {{- end -}}
 {{- if has $role (list "legacy" "services" "agent") -}}

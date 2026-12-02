@@ -9,7 +9,7 @@ import { render, source } from './render.mjs'
 
 const jobs = {
   services: ['chezmoi', 'tailscale-watchdog', 'update', 'vault-snapshot'],
-  agent: ['chezmoi', 'claude-remote-control', 'docker-prune', 'update'],
+  agent: ['chezmoi', 'claude-remote-control', 'docker-prune', 'herdr-server', 'update'],
 }
 const common = ['00-session-policy', 'preserve-ssh-config', 'install-packages', 'load-launch-agents']
 const hooks = {
@@ -22,7 +22,7 @@ test('every cron and launchd source has a role classification', () => {
   const plistNames = readdirSync(join(source, 'private_Library/LaunchAgents')).map(f => f.replace(/^com\.rdegges\.|\.plist\.tmpl$/g, ''))
   compare(plistNames, new Set([...jobs.agent, ...jobs.services, 'app-update']))
   compare(readdirSync(join(source, 'dot_cron')), ['lib', ...['app-update', 'cf-update', 'chezmoi-update', 'tailscale-watchdog',
-    'tool-versions-bump', 'update', 'vault-snapshot', 'wait-for-network'].map(name => 'executable_' + name + '.sh'),
+    'herdr-server', 'tool-versions-bump', 'update', 'vault-snapshot', 'wait-for-network'].map(name => 'executable_' + name + '.sh'),
     'executable_claude-remote-control.sh.tmpl'])
 })
 
@@ -110,7 +110,7 @@ for (const role of Object.keys(jobs)) {
       })
       compare(plists, jobs[role])
       compare(readdirSync(join(home, '.brew')), ['Brewfile.' + role])
-      compare(readdirSync(join(home, '.cron')), (role === 'agent' ? ['claude-remote-control.sh', 'cf-update.sh'] :
+      compare(readdirSync(join(home, '.cron')), (role === 'agent' ? ['claude-remote-control.sh', 'cf-update.sh', 'herdr-server.sh'] :
         ['vault-snapshot.sh', 'tailscale-watchdog.sh']).concat(['chezmoi-update.sh', 'lib', 'update.sh', 'wait-for-network.sh']))
       for (const path of ['.config/aws', '.config/himalaya', '.agents/skills/work-tracking']) assert.equal(existsSync(join(home, path)), false)
       for (const path of ['.claude', '.codex', '.agents', '.config/herdr', '.config/opencode', '.config/vorssaint', '.tool-versions'])
@@ -218,3 +218,13 @@ testShells('agent Cloudflare install passes the shim path and returns the update
   assert.equal(r.status, 19, r.stderr)
   assert.equal(r.stdout, home + '/.asdf/shims:/usr/bin:/bin\ntrue\n')
 })
+
+// Tester addition: the role render above covers services and agent only. The
+// Herdr wrapper and its login plist must also stay off every legacy Mac.
+for (const data of [{}, { role: 'legacy' }, { role: 'legacy', work: true }, { role: 'legacy', homelab: true }, { role: 'services' }, { role: 'agent' }]) {
+  test('only the agent role manages the Herdr login files ' + JSON.stringify(data), () => {
+    const ignored = render('.chezmoiignore', data).split('\n').map(line => line.trim())
+    for (const file of ['.cron/herdr-server.sh', 'Library/LaunchAgents/com.rdegges.herdr-server.plist'])
+      assert.equal(ignored.includes(file), data.role !== 'agent', file)
+  })
+}

@@ -1,0 +1,6 @@
+{{- /* Start the detached Herdr server in the agent Mac's login session. */ -}}
+{{ template "launchagent.plist" (dict
+	"label" "com.rdegges.herdr-server"
+	"login" true
+	"command" `TERM=xterm-256color exec "$HOME/.cron/herdr-server.sh" > "$HOME/.cron/logs/herdr-server.log" 2>&1`
+	"home" .chezmoi.homeDir) -}}
