@@ -14,7 +14,7 @@
 // shape (this repo is public), and, only when PRIVATE_HOSTS_FILE is set, none
 // of the host names listed in that file; it sends the agent to memory or the
 // user for them; it stays read-only before Step 5 except for one early write
-// (a `docker stop` of qBittorrent on a VPN leak, with a marker), and in Steps 1-4 it reads SABnzbd only through allow-listed read
+// (a `docker stop` of the leaking Gluetun dependent, qBittorrent or SABnzbd, with its marker), and in Steps 1-4 it reads SABnzbd only through allow-listed read
 // calls, with the config read limited to two misc keys. The skill acts with no
 // question only under the act rule (evidence, one answer, recoverable), the
 // resume-point rule, and the standing-answer rules; it can delete only through
@@ -2624,3 +2624,105 @@ test('the watchdog pause file wraps the stack fixes, a stale one mails an error,
   assert.doesNotMatch(skill, /nothing (heals|restarts|repairs)|no (watchdog|auto-?heal)/i)
 })
 
+
+// --- Tester pass on PR #111: stranding paths and cross-skill rules -------------
+//
+// Measured on Docker Desktop with Compose v5.7.1 (an owner service plus two
+// `network_mode: service:owner` dependents): `docker restart` of the owner, and
+// `docker start` of a killed owner, each give the owner a new network namespace
+// while every running dependent stays in the old one (`/proc/1/ns/net` inode
+// unchanged), and the dependent's `NetworkMode` still reads
+// `container:<current owner ID>`. So a `NetworkMode` read cannot see this strand.
+// A `--no-deps` recreate of the owner leaves each running dependent on
+// `container:<old ID>`. These tests check the text; they do not prove the
+// commands on the NAS, whose Compose version may differ.
+
+const ladderStep = (n) => {
+  const raw = rawBullet(stackFixes(), 'VPN ladder.')
+  const m = raw.match(new RegExp(`^\\s+${n}\\. ([^\\n]*)`, 'm'))
+  assert.ok(m, `the VPN ladder has no step ${n}`)
+  return m[1]
+}
+
+// DEFECT PROOF. Ladder step 2 starts a crashed Gluetun in place (`docker start`).
+// That strands each running dependent exactly as the `docker restart` that step 4
+// now bans ("each strands a running dependent"). Ladder step 1 stops only
+// qBittorrent, so a running SABnzbd is in the dead namespace after step 2. If the
+// Gluetun-side check then passes, "Steps 2 to 4 run only while the Gluetun-side
+// check still fails" skips step 4, and step 5 checks only dependents that step 4
+// recreated, so nothing reattaches or rechecks SABnzbd in this run. Invariant: the
+// ladder handles every running dependent around its in-place Gluetun start (stop
+// it first, or recreate it after), not only qBittorrent.
+test('ladder step 1 or step 2 handles each running dependent around the in-place Gluetun start, not only qBittorrent', () => {
+  const s1 = ladderStep(1)
+  const s2 = ladderStep(2)
+  assert.match(s2, /Gluetun crashed: start it \(`docker start`\)/, 'the in-place start moved; retarget this test')
+  assert.match(`${s1} ${s2}`, /dependent|SABnzbd/,
+    'ladder steps 1-2 name only qBittorrent: a running SABnzbd is stranded by the step 2 `docker start`, ' +
+    'and step 4 (the only recreate) is skipped once the Gluetun-side check passes')
+})
+
+// DEFECT PROOF. Step 1 says "Judge the route of each dependent with these three
+// names", but the one paragraph for a dependent attached to a Gluetun that no
+// longer exists (the state that a `--no-deps` recreate of Gluetun leaves behind)
+// still names only qBittorrent. For SABnzbd in that state the skill states no
+// result and no action. Invariant: every dependent's route has a defined outcome.
+test('the gone-Gluetun paragraph in Step 1 covers each dependent, not only qBittorrent', () => {
+  const s1 = flat(section('Step 1'))
+  const p = (s1.match(/If `NetworkMode` is `container:<ID>` of a container that no longer exists[^]*?(?=If the leak check cannot be evaluated)/) ?? [''])[0]
+  assert.ok(p, 'Step 1 has no paragraph for a NetworkMode that points at a gone container')
+  assert.match(p, /dependent|SABnzbd/, `the gone-Gluetun rule names only qBittorrent: ${p.slice(0, 120)}`)
+})
+
+test('PROPOSED CONTRACT: a running SABnzbd attached to a gone or restarted Gluetun has a reattach path, as qBittorrent has through the VPN tunnel row', { todo: true }, () => {
+  // Today the VPN ladder starts on the VPN leak row (cannot evaluate here), the
+  // VPN tunnel row (reads only qBittorrent), or a stopped Gluetun. A stranded
+  // SABnzbd with a healthy Gluetun and qBittorrent triggers none of them.
+  assert.match(flat(stackFix('VPN ladder.')), /Use it when[^.]*(dependent|SABnzbd)/)
+})
+
+test('PROPOSED CONTRACT: ladder step 5 says what a fault or cannot evaluate (not a Leak) in a recreated dependent\'s check does to the ladder and to step 6', { todo: true }, () => {
+  // Step 5 names only the Leak case. Step 7 says "the ladder fails only when step 5
+  // fails", so it is open whether a SABnzbd fault fails the ladder and keeps
+  // qBittorrent stopped, and whether a SABnzbd left Unproven keeps running.
+  const s5 = ladderStep(5)
+  assert.match(s5, /dependent-side check[^.]*(fault|cannot evaluate)/)
+})
+
+// Regression pins: the skill says "The watchdog uses the same rule", and
+// update-homelab updates the same namespace group. If one skill changes the
+// stopped-on-purpose test or the stale pause-file age and the other does not,
+// one tool starts a dependent that the other kept stopped.
+const homelab = readFileSync(new URL('../../dot_claude/skills/update-homelab/SKILL.md', import.meta.url), 'utf8')
+
+test('both skills define "stopped on purpose" with the same exit codes and the same State.Error condition', () => {
+  const am = flat(ladderStep(4))
+  const uh = flat(homelab)
+  assert.match(am, /`exited` with an `ExitCode` of 0, 137, or 143 and an empty `State\.Error`/)
+  assert.match(uh, /its status is `exited`, its exit code is 0, 137, or 143, and its `State\.Error` is empty/)
+  const codes = (s) => (s.match(/(?:ExitCode` of|exit code is) ([\d, or]+)/) ?? ['', ''])[1].match(/\d+/g)
+  assert.deepEqual(codes(am), codes(uh))
+  // The audit's crash test for Gluetun uses the same three codes.
+  assert.match(ladderStep(2), /If the code is not 0, 137, or 143, Gluetun crashed/)
+})
+
+test('both skills give the same watchdog pause-file rule: create before the first write, delete on every exit path, stale after 6 hours', () => {
+  const am = flat(stackFixes())
+  const uh = flat(homelab)
+  for (const t of ['on every exit path. Report a pause file you could not create or delete.', 'The watchdog treats a pause file older than 6 hours as stale and mails an error.']) {
+    assert.ok(am.includes(t), `audit-media lacks "${t}"`)
+    assert.ok(uh.includes(t), `update-homelab lacks "${t}"`)
+  }
+})
+
+test('no Gluetun start or recreate outside ladder step 2 leaves out the dependents: every Gluetun `up` names them, and no `docker restart` is left', () => {
+  assert.doesNotMatch(skill, /docker restart[^`]*`?[^.]*Gluetun|Gluetun[^.]*\(`docker restart`\)/)
+  let ups = 0
+  for (const m of skill.matchAll(/`docker compose[^`]*<gluetun service>[^`]*`/g)) {
+    ups++
+    assert.match(m[0], /<gluetun service> <each such dependent service>`$/, `a Gluetun up that does not name its dependents: ${m[0]}`)
+  }
+  assert.equal(ups, 2, `${ups} Gluetun ups found, not 2 (ladder step 4 and probe step 4)`)
+  // The pitfall that explains why stays true: restart applies no compose change.
+  assert.match(skill, /`docker restart` does not apply a change in the compose file or the `\.env` file/)
+})
