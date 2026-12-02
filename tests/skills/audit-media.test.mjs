@@ -1829,7 +1829,7 @@ const procedure = () => stackFix('Start a Gluetun dependent safely.')
 test('only "Start a Gluetun dependent safely" starts, restarts, or recreates qBittorrent; it comes before the Leak bullet', () => {
   const titles = bullets(stackFixes()).map((b) => (b.match(/^\*\*([^*]+)\*\*/) ?? [])[1])
   assert.ok(titles.indexOf('Start a Gluetun dependent safely.') >= 0 && titles.indexOf('Start a Gluetun dependent safely.') < titles.indexOf('Leak.'), `order: ${titles.join(' | ')}`)
-  // Updated: a crashed dependent returns through the ladder's Gluetun `up`; a dependent stopped on purpose only through the procedure.
+  // Updated in gate round 4 (tester): the ladder is gone; a crashed dependent is the watchdog's, and a dependent stopped on purpose returns only through the procedure.
   assert.match(procedure(), /It is the only text that can start, restart, or recreate qBittorrent, and the only text that can start a dependent that was stopped on purpose/)
   // Outside the procedure, no start, restart, or recreate names qBittorrent.
   let seen = 0
@@ -1864,7 +1864,9 @@ test('the procedure re-reads NetworkMode before any start, and keeps a misrouted
   assert.match(p, /If it is wrong, do not stop qBittorrent\. Put it under "Needs your decision" as a qBittorrent setting/)
 })
 
-test('the dead-target short path is gone; the gone or stopped target takes the normal ladder', () => {
+// Renamed in gate round 4 (tester): the old name said the gone or stopped target "takes the normal ladder";
+// Design A removed the ladder, and the body only pins that Step 1 does not stop such a dependent.
+test('the dead-target short path is gone; a dependent on a gone or stopped target is not a Leak and is not stopped', () => {
   assert.doesNotMatch(skill, /then steps 5 to 7/)
   assert.match(flat(section('Step 1')), /That is not a Leak, and the result is cannot evaluate\. Do not stop the dependent/)
 })
@@ -1984,7 +1986,8 @@ test('VPN tunnel row: the "qBittorrent is bound to it" proof rests on a read fro
 // left alone, as ladder step 1 says.
 // Updated in gate round 1: the paragraph now covers each dependent ("the dependent
 // is offline"), and the no-marker branch is narrowed to a dependent stopped on purpose.
-test('Step 1\'s offline "Step 5 reattaches it" agrees with the ladder, which never starts a qBittorrent that was stopped with no marker', () => {
+// Renamed in gate round 4 (tester): the ladder is gone; the body checks agreement with the procedure's step a.
+test('Step 1\'s offline reattach promise agrees with the procedure, which never starts a dependent that was stopped with no marker', () => {
   const paras = section('Step 1').split(/\n\s*\n/).filter((p) => p.includes('the dependent is offline'))
   assert.equal(paras.length, 1, `Step 1 has ${paras.length} "the dependent is offline" paragraphs, not 1`)
   const sentences = flat(paras[0]).split(/(?<=\.) /)
@@ -2290,7 +2293,7 @@ test('the wait for the watchdog is bounded: at most 3 rechecks, 5 minutes apart'
   assert.doesNotMatch(skill, /Wait for the tunnel/)
 })
 
-// Updated: narrowed to "stopped on purpose"; a crashed dependent returns through the ladder's Gluetun `up`.
+// Updated: narrowed to "stopped on purpose". Gate round 4 (tester): a crashed dependent is now the watchdog's, not the ladder's.
 test('the early write never starts a dependent that was stopped on purpose with no open marker', () => {
   assert.match(flat(earlyWrite()), /the audit never starts a dependent that was stopped on purpose with no open marker\./)
 })
@@ -2914,4 +2917,93 @@ test('design A: the pause file is never held while the watchdog must act', () =>
   assert.match(sf, /create the pause file right before the first write of each call of "Start a Gluetun dependent safely" \(its stopped recreate or its `docker start`\)\. Delete it when that call ends, on every exit path\./)
   assert.match(flat(stackFix('Tunnel or route fault.')), /Make sure that no pause file of this run exists, so that the watchdog can act\./)
   assert.doesNotMatch(sf, /before the first stack fix|through the queue and library fixes/)
+})
+
+// --- Tester, gate round 4: the hand-off from the procedure to the watchdog ----
+//
+// Design A makes the watchdog the second actor on every dependent the audit
+// leaves behind. The skill's own model of the watchdog ("Stopped on purpose."):
+// it leaves an `exited` 0/137/143 container alone, and it brings up any other
+// stopped container, a `created` one included. So every state the procedure can
+// end in is also an instruction to the watchdog. These tests trace those states.
+
+const procStep = (letter) => {
+  const p = flat(procedure())
+  const at = p.indexOf(`**${letter}.**`)
+  assert.ok(at >= 0, `the procedure has no step ${letter}`)
+  const next = p.indexOf('**', at + 6)
+  return p.slice(at, next > at ? next : undefined)
+}
+
+// DEFECT PROOF. Path: a leak stop leaves qBittorrent `exited` 137 (measured on
+// lscr.io/linuxserver/qbittorrent and linuxserver/sabnzbd: `docker stop` times
+// out under s6 and ends in SIGKILL; both read exited, ExitCode 137, State.Error
+// empty), which the watchdog leaves alone. Then step b finds NetworkMode not on
+// the current Gluetun, the dry run names no Gluetun change, and the stopped
+// recreate runs. The recreated container is `created`. If compose resolved the
+// dependent's network_mode to anything but the Gluetun namespace (a user edit
+// to `host`, a bridge network, another container), step b reads NetworkMode
+// again, finds it "still not", and does not start it. Step e then reads a
+// container that "does not run and is not stopped on purpose" and hands it to
+// the watchdog, which, by the skill's own model, brings a `created` dependent
+// up once the pause file is gone: the dependent the audit refused to start for
+// its route runs on that route, until the next audit's marker bullet catches it.
+// Same defect class as rounds 1-3: an audit call moves a container into a state
+// where the other actor does what the audit refused. Invariant: the audit never
+// hands the watchdog a dependent whose route it judged not Safe. Two fixes pass
+// this test: gate the recreate on the planned route (for example the
+// `network_mode` from `docker compose config` is `service:<gluetun service>`),
+// or keep step e's hand-off away from the step b "still not" branch and state
+// what stops the watchdog from starting that container.
+test('the procedure never hands the watchdog a recreated dependent whose route it refused to start', () => {
+  const b = procStep('b')
+  const e = procStep('e')
+  const stopped = (flat(stackFixes()).match(/\*\*Stopped on purpose\.\*\*[^*]*/) ?? [''])[0]
+  // Premises, read from the text, so the test fails loudly if the path itself goes away.
+  assert.match(stopped, /it brings up a Gluetun or a dependent that is stopped in any other way, for example one that is `created`/, 'premise: the watchdog model no longer starts a `created` dependent')
+  const realUp = b.indexOf('`docker compose -p <project> -f <files> up --no-start')
+  assert.ok(realUp >= 0, 'premise: step b has no stopped recreate')
+  const stillNot = b.slice(b.indexOf('If it is still not', realUp))
+  assert.ok(stillNot.length > 'If it is still not'.length && b.indexOf('If it is still not', realUp) > realUp, 'premise: step b has no "still not" branch after the stopped recreate')
+  assert.match(stillNot, /do not start it/, 'premise: the "still not" branch no longer refuses the start')
+  assert.match(e, /on every path/, 'premise: step e no longer runs on every path')
+  // The requirement: one of the two guards exists.
+  const routeGatedBeforeRecreate = /network_mode|compose config|planned route/i.test(b.slice(0, realUp))
+  const handoffExcludesBadRoute = /NetworkMode|route/.test(e) || /watchdog[^.]*\b(not|never|cannot)\b/.test(stillNot)
+  assert.ok(routeGatedBeforeRecreate || handoffExcludesBadRoute,
+    'step b can leave a misrouted dependent `created` ("If it is still not, do not start it"), and step e hands every ' +
+    '`created` dependent to the watchdog, which starts it: the audit refuses the start and the watchdog makes it.\n' +
+    `step b, after the recreate: "${stillNot.slice(0, 220)}"\nstep e: "${e.slice(0, 400)}"`)
+})
+
+// Measured, not inferred: see the defect proof above. The leak stop must read as
+// stopped on purpose for the watchdog to leave a leaking dependent down; a
+// `docker stop` that hits the 10-second timeout ends in 137, so 137 must stay in the set.
+test('the stopped-on-purpose set holds 137, the exit code of a timed-out `docker stop` on the linuxserver dependents', () => {
+  const stopped = (flat(stackFixes()).match(/\*\*Stopped on purpose\.\*\*[^*]*/) ?? [''])[0]
+  assert.match(stopped, /its status is `exited`, its `ExitCode` is 0, 137, or 143, and its `State\.Error` is empty/)
+})
+
+// PROPOSED CONTRACT (not a defect proof). The pause file is created "right before
+// the first write" of a procedure call, so step a's Gluetun-side check, step b's
+// NetworkMode and Gluetun ID reads, and the dry run all happen while the watchdog
+// may act. A watchdog recreate or restart of Gluetun between the dry run and the
+// real `up` makes the dry run stale, and the gate exists only because the real
+// `up` must match it. Step c's check catches a stranded start, but not a Gluetun
+// left `created` by an `up --no-start` that met a half-done watchdog recreate.
+// One way: create the pause file before the first read that gates a write (the
+// step b reads and the dry run), and delete it on every exit path as now.
+test('PROPOSED CONTRACT: the pause file covers the reads and the dry run that gate the procedure\'s writes', { todo: true }, () => {
+  assert.match(flat(stackFixes()), /create the pause file (right )?before (the reads of step b|step b|the dry run)/)
+})
+
+// PROPOSED CONTRACT (not a defect proof). "Tunnel or route fault" step 3 makes
+// sure that no pause file "of this run" exists, then waits up to 3 rechecks for
+// the watchdog. A pause file of another tool (update-homelab mid-run, or a stale
+// one) also stops the watchdog, so the audit waits about 15 minutes for a repair
+// that cannot come, and the report does not say why. One way: read whether any
+// pause file exists in step 3; if one exists that this run did not create, report
+// it (with its age) and skip the rechecks.
+test('PROPOSED CONTRACT: "Tunnel or route fault" reports a pause file this run did not create instead of waiting on a paused watchdog', { todo: true }, () => {
+  assert.match(flat(stackFix('Tunnel or route fault.')), /pause file (that|which) this run did not create|pause file of another (tool|run)/)
 })
