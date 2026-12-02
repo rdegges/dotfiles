@@ -742,7 +742,7 @@ test('a namespace group is updated in one up with no --no-deps, leaving out each
   const s7 = flat(section('Step 7'))
   assert.match(s7, /Then recreate only this service, or its namespace group:/)
   assert.match(s7, /Namespace group: a service whose `network_mode` is `service:<x>`, or a service that owns the namespace of such services, is updated together with its owner and the other dependents, in one `up` with no `--no-deps`: `docker compose -p <project> -f <each config file> up -d <owner service> <each dependent service>`/)
-  assert.match(s7, /Leave out each dependent that is stopped on purpose: its status is `exited`, its exit code is 0, 137, or 143, and its `State\.Error` is empty/)
+  assert.match(s7, /The service under update is always in this `up`, even though Step 6 stopped it\. Leave out each other dependent that is stopped on purpose: its status is `exited`, its exit code is 0, 137, or 143, and its `State\.Error` is empty/)
   assert.match(s7, /Do the checks of item 4 for each service that this `up` recreated/)
   const group = codeSpans(section('Step 7')).filter((c) => c.includes('<owner service>'))
   assert.ok(group.length >= 2, `only ${group.length} namespace-group commands in Step 7`)
@@ -752,11 +752,29 @@ test('a namespace group is updated in one up with no --no-deps, leaving out each
 test('the namespace-group rollback takes the same one-up form, with --pull never', () => {
   const s7 = flat(section('Step 7'))
   const rollback = s7.slice(s7.indexOf('If the service failed, roll it back'))
-  assert.match(rollback, /Namespace group: re-tag the same way\. Then run `docker compose -p <project> -f <each config file> up -d --pull never <owner service> <each dependent service>`, with no `--no-deps`, and leave out each dependent that is stopped on purpose, as item 2 says/)
+  assert.match(rollback, /Namespace group: re-tag the same way\. Then run `docker compose -p <project> -f <each config file> up -d --pull never <owner service> <each dependent service>`, with no `--no-deps`\. The service under rollback is always in this `up`\. Leave out each other dependent that is stopped on purpose, as item 2 says/)
 })
 
 test('known pitfalls: --no-deps only outside a namespace group, with the compose failure it avoids', () => {
   const p = flat(section('Known pitfalls'))
   assert.doesNotMatch(p, /Always run `docker compose[^`]*--no-deps/)
-  assert.match(p, /For a namespace group, use the one `up` of Step 7 item 2 with no `--no-deps`: `up -d --no-deps <dependent>` fails with "network service:<owner> not found", and a recreated owner \(a new container ID\) strands each dependent until an `up` recreates it/)
+  assert.match(p, /For a namespace group, use the one `up` of Step 7 item 2 with no `--no-deps`: on Compose 2\.20\.1 \(the NAS\), `up -d --no-deps <dependent>` fails with "network service:<owner> not found", and a recreated owner \(a new container ID\) strands each dependent until an `up` recreates it/)
+})
+
+// --- Gate round 1: the backup-failure start and the VPN example ----------------
+//
+// Measured with Compose 2.20.1: after Step 6 stops an unchanged owner, a plain
+// `up -d` (or `docker start`) starts it in place, and each running dependent
+// stays in the old network namespace; `--force-recreate` reattaches them.
+
+test('a failed backup of a namespace-group member restarts the group with one forced up, never docker start', () => {
+  const s6 = flat(section('Step 6'))
+  assert.match(s6, /For a member of a namespace group \(Step 7 item 2\), do not use `docker start`: run `docker compose -p <project> -f <each config file> up -d --force-recreate --pull never <owner service> <each dependent service>`, with the same members as the `up` of item 2\. A plain start of the owner leaves each running dependent in the old network namespace\./)
+})
+
+test('the Special cases example points at the kill-switch probe, not at a VPN-IP compare', () => {
+  const row = section('Step 7').split('\n').find((l) => l.startsWith('| Special cases |'))
+  assert.ok(row, 'the Special cases row moved')
+  assert.match(row, /For example, for a VPN-routed container, the kill-switch probe of the audit-media skill gives pass\./)
+  assert.doesNotMatch(skill, /shows the VPN IP, not the home IP/)
 })
