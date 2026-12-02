@@ -2992,3 +2992,74 @@ test('ladder step 3 is skipped on the crash path, and step 2 runs no up of its o
   assert.doesNotMatch(ladderStep(2), /`docker (start|compose)[^`]*`/)
   assert.doesNotMatch(flat(stackFix('VPN ladder.')), /the `up` of step 2/)
 })
+
+// --- Gate round 3 (tester): structural invariants behind the two class rules ---
+//
+// Measured with Compose 2.20.1 in docker:dind, in the NAS shape (owner with a
+// healthcheck and `restart: unless-stopped`, two `service:owner` dependents with
+// `depends_on: {owner: {condition: service_healthy}}`): the dry run of
+// `up --no-start --pull never owner a` printed `Container p-owner-1  Running`
+// for an unchanged owner (healthy, unhealthy, or with `a` gone), `Recreate` for
+// a moved owner tag, and changed nothing; the real `up --no-start` never waited
+// on the health condition. A restart-policy restart of the owner after a crash
+// (exit 3) kept its ID, left a running dependent on `container:<current ID>` in
+// an old namespace with only `lo` and tunnel stubs, and with a `StartedAt`
+// earlier than the owner's. These tests pin the text shape, not the engine.
+
+// The gate is only as good as its likeness to the real call: a dry run of a
+// different `up` (other services, other flags) predicts nothing about this one.
+test('procedure step b: the dry run is the real stopped recreate with only --dry-run added, and it comes first', () => {
+  const p = flat(procedure())
+  const ups = [...p.matchAll(/`(docker compose [^`]* up [^`]*)`/g)].map((m) => m[1])
+  const dry = ups.filter((c) => c.includes('--dry-run'))
+  const real = ups.filter((c) => !c.includes('--dry-run'))
+  assert.equal(dry.length, 1, `procedure step b has ${dry.length} dry-run ups, not 1: ${dry}`)
+  assert.equal(real.length, 1, `procedure step b has ${real.length} real ups, not 1: ${real}`)
+  assert.equal(dry[0].replace(/ --dry-run(?= )/, ''), real[0], 'the dry run is not the same `up` as the stopped recreate it gates')
+  assert.ok(p.indexOf(dry[0]) < p.indexOf(real[0]), 'the stopped recreate comes before its dry run')
+  assert.match(real[0], /--no-start/, 'the gated recreate starts containers; the gate covers only a stopped recreate')
+})
+
+// The stranded rule must be readable without `docker exec`: a stranded
+// namespace may have no route, and a crashed Gluetun cannot be exec'd.
+test('every .State.StartedAt read is a docker inspect, so the stranded rule needs no exec', () => {
+  const spans = [...skill.matchAll(/`[^`\n]*State\.StartedAt[^`\n]*`/g)].map((m) => m[0])
+  const reads = spans.filter((s) => /docker/.test(s))
+  assert.ok(reads.length >= 2, `only ${reads.length} StartedAt read commands found; the scan is not seeing them`)
+  for (const r of reads) assert.match(r, /^`docker inspect --format '\{\{\.State\.StartedAt\}\}'`$/, `a StartedAt read that is not a plain docker inspect: ${r}`)
+})
+
+// One definition: the ladder trigger reuses Safe's "stranded" instead of a
+// second, drifting copy of the rule.
+test('"stranded" is defined once, in Safe, and the ladder points at that definition', () => {
+  const defs = [...skill.matchAll(/`\.State\.StartedAt` is earlier than/g)]
+  assert.equal(defs.length, 1, `${defs.length} statements of the stranded compare, not 1`)
+  assert.match(defOf('Safe:'), /a running dependent whose `\.State\.StartedAt` is earlier than Gluetun's `\.State\.StartedAt` is stranded in an old namespace/)
+  const l = flat(stackFix('VPN ladder.'))
+  assert.match(l, /stranded in an old namespace \(as Safe in Step 1 defines it, from `\.State\.StartedAt`\)/)
+  assert.doesNotMatch(l, /StartedAt` is earlier than/, 'the ladder restates the stranded rule instead of pointing at Safe')
+})
+
+// Why "as times, not as text" matters: Docker writes StartedAt in RFC 3339 with
+// trailing fraction zeros trimmed (observed: `22:18:16.17535867Z`, 8 digits), so
+// a text compare can call a later dependent earlier and fire a false strand.
+test('the stranded compare is by time: a trimmed-fraction pair where text order is wrong', () => {
+  assert.match(defOf('Safe:'), /Compare the two values as times, not as text\./)
+  const gluetun = '2026-12-02T22:18:07.1Z'
+  const dependent = '2026-12-02T22:18:07.15Z'
+  assert.ok(dependent < gluetun, 'text order: the dependent sorts first')
+  assert.ok(Date.parse(dependent) > Date.parse(gluetun), 'time order: the dependent started later, so it is not stranded')
+})
+
+// PROPOSED CONTRACT (not a defect proof): on the NAS, both dependents have
+// `depends_on: gluetun: condition: service_healthy`. On Compose 2.20.1 an
+// `up -d --force-recreate` whose owner turns unhealthy exits 1 ("dependency
+// failed to start: container p-owner-1 is unhealthy") and leaves each named
+// dependent `created`, not running. Ladder step 4 states no outcome for a
+// failed `up`; step 5 then reads a created dependent as a fault and keeps it
+// stopped for the run even when the tunnel recovers. One way: say that a
+// non-zero exit of the step 4 `up` is read through step 5 as usual, and that a
+// dependent the `up` left `created` gets a marker so step 6 can start it.
+test('PROPOSED CONTRACT: ladder step 4 states the outcome when its up exits non-zero and leaves a dependent created', { todo: true }, () => {
+  assert.match(ladderStep(4), /exits? (non-zero|with a code that is not 0)|`created`/)
+})
