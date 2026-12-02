@@ -174,9 +174,11 @@ If a backup step fails, start the old container again and make sure that it runs
 
 Update only one service at a time. Do not start the next service while the current service fails a check.
 
+0. If memory records a watchdog with a pause file for the service's project, create the pause file before the first write of this step, and delete it after its checks, on every exit path. Report a pause file you could not create or delete. The watchdog treats a pause file older than 6 hours as stale and mails an error.
 1. If the user accepted a compose or `.env` edit for this service, apply that diff.
-2. Pull the new image for this service only: `docker pull <image>:<tag>`. Use the image and tag that the service uses after the accepted edits. Step 6 already tagged the old image. Then recreate only this service:
+2. Pull the new image for this service only: `docker pull <image>:<tag>`. Use the image and tag that the service uses after the accepted edits. Step 6 already tagged the old image. Then recreate only this service, or its namespace group:
    - Compose: `docker compose -p <project> -f <each config file> up -d --no-deps <service>`.
+   - Namespace group: a service whose `network_mode` is `service:<x>`, or a service that owns the namespace of such services, is updated together with its owner and the other dependents, in one `up` with no `--no-deps`: `docker compose -p <project> -f <each config file> up -d <owner service> <each dependent service>`. Leave out each dependent that is stopped on purpose: its status is `exited`, its exit code is 0, 137, or 143, and its `State.Error` is empty. Do the checks of item 4 for each service that this `up` recreated.
    - Standalone: stop the old container, and rename it to `<name>-pre-<YYYYMMDD-HHMM>`. Then run `docker update --restart=no <name>-pre-<YYYYMMDD-HHMM>`, so that the old container does not start again after a reboot. Then start the accepted `docker run` command. Add the renamed container to the manifest.
 3. Wait until the health status is `healthy` or `unhealthy`, or until 5 minutes pass. If the container has no healthcheck, wait two minutes.
 4. Do the checks in the table. Each check gives one result: pass, fail, or cannot evaluate.
@@ -208,6 +210,7 @@ A check that does not apply to the service is left out. For example, the Data ch
    - Move each current bind-mount folder aside to `<run backup folder>/<service>/failed/`, and add it to the manifest. Then copy each backup in with `cp -a`, so that each mount is equal to its backup, with no files that the new version made. Put back the compose files and the `.env` file.
    - If a migration ran, drop and recreate the database, then restore the dump into the empty database.
    - Compose: run `docker tag <old image ID> <repository>:<tag>`, where `<tag>` is the tag in the restored compose or `.env` file. Then run `docker compose -p <project> -f <each config file> up -d --no-deps --pull never <service>`.
+   - Namespace group: re-tag the same way. Then run `docker compose -p <project> -f <each config file> up -d --pull never <owner service> <each dependent service>`, with no `--no-deps`, and leave out each dependent that is stopped on purpose, as item 2 says.
    - Standalone: run `docker rm -f <name>` on the new container, and `docker rename <name>-pre-<YYYYMMDD-HHMM> <name>`. Then run `docker update --restart=<original policy> <name>`, with the policy from the saved `docker inspect` JSON. Then run `docker start <name>`.
    - Make sure that the service matches its baseline.
    Then stop the run, and report. Do not update more services. Mark each service that the run did not reach as **not started**. Before the report, Step 8 still does its host-wide check. It cleans only the services that passed before the failure.
@@ -259,7 +262,7 @@ Record in memory: the date of the run, new facts about the setup, the accepted r
 
 ## Known pitfalls
 
-- `docker compose up -d` with no service name recreates every service in the project. Always run `docker compose -p <project> -f <each config file> up -d --no-deps <service>`.
+- `docker compose up -d` with no service name recreates every service in the project. Always name the services. Run `docker compose -p <project> -f <each config file> up -d --no-deps <service>` only for a service outside a namespace group. For a namespace group, use the one `up` of Step 7 item 2 with no `--no-deps`: `up -d --no-deps <dependent>` fails with "network service:<owner> not found", and a recreated owner (a new container ID) strands each dependent until an `up` recreates it.
 - A pull moves the tag to the new image. The old image then has no tag, and a prune can remove it. For this reason, the run pulls only in Step 7, after Step 6 tags the old image.
 - `cp --reflink=auto` makes a full copy, with no message, when the filesystem has no reflink support. This full copy can fill the volume. Use `--reflink=always`, which fails instead.
 - A container in a restart loop can show "running" between restarts. Read the restart count, not only the state.
