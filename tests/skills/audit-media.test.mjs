@@ -2875,3 +2875,79 @@ test('kill-switch probe: exit 6 on a -6 read moves to an echo service with IPv6 
   // The IPv4 side stays fail-closed: the bind and miss rule still makes the read "cannot run".
   assert.ok(k.indexOf('that bound read cannot run') < k.indexOf('On a `-4` read, exit 6'), 'the exit-6 rule does not follow the bind rule that it refines')
 })
+
+// --- Gate round 2: the rework against Compose 2.20.1 ---------------------------
+//
+// Measured by the gate-round-2 tester in a docker:dind scratch project with the
+// Compose v2.20.1 plugin (an owner service and two `network_mode: service:owner`
+// dependents, busybox images). Nothing touched the NAS.
+//   E1. `docker compose config --hash` with no value exits 16: "flag needs an
+//       argument: --hash". `config --hash owner` and `config --hash=owner` print
+//       "owner <hash>", and that hash equals the `com.docker.compose.config-hash`
+//       label of an unchanged owner.
+//   E9. With an unchanged owner config but its image tag moved to another image,
+//       the label and `config --hash owner` are EQUAL, yet
+//       `up --no-start --pull never owner <dependent>` recreates the owner and
+//       leaves it `created` (not running); a running dependent keeps
+//       `container:<old owner ID>` and loses eth0. `up --dry-run` with the same
+//       arguments prints "Container <owner> Recreate" first.
+//   E4/E6b. An owner that is started in place (a plain `up -d` of a stopped,
+//       unchanged owner, or the Docker restart policy after a crash) gets a new
+//       network namespace. Each running dependent keeps the old one (no eth0),
+//       while its `NetworkMode` still reads `container:<current owner ID>`.
+// A pass proves only that the skill text handles these facts.
+
+// DEFECT PROOF. Procedure step b runs `config --hash` with no service name. On
+// Compose 2.20.1 that form exits 16 (E1), so under the step's own fail-closed
+// rule ("one cannot be read") the stopped recreate never runs, and a dependent on
+// a gone Gluetun can never come back through the procedure. Invariant: every
+// `config --hash` command in the skill passes the flag its required value.
+test('every `config --hash` command names the service, because the flag needs a value on Compose 2.20.1', () => {
+  const calls = [...skill.matchAll(/`[^`\n]*config --hash[^`\n]*`/g)].map((m) => m[0])
+  assert.ok(calls.length >= 1, 'no `config --hash` command found; retarget this test')
+  for (const c of calls) {
+    assert.match(c, /config --hash[ =](?!-)\S/, `a \`config --hash\` command has no value, and exits 16 on Compose 2.20.1: ${c}`)
+  }
+})
+
+// DEFECT PROOF. Procedure step b says that the config-hash compare makes sure
+// that "the recreate cannot touch Gluetun". E9 shows equal hashes while the same
+// `up` still recreates Gluetun and leaves it created but not running: a moved
+// image tag is not in the config hash. Invariant: the gate before the stopped
+// recreate also covers the image (for example the running Gluetun's image ID
+// against the configured image), or asks compose itself (`up --dry-run`).
+test('procedure step b: the gate before the stopped recreate also catches a moved Gluetun image, not only a config change', () => {
+  const p = flat(procedure())
+  const gate = p.slice(p.indexOf('If not, first make sure that the recreate cannot touch Gluetun'), p.indexOf('If the hashes are equal'))
+  assert.ok(gate.length > 0, 'the step b gate moved; retarget this test')
+  assert.match(gate, /--dry-run|image ID|`\.Image`|image digest|the image/,
+    'the step b gate compares only the config hash; a moved image tag still recreates Gluetun and leaves it created, not running')
+})
+
+// DEFECT PROOF. Rework 62fe02a moved the start of a crashed Gluetun from ladder
+// step 2 into the `up` of step 4. Ladder step 3 still runs the updater "inside the
+// running Gluetun container" (`docker exec`), and on the crash path nothing runs
+// Gluetun between step 2 and step 4. Invariant: step 3 says what it does when
+// step 2 left Gluetun stopped (or the order makes Gluetun run first).
+test('ladder step 3 handles the crash path, where step 2 no longer starts Gluetun before the `docker exec` refresh', () => {
+  const s2 = ladderStep(2)
+  const s3 = ladderStep(3)
+  if (/\(`docker start`\)/.test(s2)) return // Gluetun runs again before step 3: nothing to handle.
+  assert.match(s3, /stopped|not running|crash|step 2/i,
+    'ladder step 3 execs into "the running Gluetun container", but on the crash path Gluetun stays stopped until step 4')
+})
+
+// PROPOSED CONTRACT (E4/E6b). An in-place start of Gluetun (its restart policy
+// after a crash, or any `docker start`) leaves each running dependent in the old
+// network namespace while `NetworkMode` still reads the current Gluetun ID. The
+// ladder trigger and the `NetworkMode` part of Safe compare only that ID. A
+// stranded qBittorrent still reaches the ladder through the catch-all route fault
+// of the VPN tunnel row, but a stranded SABnzbd with qBittorrent stopped on purpose
+// gives only cannot evaluate (probe unproven), and nothing starts the ladder. One
+// fix: compare the network namespace (`readlink /proc/1/ns/net` in Gluetun and in
+// the dependent) or the start times (a dependent that started before the latest
+// Gluetun start is stranded), and let that start the ladder.
+test('PROPOSED CONTRACT: a running dependent left in an old Gluetun namespace by an in-place Gluetun start starts the VPN ladder', { todo: true }, () => {
+  const l = flat(stackFix('VPN ladder.'))
+  assert.match(l, /Use it when[^.]*(ns\/net|namespace|StartedAt|started before)/)
+})
