@@ -734,7 +734,8 @@ test('positive control: both mutating filters see a Compose command that carries
 
 test('Step 7 item 0 pauses the watchdog of the service\'s project around the update, on every exit path', () => {
   const s7 = section('Step 7')
-  assert.match(s7, /^0\. If memory records a watchdog with a pause file for the service's project, create the pause file before the first write of this step, and delete it after its checks, on every exit path\. Report a pause file you could not create or delete\. The watchdog treats a pause file older than 6 hours as stale and mails an error\.$/m)
+  // Updated in gate round 2: a namespace-group member is paused before Step 6 stops it.
+  assert.match(s7, /^0\. If memory records a watchdog with a pause file for the service's project, create the pause file before the first write of this step\. For a member of a namespace group, create it earlier, before Step 6 stops the member, so that the backup-failure start in Step 6 is covered too\. Delete it after the checks of this step, or after that backup-failure start if the service is skipped, on every exit path\. Report a pause file you could not create or delete\. The watchdog treats a pause file older than 6 hours as stale and mails an error\.$/m)
   assert.ok(s7.search(/^0\. /m) < s7.search(/^1\. /m), 'item 0 does not come before item 1')
 })
 
@@ -777,4 +778,32 @@ test('the Special cases example points at the kill-switch probe, not at a VPN-IP
   assert.ok(row, 'the Special cases row moved')
   assert.match(row, /For example, for a VPN-routed container, the kill-switch probe of the audit-media skill gives pass\./)
   assert.doesNotMatch(skill, /shows the VPN IP, not the home IP/)
+})
+
+// --- Gate round 2: the manifest rollback command and the pause window ---------
+//
+// Step 7 item 6 rolls back "from the manifest". A recorded `--no-deps` command
+// for a namespace-group member would break the one-`up` rule (and fails for a
+// dependent on Compose 2.20.1), so the manifest sentence is pinned on its own:
+// the design-rule pin scans only code spans.
+
+test('the manifest records the namespace-group rollback form for a group member, never --no-deps', () => {
+  const s6 = flat(section('Step 6'))
+  assert.match(s6, /For a member of a namespace group, write the namespace-group form of Step 7 item 6 instead, with the real owner and dependent services, and never `--no-deps`\./)
+  assert.match(flat(section('Step 7')), /Namespace group: re-tag the same way\. Then run `docker compose -p <project> -f <each config file> up -d --pull never <owner service> <each dependent service>`/)
+})
+
+test('a namespace-group member is paused before Step 6 stops it, so the backup-failure start is covered', () => {
+  const s6 = flat(section('Step 6'))
+  assert.match(s6, /Stop only this service \(`docker compose stop <service>`, or `docker stop <name>`\)\. If the service is a member of a namespace group \(Step 7 item 2\), first create the watchdog pause file, as Step 7 item 0 says\./)
+  const s7 = flat(section('Step 7'))
+  assert.match(s7, /For a member of a namespace group, create it earlier, before Step 6 stops the member/)
+  assert.match(s7, /or after that backup-failure start if the service is skipped, on every exit path/)
+})
+
+test('each plain --no-deps recreate in Step 7 is limited to a service outside a namespace group', () => {
+  const s7 = flat(section('Step 7'))
+  const spans = [...s7.matchAll(/`docker compose [^`]*--no-deps[^`]*`([^.]*)\./g)]
+  assert.equal(spans.length, 2, `${spans.length} --no-deps recreates in Step 7, not 2 (item 2 and the rollback)`)
+  for (const m of spans) assert.match(m[1], /^, only for a service outside a namespace group$/, `a --no-deps recreate is not limited to services outside a namespace group: ${m[0]}`)
 })

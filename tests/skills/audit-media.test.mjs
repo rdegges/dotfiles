@@ -1448,7 +1448,7 @@ test('restart and start exceptions are one closed list of five, all in "Stack fi
 test('the ExitCode exception: Gluetun starts only after a crash, never after a stop or an out-of-memory kill', () => {
   const ladder = stackFix('VPN ladder.')
   // Updated: a crashed Gluetun starts in the one `up` of step 4 with its dependents, never by `docker start`.
-  assert.match(ladder, /If Gluetun is stopped, read its `ExitCode` \(`docker inspect --format '\{\{\.State\.ExitCode\}\}'`\)\. If the code is not 0, 137, or 143, Gluetun crashed: start it in the one `up` of step 4, together with each dependent that is not stopped on purpose/)
+  assert.match(ladder, /If Gluetun is stopped, read its `ExitCode` \(`docker inspect --format '\{\{\.State\.ExitCode\}\}'`\)\. If the code is not 0, 137, or 143, Gluetun crashed: do not start it here\. Skip step 3, record cannot evaluate for the server-list refresh, and go straight to step 4\. Its one `up` starts Gluetun together with each dependent that is not stopped on purpose/)
   assert.match(ladder, /For these three codes, do not start Gluetun\. Put it under "Needs your decision", and end the ladder here\. Keep qBittorrent stopped and the marker open\. No later step starts or restarts that Gluetun/)
   assert.ok(section('Step 3').includes('`ExitCode`'), 'Step 3 does not read `ExitCode`')
 })
@@ -1457,7 +1457,7 @@ test('the ExitCode exception: Gluetun starts only after a crash, never after a s
 // and step 6 reattaches each dependent that has an open marker.
 test('VPN ladder: qBittorrent stops first, then refresh in the running container, recreate, the Gluetun-side check, a gated reattach, and the leak check', () => {
   const raw = rawBullet(stackFixes(), 'VPN ladder.')
-  inOrder(raw, ['stop qBittorrent (`docker stop`)', 'Refresh the server list with the updater inside the running Gluetun container (`docker exec`)',
+  inOrder(raw, ['stop qBittorrent (`docker stop`)', 'refresh the server list with the updater inside the running Gluetun container (`docker exec`)',
     'Recreate Gluetun in one `up`', 'Wait for the tunnel', 'Then do the Gluetun-side check', 'Only if step 5 passed, reattach each dependent that has an open marker: run "Start a Gluetun dependent safely"', 'Judge the result'], 'the VPN ladder')
   const b = flat(raw)
   assert.match(b, /Never `docker run` an image/)
@@ -1466,7 +1466,7 @@ test('VPN ladder: qBittorrent stops first, then refresh in the running container
   assert.doesNotMatch(b, /kept its container ID|on qBittorrent|<qbittorrent service>/)
   assert.match(b, /If the ladder fails, each dependent with an open marker stays stopped, or step c of "Start a Gluetun dependent safely" stopped it again \(`docker stop`\), and the marker stays open: report it/)
   // Updated: a running dependent on a gone or other container also runs steps 2 to 4, so step 4 reattaches it.
-  assert.match(b, /Steps 2 to 4 run only while the Gluetun-side check still fails, or while a running dependent's `NetworkMode` is not `container:<current Gluetun ID>`\. Once the ladder starts, steps 5 to 7 always run, in order, unless step 2 ends the ladder/)
+  assert.match(b, /Steps 2 to 4 run only while the Gluetun-side check still fails, or while a running dependent's `NetworkMode` is not `container:<current Gluetun ID>`, or while a running dependent is stranded\. Once the ladder starts, steps 5 to 7 always run, in order, unless step 2 ends the ladder/)
   assert.match(b, /The ladder fails only when step 5 fails, or when step c of the procedure finds a fault\. It never fails on `current_network_interface` alone\. If step c is cannot evaluate, the ladder does not fail: the outcome is "stopped again"/)
   const checks = flat(stackFixes())
   assert.match(checks, /\*\*The Gluetun-side check:\*\* `tunnel_up` is true, and fresh reads inside Gluetun meet Safe in each IP family that counts\. The `NetworkMode` part of Safe and of Unproven does not apply\. If Gluetun is stopped, or `tunnel_up` is false, the check is a fault, even when a read is unknown\. It can run while qBittorrent is stopped/)
@@ -1894,8 +1894,9 @@ test('the procedure re-reads NetworkMode before any start, and keeps a misrouted
   assert.ok(firstStart >= 0 && p.indexOf('`NetworkMode`') >= 0 && p.indexOf('`NetworkMode`') < firstStart, 'the procedure starts the dependent before it reads `NetworkMode`')
   assert.match(p, /If `NetworkMode` is `container:<current Gluetun ID>`, start the dependent/)
   // Updated: the stopped recreate is gated on an unchanged Gluetun config hash, and names Gluetun.
-  assert.match(p, /If not, first make sure that the recreate cannot touch Gluetun/)
-  assert.match(p, /If the hashes are equal, recreate the dependent stopped, in one `up` that names Gluetun/)
+  // Updated in gate round 2: a dry run of the same `up` gates the stopped recreate (no config-hash compare).
+  assert.match(p, /If not, first run the same recreate as a dry run/)
+  assert.match(p, /If the dry run names no Recreate, Create, or Start for the Gluetun container, recreate the dependent stopped, in one `up` that names Gluetun/)
   assert.match(p, /Then read `NetworkMode` again\. If it is now `container:<current Gluetun ID>`, start the dependent/)
   assert.match(p, /If it is still not, keep the dependent stopped, keep the marker open, put it under "Needs your decision" as a compose routing fault/)
   assert.doesNotMatch(p, /This is the only result that stops qBittorrent again|docker restart/)
@@ -2455,7 +2456,7 @@ test('the new catch-all route passes the VPN leak row and fails the VPN tunnel r
 test('every Gluetun start, restart, or recreate in the ladder and the probe is followed by the tunnel wait before the next Gluetun-side check', () => {
   const sites = [
     // Updated: ladder step 4 is now the same-`up` recreate, and the probe uses the same form.
-    [rawBullet(stackFixes(), 'VPN ladder.'), /Gluetun crashed: start it in the one `up` of step 4|up -d --force-recreate --pull never <gluetun service>/g],
+    [rawBullet(stackFixes(), 'VPN ladder.'), /Gluetun crashed: do not start it here|up -d --force-recreate --pull never <gluetun service>/g],
     [rawBullet(stackFixes(), 'Port or encryption-preset probe.'), /up -d --pull never <gluetun service>/g],
   ]
   let seen = 0
@@ -2616,10 +2617,10 @@ test('the VPN ladder recreates Gluetun in one up with each dependent that is not
   assert.match(ladder, /4\. Recreate Gluetun in one `up`, together with each dependent that is not stopped on purpose: `docker compose -p <project> -f <files> up -d --force-recreate --pull never <gluetun service> <each such dependent service>`/)
   assert.match(ladder, /A dependent is stopped on purpose when an open marker of the audit names it, or when it is `exited` with an `ExitCode` of 0, 137, or 143 and an empty `State\.Error`/)
   // Updated: a crashed dependent goes into the `up`; only one stopped on purpose with no marker stays out.
-  assert.match(ladder, /A dependent that crashed \(stopped, but not on purpose\) goes into this `up`, and step 5 checks it\. A dependent that was stopped on purpose with no open marker stays out of this `up`, because the audit never starts it/)
+  assert.match(ladder, /A crashed SABnzbd \(stopped, but not on purpose\) goes into this `up`, and step 5 checks it\. qBittorrent is never in this `up`: step 1 gives a running or crashed qBittorrent a marker, so it returns only through "Start a Gluetun dependent safely"\. A dependent that was stopped on purpose with no open marker stays out of this `up`, because the audit never starts it/)
   assert.match(ladder, /Never recreate Gluetun with `--no-deps`, and never `docker start` or `docker restart` it while a dependent runs: each strands a running dependent/)
   assert.match(ladder, /A dependent that this `up` leaves out returns only through "Start a Gluetun dependent safely"/)
-  assert.match(ladder, /Then do the dependent-side check of each dependent that the `up` of step 2 or step 4 recreated, and handle a fault or cannot evaluate in it as follows\. On a Leak, the standing stop rule applies/)
+  assert.match(ladder, /Then do the dependent-side check of each dependent that the `up` of step 4 recreated, and handle a fault or cannot evaluate in it as follows\. On a Leak, the standing stop rule applies/)
   assert.doesNotMatch(skill, /Restart Gluetun \(`docker restart`\)/)
 })
 
@@ -2633,7 +2634,9 @@ test('the probe recreates Gluetun with the same dependents in one up; the Gluetu
 
 test('the watchdog pause file wraps the stack fixes, a stale one mails an error, and its log is a read-only input', () => {
   const sf = flat(stackFixes())
-  const first = 'Do these before all other fixes. If memory records a watchdog with a pause file for the VPN project, create the pause file before the first stack-fix write, and delete it after the Step 6 rechecks, on every exit path. Report a pause file you could not create or delete.'
+  // Updated in gate round 2: the pause covers only the writes to Gluetun or a dependent and their checks.
+  const first = 'Do these before all other fixes. If memory records a watchdog with a pause file for the VPN project, create the pause file right before the first stack fix that writes to Gluetun or to a dependent (a stop, a start, a recreate, or the compose edit of the probe). Delete it after the checks of the last such fix (the VPN ladder, the probe, or "Start a Gluetun dependent safely"), before the queue fixes, on every exit path. Report a pause file you could not create or delete.'
+  assert.match(sf, /Do not hold the pause file through the queue and library fixes or Step 6\./)
   assert.ok(sf.trim().startsWith(first), `the pause-file step does not follow "Do these before all other fixes.": ${sf.slice(0, 160)}`)
   assert.match(sf, /The watchdog treats a pause file older than 6 hours as stale and mails an error\./)
   assert.ok(sf.indexOf('pause file') < sf.indexOf('**The standing stop rule.**'), 'the pause-file step comes after a stack-fix rule')
@@ -2679,7 +2682,8 @@ test('ladder step 1 or step 2 handles each running dependent around the in-place
   const s2 = ladderStep(2)
   // Retargeted in gate round 1, as the message below asks: the in-place `docker start` is gone; a crashed
   // Gluetun now starts in the one `up` of step 4 with each dependent that is not stopped on purpose.
-  assert.match(s2, /Gluetun crashed: start it in the one `up` of step 4, together with each dependent that is not stopped on purpose/, 'the in-place start moved; retarget this test')
+  // Retargeted again in gate round 2: step 2 starts nothing; a crashed Gluetun goes straight to step 4's one `up`.
+  assert.match(s2, /Gluetun crashed: do not start it here\. Skip step 3, record cannot evaluate for the server-list refresh, and go straight to step 4\. Its one `up` starts Gluetun together with each dependent that is not stopped on purpose/, 'the in-place start moved; retarget this test')
   assert.doesNotMatch(s2, /\(`docker start`\)/, 'ladder step 2 still starts Gluetun in place')
   assert.match(`${s1} ${s2}`, /dependent|SABnzbd/,
     'ladder steps 1-2 name only qBittorrent: a running SABnzbd is stranded by the step 2 `docker start`, ' +
@@ -2749,13 +2753,14 @@ test('no Gluetun start or recreate outside ladder step 2 leaves out the dependen
     // Gate round 1: under the design rule, the procedure's stopped recreate of one
     // dependent names Gluetun too. It starts no container, and a config-hash compare
     // makes sure that it cannot recreate Gluetun; it is pinned on its own below.
-    if (/ up --no-start /.test(m[0])) { stopped++; continue }
+    // Gate round 2: step b's dry run of the same call is counted with it.
+    if (/ up (--dry-run )?--no-start /.test(m[0])) { stopped++; continue }
     ups++
     assert.match(m[0], /<gluetun service> <each such dependent service>`$/, `a Gluetun up that does not name its dependents: ${m[0]}`)
   }
   assert.equal(ups, 2, `${ups} Gluetun ups found, not 2 (ladder step 4 and probe step 4)`)
-  assert.equal(stopped, 1, `${stopped} stopped recreates that name Gluetun, not 1 (procedure step b)`)
-  assert.match(procedure(), /the `com\.docker\.compose\.config-hash` label of the running Gluetun \(`docker inspect --format`\) must equal the hash that `docker compose -p <project> -f <files> config --hash` prints for the Gluetun service/)
+  assert.equal(stopped, 2, `${stopped} stopped recreates (with the dry run) that name Gluetun, not 2 (procedure step b)`)
+  assert.match(procedure(), /If the dry run fails, its output cannot be read, or it names a Recreate, Create, or Start for the Gluetun container, do not recreate/)
   // The pitfall that explains why stays true: restart applies no compose change.
   assert.match(skill, /`docker restart` does not apply a change in the compose file or the `\.env` file/)
 })
@@ -2793,21 +2798,24 @@ test('design rule: every compose call on a Gluetun dependent, in either skill, n
   assert.ok(seen >= 6, `only ${seen} compose calls on a dependent found; the scan is not seeing them`)
 })
 
-test('procedure step b: a config-hash compare first, then one stopped recreate that names Gluetun, with no --no-deps', () => {
+// Updated in gate round 2: the config-hash compare is replaced by a dry run of the same `up`.
+test('procedure step b: a dry run of the same up first, then one stopped recreate that names Gluetun, with no --no-deps', () => {
   const p = flat(procedure())
-  inOrder(p, ['If not, first make sure that the recreate cannot touch Gluetun', 'config-hash', 'If the hashes are equal, recreate the dependent stopped',
+  inOrder(p, ['If not, first run the same recreate as a dry run', '`docker compose -p <project> -f <files> up --dry-run --no-start --pull never <gluetun service> <dependent service>`',
+    'If the dry run names no Recreate, Create, or Start for the Gluetun container, recreate the dependent stopped',
     '`docker compose -p <project> -f <files> up --no-start --pull never <gluetun service> <dependent service>`'], 'procedure step b')
-  assert.match(p, /If the hashes differ, or one cannot be read, Gluetun has a compose change that the recreate would apply, and it would leave Gluetun created but not running\. Do not recreate: keep the dependent stopped, keep the marker open, put it under "Needs your decision" as a compose routing fault, and end the procedure\. The outcome is "not started"/)
-  assert.match(p, /Gluetun stays as it is\. Never add `--no-deps` here: on Compose 2\.20\.1 it leaves `NetworkMode` as `service:<gluetun service>`, and the dependent cannot start/)
+  assert.match(p, /If the dry run fails, its output cannot be read, or it names a Recreate, Create, or Start for the Gluetun container, do not recreate: the real `up` would recreate Gluetun and leave it created but not running, which strands each running dependent\. A changed Gluetun config and a moved Gluetun image tag both show here\. Keep the dependent stopped, keep the marker open, put it under "Needs your decision" as a compose routing fault, and end the procedure\. The outcome is "not started"/)
+  assert.doesNotMatch(p, /Gluetun stays as it is/)
+  assert.match(p, /Because the dry run named no change to Gluetun, this `up` leaves Gluetun as it is\. Never add `--no-deps` here: on Compose 2\.20\.1 it leaves `NetworkMode` as `service:<gluetun service>`, and the dependent cannot start/)
   assert.match(hardLimit('Outside the stack, and host-level changes.'), /Every compose call that creates, recreates, or starts a dependent also names the Gluetun service, and never uses `--no-deps`/)
 })
 
 test('a running dependent on a gone or other container starts the ladder, and steps 2 to 4 run for it; step 1 says why SABnzbd keeps running', () => {
   const l = flat(stackFix('VPN ladder.'))
-  assert.match(l, /or when a running dependent's `NetworkMode` points at a container that is not the current Gluetun, or at a gone container\./)
-  assert.match(l, /Steps 2 to 4 run only while the Gluetun-side check still fails, or while a running dependent's `NetworkMode` is not `container:<current Gluetun ID>`/)
-  assert.match(ladderStep(1), /This step does not stop SABnzbd: the `up` of step 2 or step 4 recreates a running SABnzbd together with Gluetun, and step 5 checks it\./)
-  assert.match(ladderStep(2), /A running dependent is stuck in the namespace of the crashed Gluetun, and this `up` recreates it\./)
+  assert.match(l, /or when a running dependent's `NetworkMode` points at a container that is not the current Gluetun, or at a gone container, or when a running dependent is stranded in an old namespace/)
+  assert.match(l, /Steps 2 to 4 run only while the Gluetun-side check still fails, or while a running dependent's `NetworkMode` is not `container:<current Gluetun ID>`, or while a running dependent is stranded\./)
+  assert.match(ladderStep(1), /This step does not stop SABnzbd: the `up` of step 4 recreates a running SABnzbd together with Gluetun, and step 5 checks it\./)
+  assert.match(ladderStep(2), /A running dependent is stuck in the namespace of the crashed Gluetun, and that `up` recreates it\./)
   assert.match(flat(section('Known pitfalls')), /A dependent \(qBittorrent or SABnzbd\) that is attached to a Gluetun container that no longer exists is offline\. That is not a leak\. A running one starts the VPN ladder, which reattaches it\./)
   assert.doesNotMatch(skill, /qBittorrent is offline|A qBittorrent that is attached to a Gluetun/)
 })
@@ -2832,7 +2840,7 @@ test('kill-switch probe: a bind failure is "cannot run", never "no IP"; names dr
 
 test('ladder step 5 states each outcome of the dependent-side check after the up, and none blocks step 6 for another dependent', () => {
   const s5 = flat(ladderStep(5))
-  assert.match(s5, /each dependent that the `up` of step 2 or step 4 recreated/)
+  assert.match(s5, /each dependent that the `up` of step 4 recreated/)
   for (const t of ['On a Leak, the standing stop rule applies.', 'On a fault that is not a Leak, stop the dependent (`docker stop`) and open its marker: the ladder fails.',
     'On cannot evaluate, stop the dependent (`docker stop`), open its marker, and report it: the ladder does not fail.',
     'A dependent that this check stopped stays stopped in this run, and step 6 skips it.',
@@ -2843,9 +2851,10 @@ test('ladder step 5 states each outcome of the dependent-side check after the up
   assert.match(defOf('Unproven:'), /step c of "Start a Gluetun dependent safely" and ladder step 5 undo a start that ends Unproven\. Otherwise it stops no running dependent/)
 })
 
-test('a crashed dependent goes into the Gluetun up; only a dependent stopped on purpose with no marker stays out, everywhere', () => {
-  assert.doesNotMatch(skill, /stopped with no open marker|If it is stopped and no open marker exists/)
-  assert.match(ladderStep(4), /A dependent that crashed \(stopped, but not on purpose\) goes into this `up`, and step 5 checks it\./)
+// Updated in gate round 2: step 4's text now matches the qBittorrent marker rule (only a crashed SABnzbd goes in).
+test('a crashed SABnzbd goes into the Gluetun up; a crashed qBittorrent returns through the procedure; only a dependent stopped on purpose with no marker stays out, everywhere', () => {
+  assert.doesNotMatch(skill, /stopped with no open marker|If it is stopped and no open marker exists|A dependent that crashed/)
+  assert.match(ladderStep(4), /A crashed SABnzbd \(stopped, but not on purpose\) goes into this `up`, and step 5 checks it\. qBittorrent is never in this `up`/)
   // qBittorrent is never in that `up`: a crashed one gets a marker in step 1 and returns through the procedure.
   assert.match(ladderStep(1), /unless it crashed \(it is stopped, but not on purpose, as step 4 defines it\) and no open marker exists: then write the marker/)
 })
@@ -2902,12 +2911,14 @@ test('kill-switch probe: exit 6 on a -6 read moves to an echo service with IPv6 
 // rule ("one cannot be read") the stopped recreate never runs, and a dependent on
 // a gone Gluetun can never come back through the procedure. Invariant: every
 // `config --hash` command in the skill passes the flag its required value.
-test('every `config --hash` command names the service, because the flag needs a value on Compose 2.20.1', () => {
-  const calls = [...skill.matchAll(/`[^`\n]*config --hash[^`\n]*`/g)].map((m) => m[0])
-  assert.ok(calls.length >= 1, 'no `config --hash` command found; retarget this test')
-  for (const c of calls) {
-    assert.match(c, /config --hash[ =](?!-)\S/, `a \`config --hash\` command has no value, and exits 16 on Compose 2.20.1: ${c}`)
+// Updated in gate round 2, as the bdfl ruled: the config hash is gone from step b
+// (it misses a moved image, E9), so the skill has no `config --hash` at all, bare
+// or with a value; the dry run of the same `up` replaces it.
+test('no `config --hash` is left in either skill: the flag needs a value on Compose 2.20.1, and the hash misses a moved image', () => {
+  for (const [name, text] of [['audit-media', skill], ['update-homelab', homelab]]) {
+    assert.doesNotMatch(text, /config --hash|config-hash/, `${name} still uses the config hash`)
   }
+  assert.match(flat(procedure()), /`docker compose -p <project> -f <files> up --dry-run --no-start --pull never <gluetun service> <dependent service>`/)
 })
 
 // DEFECT PROOF. Procedure step b says that the config-hash compare makes sure
@@ -2918,10 +2929,13 @@ test('every `config --hash` command names the service, because the flag needs a 
 // against the configured image), or asks compose itself (`up --dry-run`).
 test('procedure step b: the gate before the stopped recreate also catches a moved Gluetun image, not only a config change', () => {
   const p = flat(procedure())
-  const gate = p.slice(p.indexOf('If not, first make sure that the recreate cannot touch Gluetun'), p.indexOf('If the hashes are equal'))
+  // Updated in gate round 2: the gate is the dry run of the same `up`, and it must name the image case.
+  const gate = p.slice(p.indexOf('If not, first run the same recreate as a dry run'), p.indexOf('If the dry run names no Recreate'))
   assert.ok(gate.length > 0, 'the step b gate moved; retarget this test')
-  assert.match(gate, /--dry-run|image ID|`\.Image`|image digest|the image/,
-    'the step b gate compares only the config hash; a moved image tag still recreates Gluetun and leaves it created, not running')
+  assert.match(gate, /`docker compose -p <project> -f <files> up --dry-run --no-start --pull never <gluetun service> <dependent service>`/)
+  assert.match(gate, /names a Recreate, Create, or Start for the Gluetun container, do not recreate/)
+  assert.match(gate, /A changed Gluetun config and a moved Gluetun image tag both show here\./,
+    'the step b gate does not cover a moved image tag; a moved tag still recreates Gluetun and leaves it created, not running')
 })
 
 // DEFECT PROOF. Rework 62fe02a moved the start of a crashed Gluetun from ladder
@@ -2947,7 +2961,34 @@ test('ladder step 3 handles the crash path, where step 2 no longer starts Gluetu
 // fix: compare the network namespace (`readlink /proc/1/ns/net` in Gluetun and in
 // the dependent) or the start times (a dependent that started before the latest
 // Gluetun start is stranded), and let that start the ladder.
-test('PROPOSED CONTRACT: a running dependent left in an old Gluetun namespace by an in-place Gluetun start starts the VPN ladder', { todo: true }, () => {
+// Promoted from a todo in gate round 2.
+test('a running dependent left in an old Gluetun namespace by an in-place Gluetun start starts the VPN ladder', () => {
   const l = flat(stackFix('VPN ladder.'))
   assert.match(l, /Use it when[^.]*(ns\/net|namespace|StartedAt|started before)/)
+})
+
+// --- Gate round 2: the two class rules ----------------------------------------
+//
+// Rule 1: a recreate that must not touch Gluetun is gated on a dry run of the
+// same call. Rule 2: a dependent's route is judged on its namespace, not only on
+// the container ID in `NetworkMode`. Measured with Compose 2.20.1 in docker:dind
+// (owner plus two `service:owner` dependents): the dry run of
+// `up --no-start --pull never owner a` printed `Container p-owner-1  Running` for
+// an equal config and image, and `Container p-owner-1  Recreate` for a changed
+// config and for a moved image tag, and it changed nothing. After a
+// `docker restart` of the owner, a running dependent kept `NetworkMode` on the
+// current owner ID, sat in the old namespace, and had a `.State.StartedAt` earlier
+// than the owner's; ladder step 4's force-recreate fixed it. A pass proves only
+// that the skill text states these rules.
+
+test('Safe needs a dependent that is not stranded: a StartedAt earlier than Gluetun\'s means an old namespace, read with docker inspect', () => {
+  const safe = defOf('Safe:')
+  assert.match(safe, /`NetworkMode` is `container:<current Gluetun ID>`, and the dependent is not stranded: a running dependent whose `\.State\.StartedAt` is earlier than Gluetun's `\.State\.StartedAt` is stranded in an old namespace, even when its `NetworkMode` names the current Gluetun ID\. Compare the two values as times, not as text\./)
+  assert.match(step1Flat(), /Read the `\.State\.StartedAt` of each running dependent and of Gluetun the same way \(`docker inspect --format '\{\{\.State\.StartedAt\}\}'`\)\./)
+})
+
+test('ladder step 3 is skipped on the crash path, and step 2 runs no up of its own', () => {
+  assert.match(ladderStep(3), /^If step 2 found that Gluetun crashed, skip this step: Gluetun is stopped until step 4\. Otherwise, refresh the server list/)
+  assert.doesNotMatch(ladderStep(2), /`docker (start|compose)[^`]*`/)
+  assert.doesNotMatch(flat(stackFix('VPN ladder.')), /the `up` of step 2/)
 })
