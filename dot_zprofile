@@ -1,3 +1,5 @@
 # Activate Homebrew. Try Apple Silicon (/opt/homebrew) first, fall back to
-# Intel (/usr/local) so this works on any Mac.
-eval "$(/opt/homebrew/bin/brew shellenv 2>/dev/null || /usr/local/bin/brew shellenv)"
+# Intel (/usr/local) so this works on any Mac. Linux has no Homebrew.
+if [[ $OSTYPE == darwin* ]]; then
+  eval "$(/opt/homebrew/bin/brew shellenv 2>/dev/null || /usr/local/bin/brew shellenv)"
+fi

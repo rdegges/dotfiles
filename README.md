@@ -144,6 +144,10 @@ If you run `herdr machine add` over SSH while the server is down, its panes lack
 Use the same stop and kickstart commands to recover.
 There is no automatic restart hook because a restart ends every pane and agent on the machine.
 
+## Linux boxes
+
+On Linux (linux-agent today), chezmoi supplies only the dotfiles: shell, Git, editor, agent and tool configs. Everything about the machine lives in [rdegges/homelab](https://github.com/rdegges/homelab) as Ansible: packages, Oh My Zsh, sshd, firewall, timers and updates. That repo installs chezmoi, runs `chezmoi init --apply` for you and runs `chezmoi update` daily. Every install script and LaunchAgent here is macOS-only and does nothing on Linux. The `~/.cron` scripts still land there but nothing schedules them. A Linux machine always renders the `legacy` role; homelab passes `work` and `homelab` as false.
+
 ## Legacy usage
 
 The login guard skips locking only when `defaults` exits 1 with one of these messages:
