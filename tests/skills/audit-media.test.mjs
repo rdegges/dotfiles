@@ -2479,8 +2479,9 @@ test('the watchdog pause file wraps only the procedure\'s reads and writes, a fo
   // The pause file is the one file delete outside the tagged list; it is named, like the webhook undo.
   assert.match(flat(subsection(act(), 'The deletes this skill can do')), /The watchdog pause file in "Stack fixes" is not on it either: the run deletes only the pause file that it created, and that file is no user data\./)
   assert.match(flat(section('Step 3')), /If memory records a watchdog for the VPN project, read the last 50 lines of its log as a read-only health input/)
-  // Updated in gate round 5: the watchdog log shows paused runs, not a stale pause file.
-  assert.match(flat(section('Step 7')), /If Step 3 read a watchdog log, give each restart, recreate, or paused run that it shows since the last audit, and the age of any pause file that exists now\./)
+  // Updated in gate round 5: the watchdog log shows runs, not pause files. Updated again for the
+  // stale pause-file alert that the watchdog logs since 2026-12-02.
+  assert.match(flat(section('Step 7')), /If Step 3 read a watchdog log, give each restart, recreate, or paused run that it shows since the last audit, and the age of any pause file that exists now\. Also give each alert that the watchdog logged about a stale pause file since the last audit\./)
   // Guard: no text may claim that nothing heals the stack (none did before this change).
   assert.doesNotMatch(skill, /nothing (heals|restarts|repairs)|no (watchdog|auto-?heal)/i)
 })
@@ -3188,7 +3189,7 @@ test('an open marker with no readable trigger is not started, like one whose tri
 // file is older than the watchdog's limit. One way: report the paused runs
 // the log shows and the pause file's age.
 // Promoted in gate round 5 (condition 4).
-test('the Step 7 report asks only for what the watchdog log shows (paused runs), not a "stale" pause file', () => {
+test('the Step 7 report asks only for what the watchdog log shows (paused runs and alerts), not a "stale" pause file', () => {
   assert.doesNotMatch(flat(section('Step 7')), /stale pause file that it shows/)
 })
 
@@ -3253,12 +3254,33 @@ test('round 5, condition 3: each standing stop, the early write included, is rea
 })
 
 test('round 5, condition 4: Step 7 Stack health asks for paused runs and the age of a pause file that exists now', () => {
-  assert.match(flat(section('Step 7')), /give each restart, recreate, or paused run that it shows since the last audit, and the age of any pause file that exists now/)
+  assert.match(flat(section('Step 7')), /If Step 3 read a watchdog log, give each restart, recreate, or paused run that it shows since the last audit, and the age of any pause file that exists now\. Also give each alert that the watchdog logged about a stale pause file since the last audit\./)
 })
 
 // Follow-up to PR #111: Step 3 reads the watchdog log for the same paused runs that Step 7 reports.
-test('Step 3 reads the watchdog log for paused runs, not a stale pause file, like Step 7', () => {
+test('Step 3 reads the watchdog log for paused runs and alerts, not a stale pause file, like Step 7', () => {
   const s3 = flat(section('Step 3'))
-  assert.match(s3, /and each paused run/)
+  assert.match(s3, /each restart or recreate of Gluetun or of a dependent that it did, each paused run, and each alert that the watchdog logged about a stale pause file\./)
   assert.doesNotMatch(s3, /each stale pause file/)
+})
+
+// Since 2026-12-02 the watchdog logs an alert when a pause file is older than its limit. The bdfl
+// ruling on PR #112: report those alerts in Step 3 and Step 7 together, in generic words, so the
+// skill does not depend on the exact log token.
+test('Step 3 reads each alert that the watchdog logged about a stale pause file', () => {
+  assert.match(flat(section('Step 3')), /read the last 50 lines of its log as a read-only health input: each restart or recreate of Gluetun or of a dependent that it did, each paused run, and each alert that the watchdog logged about a stale pause file\./)
+})
+
+test('Step 7 Stack health gives each alert that the watchdog logged about a stale pause file since the last audit', () => {
+  assert.match(flat(section('Step 7')), /Also give each alert that the watchdog logged about a stale pause file since the last audit\./)
+})
+
+test('Step 3 and Step 7 name the stale pause-file alert with one phrase, and no skill names the log token', () => {
+  const phrases = (s) => [...flat(s).matchAll(/\beach [^,.;:]*?\bstale pause file\b/g)].map((m) => m[0])
+  const s3 = phrases(section('Step 3'))
+  assert.ok(s3.length > 0, 'Step 3 names no stale pause-file alert')
+  assert.deepEqual(phrases(section('Step 7')), s3, 'Step 3 and Step 7 name the stale pause-file alert differently')
+  for (const [name, text] of [['audit-media', skill], ['update-homelab', homelab]]) {
+    assert.doesNotMatch(text, /PAUSE-STALE/i, `${name} names the watchdog's log token`)
+  }
 })
