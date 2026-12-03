@@ -1680,7 +1680,8 @@ test('tunnel or route fault: a Gluetun stopped on purpose (0, 137, 143) skips th
 // Retargeted in gate round 3 (Design A): the ladder and probe failure branches are gone; the procedure's
 // own "stopped again" outcome is the one stop after a start.
 test('the procedure: a failed check after its own start stops the dependent again', () => {
-  assert.match(stackFix('Start a Gluetun dependent safely.'), /If it does not pass \(a fault or cannot evaluate\), stop the dependent \(`docker stop`\) to undo this start, keep the marker open, write the time of this stop into it as its stop time, and report the result\. The outcome is "stopped again"/)
+  // Updated in gate round 5: step c also writes the note "stopped again by the procedure" and the failed check's result.
+  assert.match(flat(stackFix('Start a Gluetun dependent safely.')), /If it does not pass \(a fault or cannot evaluate\), stop the dependent \(`docker stop`\) to undo this start, keep the marker open, and write the time of this stop into it as its stop time\. Next to the stop time, write the note "stopped again by the procedure" and the result of the failed dependent-side check: the Leak trigger \(the `NetworkMode`, an equal IP family, or the kill-switch probe\), or "cannot evaluate"\. Report the result\. The outcome is "stopped again"/)
 })
 
 // DEFECT PROOF. qBittorrent reports `seeding_time` in seconds, while
@@ -2215,7 +2216,8 @@ test('a start time goes into every open marker', () => {
 test('the stopped branch compares State.StartedAt with the marker stop time, and step c records its own stop time', () => {
   const m = flat(rawBullet(stackFixes(), 'qBittorrent stopped by an earlier audit.'))
   assert.match(m, /If qBittorrent is stopped, first read its start time \(`docker inspect --format '\{\{\.State\.StartedAt\}\}'`\)\. If it is later than the stop time in the open marker, a person or a different tool started qBittorrent after the audit stopped it: write the start time into the marker, with the note "started outside the audit", do not start qBittorrent, and report it\. Otherwise, do the Gluetun-side check\./)
-  assert.match(procedure(), /keep the marker open, write the time of this stop into it as its stop time, and report the result/)
+  // Updated in gate round 5: the stop time is still written; the note follows it.
+  assert.match(procedure(), /keep the marker open, and write the time of this stop into it as its stop time\./)
 })
 
 test('the running branch says which rule stops qBittorrent when its check fails', () => {
@@ -2468,7 +2470,7 @@ test('the watchdog pause file wraps only the procedure\'s reads and writes, a fo
   // Updated in gate round 3 (Design A): the audit writes nothing to Gluetun, so the pause wraps only each
   // call of the procedure, and is never held while the watchdog must repair Gluetun.
   // Updated in gate round 4: the pause covers step b's reads too, and the 6-hour expiry is not current behaviour.
-  const first = 'Do these before all other fixes. If memory records a watchdog with a pause file for the VPN project, create the pause file right before the reads of step b of each call of "Start a Gluetun dependent safely" (the route read, the `NetworkMode` and Gluetun ID reads, and the dry run), so that the reads that gate a write and the write run under one pause. Delete it when that call ends, on every exit path. Report a pause file you could not create or delete.'
+  const first = 'Do these before all other fixes. If memory records a watchdog with a pause file for the VPN project, create the pause file right before the reads of step b of each call of "Start a Gluetun dependent safely" (the route read, the `NetworkMode` and Gluetun ID reads, and the dry run), so that the reads that gate a write and the write run under one pause. Before you create it, look for a pause file. If a pause file already exists that this run did not create, make no write: do not create the pause file, and do not delete it. Put it first in the report, with its age, and end the procedure. The outcome is "not started". Delete the pause file that this run created when that call ends, on every exit path. Report a pause file you could not create or delete.'
   assert.match(sf, /Create it at no other time: while it exists, the watchdog repairs neither Gluetun nor a dependent\./)
   assert.ok(sf.trim().startsWith(first), `the pause-file step does not follow "Do these before all other fixes.": ${sf.slice(0, 160)}`)
   assert.match(sf, /The watchdog does not clear a pause file, and a forgotten one stops all repair\. Memory records whether the watchdog alerts on a stale one\./)
@@ -2477,7 +2479,8 @@ test('the watchdog pause file wraps only the procedure\'s reads and writes, a fo
   // The pause file is the one file delete outside the tagged list; it is named, like the webhook undo.
   assert.match(flat(subsection(act(), 'The deletes this skill can do')), /The watchdog pause file in "Stack fixes" is not on it either: the run deletes only the pause file that it created, and that file is no user data\./)
   assert.match(flat(section('Step 3')), /If memory records a watchdog for the VPN project, read the last 50 lines of its log as a read-only health input/)
-  assert.match(flat(section('Step 7')), /If Step 3 read a watchdog log, give each restart, recreate, or stale pause file that it shows since the last audit/)
+  // Updated in gate round 5: the watchdog log shows paused runs, not a stale pause file.
+  assert.match(flat(section('Step 7')), /If Step 3 read a watchdog log, give each restart, recreate, or paused run that it shows since the last audit, and the age of any pause file that exists now\./)
   // Guard: no text may claim that nothing heals the stack (none did before this change).
   assert.doesNotMatch(skill, /nothing (heals|restarts|repairs)|no (watchdog|auto-?heal)/i)
 })
@@ -2905,7 +2908,8 @@ test('design A: the VPN ladder, the port or preset probe, and the server-list re
 
 test('design A: a leak stop leaves the dependent stopped on purpose, which the watchdog leaves alone, and any other stopped state is the watchdog\'s', () => {
   const p = (flat(stackFixes()).match(/\*\*Stopped on purpose\.\*\*[^*]*/) ?? [''])[0]
-  assert.match(p, /A `docker stop` of a running container leaves it so\./)
+  // Updated in gate round 5: a stop usually leaves it so, and the standing stop rule reads the state back.
+  assert.match(p, /A `docker stop` of a running container usually leaves it so, and the standing stop rule reads the state back\./)
   assert.match(p, /The watchdog uses the same rule: it leaves such a container stopped, and it brings up a Gluetun or a dependent that is stopped in any other way, for example one that is `created`, or one with `State\.Error` set\./)
   // The standing stop rule is a plain `docker stop`.
   assert.match(flat(stackFixes()), /stop that dependent at once \(`docker stop`\) and open its marker/)
@@ -2926,7 +2930,9 @@ test('design A: the report puts a failed start and a check still down first, wit
 test('design A: the pause file is never held while the watchdog must act', () => {
   const sf = flat(stackFixes())
   // Updated in gate round 4: the pause starts before step b's reads, not before its first write.
-  assert.match(sf, /create the pause file right before the reads of step b of each call of "Start a Gluetun dependent safely" \(the route read, the `NetworkMode` and Gluetun ID reads, and the dry run\), so that the reads that gate a write and the write run under one pause\. Delete it when that call ends, on every exit path\./)
+  assert.match(sf, /create the pause file right before the reads of step b of each call of "Start a Gluetun dependent safely" \(the route read, the `NetworkMode` and Gluetun ID reads, and the dry run\), so that the reads that gate a write and the write run under one pause\./)
+  // Updated in gate round 5: a pause file that this run did not create is checked before the create.
+  assert.match(sf, /Delete the pause file that this run created when that call ends, on every exit path\./)
   assert.match(flat(stackFix('Tunnel or route fault.')), /Make sure that no pause file of this run exists, so that the watchdog can act\./)
   assert.doesNotMatch(sf, /before the first stack fix|through the queue and library fixes/)
 })
@@ -3058,27 +3064,40 @@ test('round 4, item 1: step b makes no write (no start, no dry run, no recreate)
   assert.match(p, /The watchdog brings a dependent up through compose, so this is the route that the dependent gets if the watchdog starts it\./)
 })
 
+// Updated in gate round 5: the pin scans the whole text of both skills, prose and
+// fenced blocks included, not only backtick spans. A compose call is the word
+// `compose` (or `docker compose`, `docker-compose`), then any flags, placeholders,
+// `...`, or file names, then the subcommand. `convert` is an alias of `config` and
+// prints the same full config. Every such call must be the one filtered form.
+const FILTERED_ROUTE_READ = 'docker compose -p <project> -f <files> config --format json | python3 -c \'import json,sys; print(json.load(sys.stdin)["services"]["<dependent service>"]["network_mode"])\'`'
+const COMPOSE_CONFIG_CALL = /\b(?:docker[ -])?compose(?:\s+(?:--?[A-Za-z][\w-]*(?:=\S+)?|<[^>\n]*>|\S*\.\.\.\S*|…|\S+\.ya?ml))*\s+(?:config|convert)\b/gi
+
 test('round 4, owner rule: every compose `config` call in either skill is filtered to one value, and none prints the full config', () => {
   let seen = 0
   for (const [name, text] of [['audit-media', skill], ['update-homelab', homelab]]) {
-    for (const m of text.matchAll(/`([^`\n]*)`/g)) {
-      // A compose `config` subcommand: "config" followed by a flag, a pipe, or the end of the span.
-      if (!/(^|\s)config(\s+--|\s*\||\s*$)/.test(m[1])) continue
+    for (const m of text.matchAll(COMPOSE_CONFIG_CALL)) {
       seen++
-      assert.doesNotMatch(m[1], /--hash/, `${name}: a config --hash call: ${m[1]}`)
-      assert.match(m[1], /^docker compose -p <project> -f <files> config --format json \| python3 -c 'import json,sys; print\(json\.load\(sys\.stdin\)(\["[^"\]]+"\])+\)'$/,
-        `${name}: a compose config call that is not filtered to one value prints the VPN login: ${m[1]}`)
+      const at = text.slice(m.index, m.index + 200)
+      assert.ok(text.startsWith(FILTERED_ROUTE_READ, m.index),
+        `${name}: a compose config or convert call that is not the one filtered form prints the VPN login: ${JSON.stringify(at)}`)
     }
   }
-  assert.equal(seen, 1, `${seen} compose config calls found, not 1 (the step b route read)`)
-  assert.match(flat(section('Step 1')), /Never print, save, or log the full output of a compose config call: it holds the VPN login too\./)
+  assert.equal(seen, 1, `${seen} compose config or convert calls found, not 1 (the step b route read)`)
+  // The matcher itself: each form that the red team planted is a match, and is not the filtered form.
+  for (const bad of ['```sh\ndocker compose -p <project> -f <files> config\n```', '`docker compose ... convert`', 'run docker compose config', 'docker compose -p <project> -f <files> config --hash', 'docker-compose -f compose.yml config']) {
+    const hits = [...bad.matchAll(COMPOSE_CONFIG_CALL)]
+    assert.equal(hits.length, 1, `the matcher misses: ${bad}`)
+    assert.ok(!bad.startsWith(FILTERED_ROUTE_READ, hits[0].index), `the matcher accepts: ${bad}`)
+  }
+  assert.match(flat(section('Step 1')), /Never print, save, or log that full JSON: it holds the VPN login too\./)
 })
 
 test('round 4, item 3: a dependent that the kill-switch probe stopped is not started again, because the Gluetun-side check does not run the probe', () => {
   const sf = flat(stackFixes())
   assert.match(sf, /The marker records the trigger: the `NetworkMode`, an equal IP family, or the kill-switch probe\./)
   const a = flat(procedure()).match(/\*\*a\.\*\*[^*]*/)[0]
-  assert.match(a, /If the trigger in any open marker of the dependent is the kill-switch probe, do not start it: the Gluetun-side check does not run the probe, so it cannot prove that this leak is gone\. Keep the marker open, put it under "Needs your decision" as a Gluetun firewall fault, and end the procedure\. The outcome is "not started"\./)
+  // Updated in gate round 5: the kill-switch refusal is one case of the start cap (condition 1).
+  assert.match(a, /If any open marker of the dependent holds the note "stopped again by the procedure", or has a trigger that is the kill-switch probe, missing \(no trigger\), or unreadable, do not start it\. The audit starts a dependent at most once per open marker, and the Gluetun-side check does not run the kill-switch probe\. Keep the marker open, put it under "Needs your decision" with the recorded trigger, and end the procedure\. The outcome is "not started"\./)
   // The premise: the Gluetun-side check really excludes the probe.
   assert.match(sf, /The kill-switch part of Safe and of Unproven does not apply either: the probe runs inside a dependent/)
 })
@@ -3126,7 +3145,8 @@ test('the route read and the compose calls of step b use the same two service pl
 // route fault" step 3 handles a foreign pause file; the procedure does not.
 // One way: in step b, if a pause file exists that this run did not create,
 // make no write and no delete, report it first, and the outcome is "not started".
-test('PROPOSED CONTRACT: the procedure neither runs under nor deletes a pause file that this run did not create', { todo: true }, () => {
+// Promoted in gate round 5 (condition 2).
+test('the procedure neither runs under nor deletes a pause file that this run did not create', () => {
   const p = flat(procedure()) + ' ' + flat(stackFixes()).slice(0, flat(stackFixes()).indexOf('**The standing stop rule.**'))
   assert.match(p, /(a|the) pause file (already )?exists[^.]*(this run did not create|before)[^.]*\./)
   assert.match(p, /(do not|never) delete (it|a pause file that this run did not create)/)
@@ -3143,7 +3163,8 @@ test('PROPOSED CONTRACT: the procedure neither runs under nor deletes a pause fi
 // after step c's stop; the standing stop rule has no such read.
 // One way: after each standing-stop `docker stop`, read Status, ExitCode, and
 // Error; if it is not stopped on purpose, put it first in the report.
-test('PROPOSED CONTRACT: the standing stop rule reads the state back and reports a stop that the watchdog would undo', { todo: true }, () => {
+// Promoted in gate round 5 (condition 3).
+test('the standing stop rule reads the state back and reports a stop that the watchdog would undo', () => {
   const rule = flat(stackFixes()).match(/\*\*The standing stop rule\.\*\*.*?(?=\*\*Stopped on purpose\.\*\*)/)[0]
   assert.match(rule, /\.State\.(Status|ExitCode)/)
   assert.match(rule, /not stopped on purpose[^.]*(first in the report|Needs your decision)/)
@@ -3153,7 +3174,8 @@ test('PROPOSED CONTRACT: the standing stop rule reads the state back and reports
 // probe. A marker with no trigger, or one that cannot be read, passes step a,
 // so a probe-found leak whose marker lost its trigger is started again. Every
 // other unreadable value in this procedure fails closed.
-test('PROPOSED CONTRACT: an open marker with no readable trigger is not started, like one whose trigger is the kill-switch probe', { todo: true }, () => {
+// Promoted in gate round 5 (condition 1).
+test('an open marker with no readable trigger is not started, like one whose trigger is the kill-switch probe', () => {
   const a = flat(procedure()).match(/\*\*a\.\*\*.*?(?=\*\*b\.\*\*)/)[0]
   assert.match(a, /(no trigger|trigger (is missing|cannot be read))[^.]*do not start/)
 })
@@ -3163,6 +3185,71 @@ test('PROPOSED CONTRACT: an open marker with no readable trigger is not started,
 // logs "paused (<file> exists); nothing done" and exits 0. The log never marks
 // a pause file stale, so this line asks for something the log cannot show.
 // One way: report the paused runs the log shows and the pause file's age.
-test('PROPOSED CONTRACT: the Step 7 report asks only for what the watchdog log shows (paused runs), not a "stale" pause file', { todo: true }, () => {
+// Promoted in gate round 5 (condition 4).
+test('the Step 7 report asks only for what the watchdog log shows (paused runs), not a "stale" pause file', () => {
   assert.doesNotMatch(flat(section('Step 7')), /stale pause file that it shows/)
+})
+
+// --- Gate round 5 conditions ----------------------------------------------------
+//
+// Condition 1 caps automatic starts at one per open marker: step c writes a note
+// and the failed check's result next to its stop time, and step a refuses a
+// marker with that note, or with a trigger that is the kill-switch probe,
+// missing, or unreadable. Condition 2 handles a pause file that another tool
+// created. Condition 3 reads the state back after each standing stop. Condition 4
+// fixes the Step 7 line. A pass proves only that the skill text states these rules.
+
+const stepA = () => flat(procedure()).match(/\*\*a\.\*\*.*?(?=\*\*b\.\*\*)/)[0]
+const capRefusal = (a) => a.match(/If any open marker of the dependent holds[^.]*do not start it\./)[0]
+const capOutcome = /Keep the marker open, put it under "Needs your decision" with the recorded trigger, and end the procedure\. The outcome is "not started"\./
+
+test('round 5, condition 1: step a refuses a dependent whose open marker holds the note "stopped again by the procedure"', () => {
+  const a = stepA()
+  assert.match(capRefusal(a), /holds the note "stopped again by the procedure"/)
+  assert.match(a, /The audit starts a dependent at most once per open marker/)
+  assert.match(a, capOutcome)
+})
+
+test('round 5, condition 1: step a refuses a dependent whose open marker has the kill-switch probe as its trigger', () => {
+  const a = stepA()
+  assert.match(capRefusal(a), /has a trigger that is the kill-switch probe/)
+  assert.match(a, /the Gluetun-side check does not run the kill-switch probe/)
+  assert.match(a, capOutcome)
+})
+
+test('round 5, condition 1: step a refuses a dependent whose open marker has no trigger', () => {
+  const a = stepA()
+  assert.match(capRefusal(a), /has a trigger that is [^.]*missing \(no trigger\)/)
+  assert.match(a, capOutcome)
+})
+
+test('round 5, condition 1: step a refuses a dependent whose open marker has a trigger that cannot be read', () => {
+  const a = stepA()
+  assert.match(capRefusal(a), /has a trigger that is [^.]*, or unreadable, do not start it\./)
+  assert.match(a, capOutcome)
+})
+
+test('round 5, condition 1: step c writes "stopped again by the procedure" and the failed check\'s result next to its stop time', () => {
+  const c = flat(procedure()).match(/\*\*c\.\*\*.*?(?=\*\*d\.\*\*)/)[0]
+  assert.match(c, /Next to the stop time, write the note "stopped again by the procedure" and the result of the failed dependent-side check: the Leak trigger \(the `NetworkMode`, an equal IP family, or the kill-switch probe\), or "cannot evaluate"\./)
+  inOrder(c, ['to undo this start', 'as its stop time', 'stopped again by the procedure', 'The outcome is "stopped again"'], 'procedure step c')
+  // The note is the same string that step a refuses on.
+  assert.match(stepA(), /holds the note "stopped again by the procedure"/)
+})
+
+test('round 5, condition 2: the pause paragraph checks for a pause file that this run did not create before it creates one', () => {
+  const sf = flat(stackFixes())
+  assert.match(sf, /Before you create it, look for a pause file\. If a pause file already exists that this run did not create, make no write: do not create the pause file, and do not delete it\. Put it first in the report, with its age, and end the procedure\. The outcome is "not started"\./)
+  inOrder(sf, ['create the pause file right before the reads of step b', 'If a pause file already exists that this run did not create', 'Delete the pause file that this run created when that call ends'], 'the pause paragraph')
+})
+
+test('round 5, condition 3: each standing stop, the early write included, is read back with docker inspect --format', () => {
+  const rule = flat(stackFixes()).match(/\*\*The standing stop rule\.\*\*.*?(?=\*\*Stopped on purpose\.\*\*)/)[0]
+  assert.match(rule, /After each such `docker stop`, the early write in Step 1 included, read the `\.State\.Status`, `\.State\.ExitCode`, and `\.State\.Error` of the dependent, each with `docker inspect --format`\. If it is not stopped on purpose, put it first in the report, and say that the watchdog will bring it up through compose\./)
+  assert.match(flat(stackFixes()), /A `docker stop` of a running container usually leaves it so, and the standing stop rule reads the state back\./)
+  assert.doesNotMatch(skill, /A `docker stop` of a running container leaves it so\./)
+})
+
+test('round 5, condition 4: Step 7 Stack health asks for paused runs and the age of a pause file that exists now', () => {
+  assert.match(flat(section('Step 7')), /give each restart, recreate, or paused run that it shows since the last audit, and the age of any pause file that exists now/)
 })
