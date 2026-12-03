@@ -2541,7 +2541,7 @@ test('both skills define "stopped on purpose" with the same exit codes and the s
 
 // Updated in gate round 4: the watchdog never clears a pause file, so neither
 // skill states an expiry. Since 2026-12-02 it also logs an alert for a pause
-// file older than its limit; memory, not the skill, records that alert.
+// file older than its limit; memory records whether the watchdog alerts, and Step 3 and Step 7 report each alert it logged.
 test('both skills give the same watchdog pause-file rule: delete on every exit path, and the watchdog does not clear a forgotten one', () => {
   const am = flat(stackFixes())
   const uh = flat(homelab)
