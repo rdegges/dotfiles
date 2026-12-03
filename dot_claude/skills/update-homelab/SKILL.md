@@ -154,7 +154,7 @@ This backup is a rollback for this update on the same volume. It is not a disast
 2. Read the free space on the backup volume again, immediately before the copy.
 3. If memory records that the filesystem supports reflink copies, copy with `cp -a --reflink=always`.
 4. If not, make a full copy only if the free space is at least two times the total copy size. If the free space is less, ask the user.
-5. Stop only this service (`docker compose stop <service>`, or `docker stop <name>`).
+5. Stop only this service (`docker compose stop <service>`, or `docker stop <name>`). If the service is a member of a namespace group (Step 7 item 2), first create the watchdog pause file, as Step 7 item 0 says.
 6. If the service uses a database server (for example, Postgres) in a sidecar, stop the app container first. Then make a logical dump while the database runs. Make sure that the dump is complete: the command exits 0, and the file has the end marker of the tool (for `pg_dump`, `-- PostgreSQL database dump complete`).
 7. Copy the configuration and app-state bind mounts while the service is stopped. This includes SQLite files.
 8. Copy every file in the `config_files` label, the `.env` file, and each `env_file:` target of the service.
@@ -163,20 +163,22 @@ This backup is a rollback for this update on the same volume. It is not a disast
     - Each backup item, with its path and size.
     - The old image ID and its `:pre-<YYYYMMDD-HHMM>` tag.
     - The path of the saved `docker inspect` JSON. Do not copy environment values into the manifest.
-    - The rollback command of the service. Write the exact command for its form from Step 7 item 6 (Compose or standalone), with the real names, tags, IDs, and restart policy.
+    - The rollback command of the service. Write the exact command for its form from Step 7 item 6 (Compose or standalone), with the real names, tags, IDs, and restart policy. For a member of a namespace group, write the namespace-group form of Step 7 item 6 instead, with the real owner and dependent services, and never `--no-deps`.
 11. If a migration or the app makes its own backup during the run, add that backup to the manifest as an item.
 
 The manifest lives only in the run backup folder on the host. Never copy it to memory or to the report.
 
-If a backup step fails, start the old container again and make sure that it runs. Mark the service "skipped", and go to the next service.
+If a backup step fails, start the old container again and make sure that it runs. Mark the service "skipped", and go to the next service. For a member of a namespace group (Step 7 item 2), do not use `docker start`: run `docker compose -p <project> -f <each config file> up -d --force-recreate --pull never <owner service> <each dependent service>`, with the same members as the `up` of item 2. A plain start of the owner leaves each running dependent in the old network namespace.
 
 ## Step 7: Update one service at a time
 
 Update only one service at a time. Do not start the next service while the current service fails a check.
 
+0. If memory records a watchdog with a pause file for the service's project, create the pause file before the first write of this step. For a member of a namespace group, create it earlier, before Step 6 stops the member, so that the backup-failure start in Step 6 is covered too. Delete it after the checks of this step, or after that backup-failure start if the service is skipped, on every exit path. Report a pause file you could not create or delete. The watchdog does not clear a pause file, and a forgotten one stops all repair. Memory records whether the watchdog alerts on a stale one.
 1. If the user accepted a compose or `.env` edit for this service, apply that diff.
-2. Pull the new image for this service only: `docker pull <image>:<tag>`. Use the image and tag that the service uses after the accepted edits. Step 6 already tagged the old image. Then recreate only this service:
-   - Compose: `docker compose -p <project> -f <each config file> up -d --no-deps <service>`.
+2. Pull the new image for this service only: `docker pull <image>:<tag>`. Use the image and tag that the service uses after the accepted edits. Step 6 already tagged the old image. Then recreate only this service, or its namespace group:
+   - Compose: `docker compose -p <project> -f <each config file> up -d --no-deps <service>`, only for a service outside a namespace group.
+   - Namespace group: a service whose `network_mode` is `service:<x>`, or a service that owns the namespace of such services, is updated together with its owner and the other dependents, in one `up` with no `--no-deps`: `docker compose -p <project> -f <each config file> up -d <owner service> <each dependent service>`. The service under update is always in this `up`, even though Step 6 stopped it. Leave out each other dependent that is stopped on purpose: its status is `exited`, its exit code is 0, 137, or 143, and its `State.Error` is empty. Do the checks of item 4 for each service that this `up` recreated.
    - Standalone: stop the old container, and rename it to `<name>-pre-<YYYYMMDD-HHMM>`. Then run `docker update --restart=no <name>-pre-<YYYYMMDD-HHMM>`, so that the old container does not start again after a reboot. Then start the accepted `docker run` command. Add the renamed container to the manifest.
 3. Wait until the health status is `healthy` or `unhealthy`, or until 5 minutes pass. If the container has no healthcheck, wait two minutes.
 4. Do the checks in the table. Each check gives one result: pass, fail, or cannot evaluate.
@@ -189,7 +191,7 @@ Update only one service at a time. Do not start the next service while the curre
 | Errors | The logs show no new error lines when compared with the baseline. | The logs show new error lines. | The logs are empty or not readable. |
 | Migrations | The app reports no pending migration. | The app reports a pending migration that the research did not expect. | The app has a database, and its migration status is not readable. |
 | Data | Each data count is the same as the baseline count, or larger. | A data count is smaller than the baseline count. | The app has a database, and no data count is readable. |
-| Special cases | Each extra check from memory passes. For example, a VPN-routed container shows the VPN IP, not the home IP. | An extra check fails. | An extra check cannot run. |
+| Special cases | Each extra check from memory passes. For example, for a VPN-routed container, the kill-switch probe of the audit-media skill gives pass. | An extra check fails. | An extra check cannot run. |
 
 If a row matches both Pass and Fail, the result is fail.
 
@@ -207,7 +209,8 @@ A check that does not apply to the service is left out. For example, the Data ch
    - Stop the service.
    - Move each current bind-mount folder aside to `<run backup folder>/<service>/failed/`, and add it to the manifest. Then copy each backup in with `cp -a`, so that each mount is equal to its backup, with no files that the new version made. Put back the compose files and the `.env` file.
    - If a migration ran, drop and recreate the database, then restore the dump into the empty database.
-   - Compose: run `docker tag <old image ID> <repository>:<tag>`, where `<tag>` is the tag in the restored compose or `.env` file. Then run `docker compose -p <project> -f <each config file> up -d --no-deps --pull never <service>`.
+   - Compose: run `docker tag <old image ID> <repository>:<tag>`, where `<tag>` is the tag in the restored compose or `.env` file. Then run `docker compose -p <project> -f <each config file> up -d --no-deps --pull never <service>`, only for a service outside a namespace group.
+   - Namespace group: re-tag the same way. Then run `docker compose -p <project> -f <each config file> up -d --pull never <owner service> <each dependent service>`, with no `--no-deps`. The service under rollback is always in this `up`. Leave out each other dependent that is stopped on purpose, as item 2 says.
    - Standalone: run `docker rm -f <name>` on the new container, and `docker rename <name>-pre-<YYYYMMDD-HHMM> <name>`. Then run `docker update --restart=<original policy> <name>`, with the policy from the saved `docker inspect` JSON. Then run `docker start <name>`.
    - Make sure that the service matches its baseline.
    Then stop the run, and report. Do not update more services. Mark each service that the run did not reach as **not started**. Before the report, Step 8 still does its host-wide check. It cleans only the services that passed before the failure.
@@ -259,7 +262,7 @@ Record in memory: the date of the run, new facts about the setup, the accepted r
 
 ## Known pitfalls
 
-- `docker compose up -d` with no service name recreates every service in the project. Always run `docker compose -p <project> -f <each config file> up -d --no-deps <service>`.
+- `docker compose up -d` with no service name recreates every service in the project. Always name the services. Run `docker compose -p <project> -f <each config file> up -d --no-deps <service>` only for a service outside a namespace group. For a namespace group, use the one `up` of Step 7 item 2 with no `--no-deps`: on Compose 2.20.1 (the NAS), `up -d --no-deps <dependent>` fails with "network service:<owner> not found", and a recreated owner (a new container ID) strands each dependent until an `up` recreates it.
 - A pull moves the tag to the new image. The old image then has no tag, and a prune can remove it. For this reason, the run pulls only in Step 7, after Step 6 tags the old image.
 - `cp --reflink=auto` makes a full copy, with no message, when the filesystem has no reflink support. This full copy can fill the volume. Use `--reflink=always`, which fails instead.
 - A container in a restart loop can show "running" between restarts. Read the restart count, not only the state.

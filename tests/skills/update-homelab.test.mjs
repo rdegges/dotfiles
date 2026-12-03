@@ -672,7 +672,8 @@ test('the Compose rollback never pulls again, and Compose always runs with the p
   const rollback = s7.slice(s7.indexOf('If the service failed, roll it back'))
   assert.match(rollback, /`docker compose -p <project> -f <each config file> up -d --no-deps --pull never <service>`/)
   assert.match(s7, /Compose: `docker compose -p <project> -f <each config file> up -d --no-deps <service>`/)
-  assert.match(flat(section('Known pitfalls')), /Always run `docker compose -p <project> -f <each config file> up -d --no-deps <service>`/)
+  // Updated: --no-deps is right only outside a namespace group (see the namespace-group tests).
+  assert.match(flat(section('Known pitfalls')), /Always name the services\. Run `docker compose -p <project> -f <each config file> up -d --no-deps <service>` only for a service outside a namespace group/)
   // Every Compose up in the skill names the project and the files.
   for (const c of codeSpans(skill).filter((c) => /docker compose .*\bup\b/.test(c) && c !== 'docker compose up -d' && c !== 'docker compose up')) {
     assert.match(c, /^docker compose -p <project> -f <each config file> up /, `Compose up without -p and -f: ${c}`)
@@ -719,4 +720,92 @@ test('positive control: both mutating filters see a Compose command that carries
     assert.ok(MUTATING_WIDE.test(c), `MUTATING_WIDE misses "${c}"`)
   }
   assert.ok(!MUTATING_WIDE.test('docker compose -p box ps'), 'MUTATING_WIDE flags read-only compose ps')
+})
+
+// --- Namespace groups and the watchdog pause file ---------------------------------
+//
+// Facts behind these pins: `compose up -d --no-deps <dependent>` fails with
+// "network service:<owner> not found" for a service whose network_mode is
+// `service:<owner>`, and a recreated owner (a new container ID) strands each
+// dependent that is not in the same `up` or a later one. A NAS watchdog heals the
+// owner unless its pause file exists. The watchdog does not clear a forgotten
+// pause file (it logs "paused" and exits 0). A pass proves only that the skill text states these rules, not that the
+// commands work on the live host.
+
+test('Step 7 item 0 pauses the watchdog of the service\'s project around the update, on every exit path', () => {
+  const s7 = section('Step 7')
+  // Updated in gate round 2: a namespace-group member is paused before Step 6 stops it.
+  assert.match(s7, /^0\. If memory records a watchdog with a pause file for the service's project, create the pause file before the first write of this step\. For a member of a namespace group, create it earlier, before Step 6 stops the member, so that the backup-failure start in Step 6 is covered too\. Delete it after the checks of this step, or after that backup-failure start if the service is skipped, on every exit path\. Report a pause file you could not create or delete\. The watchdog does not clear a pause file, and a forgotten one stops all repair\. Memory records whether the watchdog alerts on a stale one\.$/m)
+  // Updated in gate round 4: the watchdog has no age check, so the 6-hour expiry is not stated as current behaviour.
+  assert.doesNotMatch(skill, /6 hours/)
+  assert.ok(s7.search(/^0\. /m) < s7.search(/^1\. /m), 'item 0 does not come before item 1')
+})
+
+test('a namespace group is updated in one up with no --no-deps, leaving out each dependent stopped on purpose', () => {
+  const s7 = flat(section('Step 7'))
+  assert.match(s7, /Then recreate only this service, or its namespace group:/)
+  assert.match(s7, /Namespace group: a service whose `network_mode` is `service:<x>`, or a service that owns the namespace of such services, is updated together with its owner and the other dependents, in one `up` with no `--no-deps`: `docker compose -p <project> -f <each config file> up -d <owner service> <each dependent service>`/)
+  assert.match(s7, /The service under update is always in this `up`, even though Step 6 stopped it\. Leave out each other dependent that is stopped on purpose: its status is `exited`, its exit code is 0, 137, or 143, and its `State\.Error` is empty/)
+  assert.match(s7, /Do the checks of item 4 for each service that this `up` recreated/)
+  const group = codeSpans(section('Step 7')).filter((c) => c.includes('<owner service>'))
+  assert.ok(group.length >= 2, `only ${group.length} namespace-group commands in Step 7`)
+  for (const c of group) assert.doesNotMatch(c, /--no-deps/, `a namespace-group up uses --no-deps: ${c}`)
+})
+
+test('the namespace-group rollback takes the same one-up form, with --pull never', () => {
+  const s7 = flat(section('Step 7'))
+  const rollback = s7.slice(s7.indexOf('If the service failed, roll it back'))
+  assert.match(rollback, /Namespace group: re-tag the same way\. Then run `docker compose -p <project> -f <each config file> up -d --pull never <owner service> <each dependent service>`, with no `--no-deps`\. The service under rollback is always in this `up`\. Leave out each other dependent that is stopped on purpose, as item 2 says/)
+})
+
+test('known pitfalls: --no-deps only outside a namespace group, with the compose failure it avoids', () => {
+  const p = flat(section('Known pitfalls'))
+  assert.doesNotMatch(p, /Always run `docker compose[^`]*--no-deps/)
+  assert.match(p, /For a namespace group, use the one `up` of Step 7 item 2 with no `--no-deps`: on Compose 2\.20\.1 \(the NAS\), `up -d --no-deps <dependent>` fails with "network service:<owner> not found", and a recreated owner \(a new container ID\) strands each dependent until an `up` recreates it/)
+})
+
+// --- Gate round 1: the backup-failure start and the VPN example ----------------
+//
+// Measured with Compose 2.20.1: after Step 6 stops an unchanged owner, a plain
+// `up -d` (or `docker start`) starts it in place, and each running dependent
+// stays in the old network namespace; `--force-recreate` reattaches them.
+
+test('a failed backup of a namespace-group member restarts the group with one forced up, never docker start', () => {
+  const s6 = flat(section('Step 6'))
+  assert.match(s6, /For a member of a namespace group \(Step 7 item 2\), do not use `docker start`: run `docker compose -p <project> -f <each config file> up -d --force-recreate --pull never <owner service> <each dependent service>`, with the same members as the `up` of item 2\. A plain start of the owner leaves each running dependent in the old network namespace\./)
+})
+
+test('the Special cases example points at the kill-switch probe, not at a VPN-IP compare', () => {
+  const row = section('Step 7').split('\n').find((l) => l.startsWith('| Special cases |'))
+  assert.ok(row, 'the Special cases row moved')
+  assert.match(row, /For example, for a VPN-routed container, the kill-switch probe of the audit-media skill gives pass\./)
+  assert.doesNotMatch(skill, /shows the VPN IP, not the home IP/)
+})
+
+// --- Gate round 2: the manifest rollback command and the pause window ---------
+//
+// Step 7 item 6 rolls back "from the manifest". A recorded `--no-deps` command
+// for a namespace-group member would break the one-`up` rule (and fails for a
+// dependent on Compose 2.20.1), so the manifest sentence is pinned on its own:
+// the design-rule pin scans only code spans.
+
+test('the manifest records the namespace-group rollback form for a group member, never --no-deps', () => {
+  const s6 = flat(section('Step 6'))
+  assert.match(s6, /For a member of a namespace group, write the namespace-group form of Step 7 item 6 instead, with the real owner and dependent services, and never `--no-deps`\./)
+  assert.match(flat(section('Step 7')), /Namespace group: re-tag the same way\. Then run `docker compose -p <project> -f <each config file> up -d --pull never <owner service> <each dependent service>`/)
+})
+
+test('a namespace-group member is paused before Step 6 stops it, so the backup-failure start is covered', () => {
+  const s6 = flat(section('Step 6'))
+  assert.match(s6, /Stop only this service \(`docker compose stop <service>`, or `docker stop <name>`\)\. If the service is a member of a namespace group \(Step 7 item 2\), first create the watchdog pause file, as Step 7 item 0 says\./)
+  const s7 = flat(section('Step 7'))
+  assert.match(s7, /For a member of a namespace group, create it earlier, before Step 6 stops the member/)
+  assert.match(s7, /or after that backup-failure start if the service is skipped, on every exit path/)
+})
+
+test('each plain --no-deps recreate in Step 7 is limited to a service outside a namespace group', () => {
+  const s7 = flat(section('Step 7'))
+  const spans = [...s7.matchAll(/`docker compose [^`]*--no-deps[^`]*`([^.]*)\./g)]
+  assert.equal(spans.length, 2, `${spans.length} --no-deps recreates in Step 7, not 2 (item 2 and the rollback)`)
+  for (const m of spans) assert.match(m[1], /^, only for a service outside a namespace group$/, `a --no-deps recreate is not limited to services outside a namespace group: ${m[0]}`)
 })
