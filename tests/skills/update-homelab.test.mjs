@@ -729,14 +729,16 @@ test('positive control: both mutating filters see a Compose command that carries
 // `service:<owner>`, and a recreated owner (a new container ID) strands each
 // dependent that is not in the same `up` or a later one. A NAS watchdog heals the
 // owner unless its pause file exists. The watchdog does not clear a forgotten
-// pause file (it logs "paused" and exits 0). A pass proves only that the skill text states these rules, not that the
-// commands work on the live host.
+// pause file: it skips all repair and logs a paused run, or, since 2026-12-02,
+// an alert once the file is older than its limit. A pass proves only that the
+// skill text states these rules, not that the commands work on the live host.
 
 test('Step 7 item 0 pauses the watchdog of the service\'s project around the update, on every exit path', () => {
   const s7 = section('Step 7')
   // Updated in gate round 2: a namespace-group member is paused before Step 6 stops it.
   assert.match(s7, /^0\. If memory records a watchdog with a pause file for the service's project, create the pause file before the first write of this step\. For a member of a namespace group, create it earlier, before Step 6 stops the member, so that the backup-failure start in Step 6 is covered too\. Delete it after the checks of this step, or after that backup-failure start if the service is skipped, on every exit path\. Report a pause file you could not create or delete\. The watchdog does not clear a pause file, and a forgotten one stops all repair\. Memory records whether the watchdog alerts on a stale one\.$/m)
-  // Updated in gate round 4: the watchdog has no age check, so the 6-hour expiry is not stated as current behaviour.
+  // Updated in gate round 4: the watchdog never clears a pause file, so the skill states no expiry.
+  // Since 2026-12-02 the watchdog also logs an alert for a pause file older than its limit; memory records that.
   assert.doesNotMatch(skill, /6 hours/)
   assert.ok(s7.search(/^0\. /m) < s7.search(/^1\. /m), 'item 0 does not come before item 1')
 })

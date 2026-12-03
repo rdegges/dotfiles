@@ -2519,8 +2519,9 @@ test('a running SABnzbd attached to a gone or restarted Gluetun has a path (repo
 
 // Regression pins: the skill says "The watchdog uses the same rule", and
 // update-homelab updates the same namespace group. If one skill changes the
-// stopped-on-purpose test or the stale pause-file age and the other does not,
-// one tool starts a dependent that the other kept stopped.
+// stopped-on-purpose test or the pause-file rule and the other does not, one
+// tool starts a dependent that the other kept stopped, or leaves a pause file
+// that stops all repair.
 const homelab = readFileSync(new URL('../../dot_claude/skills/update-homelab/SKILL.md', import.meta.url), 'utf8')
 
 // Updated in gate round 3 (Design A): the definition moved from ladder step 4 to its own paragraph in
@@ -2537,8 +2538,9 @@ test('both skills define "stopped on purpose" with the same exit codes and the s
   assert.match(flat(stackFix('Tunnel or route fault.')), /If Gluetun is stopped on purpose, the watchdog leaves it stopped/)
 })
 
-// Updated in gate round 4: the watchdog has no age check (autoheal.sh logs "paused" and exits 0), so
-// neither skill states the 6-hour expiry as current behaviour.
+// Updated in gate round 4: the watchdog never clears a pause file, so neither
+// skill states an expiry. Since 2026-12-02 it also logs an alert for a pause
+// file older than its limit; memory, not the skill, records that alert.
 test('both skills give the same watchdog pause-file rule: delete on every exit path, and the watchdog does not clear a forgotten one', () => {
   const am = flat(stackFixes())
   const uh = flat(homelab)
@@ -3180,11 +3182,11 @@ test('an open marker with no readable trigger is not started, like one whose tri
   assert.match(a, /(no trigger|trigger (is missing|cannot be read))[^.]*do not start/)
 })
 
-// Gap (round-4 item 6 leftover): Step 7 asks for each "stale pause file" that
-// the watchdog log shows. The watchdog has no age check: autoheal.sh line 79
-// logs "paused (<file> exists); nothing done" and exits 0. The log never marks
-// a pause file stale, so this line asks for something the log cannot show.
-// One way: report the paused runs the log shows and the pause file's age.
+// Gap (round-4 item 6 leftover): Step 7 asked for each "stale pause file" that
+// the watchdog log shows. The log records runs, not files: each paused run,
+// and since 2026-12-02 an alert in place of the paused line when the pause
+// file is older than the watchdog's limit. One way: report the paused runs
+// the log shows and the pause file's age.
 // Promoted in gate round 5 (condition 4).
 test('the Step 7 report asks only for what the watchdog log shows (paused runs), not a "stale" pause file', () => {
   assert.doesNotMatch(flat(section('Step 7')), /stale pause file that it shows/)
