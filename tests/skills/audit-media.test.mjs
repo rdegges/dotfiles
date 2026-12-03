@@ -3253,3 +3253,10 @@ test('round 5, condition 3: each standing stop, the early write included, is rea
 test('round 5, condition 4: Step 7 Stack health asks for paused runs and the age of a pause file that exists now', () => {
   assert.match(flat(section('Step 7')), /give each restart, recreate, or paused run that it shows since the last audit, and the age of any pause file that exists now/)
 })
+
+// Follow-up to PR #111: Step 3 reads the watchdog log for the same paused runs that Step 7 reports.
+test('Step 3 reads the watchdog log for paused runs, not a stale pause file, like Step 7', () => {
+  const s3 = flat(section('Step 3'))
+  assert.match(s3, /and each paused run/)
+  assert.doesNotMatch(s3, /each stale pause file/)
+})
