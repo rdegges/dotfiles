@@ -2479,7 +2479,8 @@ test('the watchdog pause file wraps only the procedure\'s reads and writes, a fo
   // The pause file is the one file delete outside the tagged list; it is named, like the webhook undo.
   assert.match(flat(subsection(act(), 'The deletes this skill can do')), /The watchdog pause file in "Stack fixes" is not on it either: the run deletes only the pause file that it created, and that file is no user data\./)
   assert.match(flat(section('Step 3')), /If memory records a watchdog for the VPN project, read the last 50 lines of its log as a read-only health input/)
-  // Updated in gate round 5: the watchdog log shows paused runs, not a stale pause file.
+  // Updated in gate round 5: the watchdog log shows runs, not pause files. The stale pause-file
+  // alert sentence that follows is pinned by its own test (PR #113), not here.
   assert.match(flat(section('Step 7')), /If Step 3 read a watchdog log, give each restart, recreate, or paused run that it shows since the last audit, and the age of any pause file that exists now\./)
   // Guard: no text may claim that nothing heals the stack (none did before this change).
   assert.doesNotMatch(skill, /nothing (heals|restarts|repairs)|no (watchdog|auto-?heal)/i)
@@ -2519,8 +2520,9 @@ test('a running SABnzbd attached to a gone or restarted Gluetun has a path (repo
 
 // Regression pins: the skill says "The watchdog uses the same rule", and
 // update-homelab updates the same namespace group. If one skill changes the
-// stopped-on-purpose test or the stale pause-file age and the other does not,
-// one tool starts a dependent that the other kept stopped.
+// stopped-on-purpose test or the pause-file rule and the other does not, one
+// tool starts a dependent that the other kept stopped, or leaves a pause file
+// that stops all repair.
 const homelab = readFileSync(new URL('../../dot_claude/skills/update-homelab/SKILL.md', import.meta.url), 'utf8')
 
 // Updated in gate round 3 (Design A): the definition moved from ladder step 4 to its own paragraph in
@@ -2537,8 +2539,9 @@ test('both skills define "stopped on purpose" with the same exit codes and the s
   assert.match(flat(stackFix('Tunnel or route fault.')), /If Gluetun is stopped on purpose, the watchdog leaves it stopped/)
 })
 
-// Updated in gate round 4: the watchdog has no age check (autoheal.sh logs "paused" and exits 0), so
-// neither skill states the 6-hour expiry as current behaviour.
+// Updated in gate round 4: the watchdog never clears a pause file, so neither
+// skill states an expiry. Since 2026-12-02 it also logs an alert for a pause
+// file older than its limit; memory records whether the watchdog alerts, and Step 3 and Step 7 report each alert it logged.
 test('both skills give the same watchdog pause-file rule: delete on every exit path, and the watchdog does not clear a forgotten one', () => {
   const am = flat(stackFixes())
   const uh = flat(homelab)
@@ -3180,13 +3183,13 @@ test('an open marker with no readable trigger is not started, like one whose tri
   assert.match(a, /(no trigger|trigger (is missing|cannot be read))[^.]*do not start/)
 })
 
-// Gap (round-4 item 6 leftover): Step 7 asks for each "stale pause file" that
-// the watchdog log shows. The watchdog has no age check: autoheal.sh line 79
-// logs "paused (<file> exists); nothing done" and exits 0. The log never marks
-// a pause file stale, so this line asks for something the log cannot show.
-// One way: report the paused runs the log shows and the pause file's age.
+// Gap (round-4 item 6 leftover): Step 7 asked for each "stale pause file" that
+// the watchdog log shows. The log records runs, not files: each paused run,
+// and since 2026-12-02 an alert in place of the paused line when the pause
+// file is older than the watchdog's limit. One way: report the paused runs
+// the log shows and the pause file's age.
 // Promoted in gate round 5 (condition 4).
-test('the Step 7 report asks only for what the watchdog log shows (paused runs), not a "stale" pause file', () => {
+test('the Step 7 report asks only for what the watchdog log shows (paused runs and alerts), not a "stale" pause file', () => {
   assert.doesNotMatch(flat(section('Step 7')), /stale pause file that it shows/)
 })
 
@@ -3251,12 +3254,64 @@ test('round 5, condition 3: each standing stop, the early write included, is rea
 })
 
 test('round 5, condition 4: Step 7 Stack health asks for paused runs and the age of a pause file that exists now', () => {
-  assert.match(flat(section('Step 7')), /give each restart, recreate, or paused run that it shows since the last audit, and the age of any pause file that exists now/)
+  assert.match(flat(section('Step 7')), /If Step 3 read a watchdog log, give each restart, recreate, or paused run that it shows since the last audit, and the age of any pause file that exists now\./)
 })
 
 // Follow-up to PR #111: Step 3 reads the watchdog log for the same paused runs that Step 7 reports.
 test('Step 3 reads the watchdog log for paused runs, not a stale pause file, like Step 7', () => {
   const s3 = flat(section('Step 3'))
-  assert.match(s3, /and each paused run/)
+  assert.match(s3, /each restart or recreate of Gluetun or of a dependent that it did, each paused run\b/)
   assert.doesNotMatch(s3, /each stale pause file/)
+})
+
+// Since 2026-12-02 the watchdog logs an alert when a pause file is older than its limit. The bdfl
+// ruling on PR #112: report those alerts in Step 3 and Step 7 together, in generic words, so the
+// skill does not depend on the exact log token.
+test('Step 3 reads each alert that the watchdog logged about a stale pause file', () => {
+  assert.match(flat(section('Step 3')), /read the last 50 lines of its log as a read-only health input: each restart or recreate of Gluetun or of a dependent that it did, each paused run, and each alert that the watchdog logged about a stale pause file\./)
+})
+
+test('Step 7 Stack health gives each alert that the watchdog logged about a stale pause file since the last audit', () => {
+  assert.match(flat(section('Step 7')), /Also give each alert that the watchdog logged about a stale pause file since the last audit\./)
+})
+
+test('Step 3 and Step 7 name the stale pause-file alert with one phrase, and no skill names the log token', () => {
+  const phrases = (s) => [...flat(s).matchAll(/\beach [^,.;:]*?\bstale pause file\b/g)].map((m) => m[0])
+  const s3 = phrases(section('Step 3'))
+  assert.ok(s3.length > 0, 'Step 3 names no stale pause-file alert')
+  assert.deepEqual(phrases(section('Step 7')), s3, 'Step 3 and Step 7 name the stale pause-file alert differently')
+  for (const [name, text] of [['audit-media', skill], ['update-homelab', homelab]]) {
+    assert.doesNotMatch(text, /PAUSE-STALE/i, `${name} names the watchdog's log token`)
+  }
+})
+
+// Tester pass on PR #113: the alert is the only new thing the watchdog does with
+// a stale pause file. Both skills say that it does not clear one. A sentence that
+// says it deletes, clears, or expires one, next to the new alert text, must fail
+// the suite: before this guard only the exact-sentence pins caught it.
+test('no skill says that the watchdog deletes, clears, or expires a pause file', () => {
+  for (const [name, text] of [['audit-media', skill], ['update-homelab', homelab]]) {
+    assert.doesNotMatch(flat(text), /watchdog (then )?(deletes|clears|removes|expires|cleans up)[^.]*pause file/i, `${name} says the watchdog removes a pause file`)
+    assert.doesNotMatch(flat(text), /pause file[^.]*(is deleted|is cleared|is removed|expires) by the watchdog/i, `${name} says the watchdog removes a pause file`)
+  }
+})
+
+// PROPOSED CONTRACT (not a defect proof; tester pass on PR #113). The watchdog
+// logs the stale pause-file alert on every run while the file stays, not once.
+// Step 7 says "give each alert ... since the last audit", so a pause file that
+// stays stale for a day gives one report line per watchdog run. One way: give
+// the count of these alerts and the times of the first and the last one.
+test('PROPOSED CONTRACT: Step 7 sums the repeated stale pause-file alerts (count, first and last time) and does not list each one', { todo: true }, () => {
+  assert.match(flat(section('Step 7')), /(count|number) of[^.]*alerts?[^.]*stale pause file|alerts?[^.]*stale pause file[^.]*(first and (the )?last|count)/)
+})
+
+// PROPOSED CONTRACT (not a defect proof; tester pass on PR #113). Step 3 reads
+// only the last 50 lines of the watchdog log, but Step 7 reports what the log
+// shows "since the last audit". Audits are days apart, and a stale pause file
+// adds one alert line per watchdog run, so 50 lines can end long after the last
+// audit. A restart before the window, or the first alert, is then not reported,
+// and the report does not say that the window was short. One way: read the log
+// back to the time of the last audit, or report the time of the oldest line read.
+test('PROPOSED CONTRACT: the watchdog log that Step 3 reads covers the time since the last audit, or the report gives the time of its oldest line', { todo: true }, () => {
+  assert.match(flat(section('Step 3')), /watchdog[^.]*log[^.]*(since the (time of the )?last audit|back to the (time of the )?last audit|oldest line)/)
 })
