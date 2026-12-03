@@ -3090,3 +3090,79 @@ test('round 4, item 7: the cannot-evaluate leak check and the Step 6 recheck nam
   assert.match(s6, /12\. After the early write, do the checks of the rows that read a stopped dependent \(qBittorrent or SABnzbd\) again when that dependent runs again\./)
   assert.doesNotMatch(s6, /rows that read qBittorrent again when qBittorrent runs again/)
 })
+
+// --- Gate round 5 (tester): the route gate's shape, and the gaps left ---------
+//
+// Measured with Compose 2.20.1 in docker:dind (tester round 5, t5probe): the
+// step b read passes on `network_mode: "service:gluetun"`, and on
+// "service:${VPN_SVC:-gluetun}" when the variable is unset. It refuses
+// `container:<name>` (value differs), a service under an inactive profile
+// (KeyError), a variable that names a missing service (compose fails, empty
+// stdin), and an unset required variable (compose exits 1). Compose stderr held
+// no secret in any case; the unfiltered config held the env_file secret. A
+// `docker stop` of a busybox service with a TERM trap left `exited 0`, no error.
+// A pass proves only that the skill text states these rules.
+
+test('the route read and the compose calls of step b use the same two service placeholders', () => {
+  const b = flat(procedure()).match(/\*\*b\.\*\*.*?(?=\*\*c\.\*\*)/)[0]
+  // The read names the dependent; the pass value names Gluetun. Both must be the
+  // services that the dry run and the stopped recreate name, or the gate proves a
+  // different service's route than the one the write changes.
+  assert.ok(b.includes('["services"]["<dependent service>"]["network_mode"]'), 'the route read does not read <dependent service>')
+  assert.ok(b.includes('exactly `service:<gluetun service>` pass'), 'the pass value does not name <gluetun service>')
+  for (const call of ['up --dry-run --no-start --pull never <gluetun service> <dependent service>`', 'up --no-start --pull never <gluetun service> <dependent service>`']) {
+    assert.ok(b.includes(call), `step b lacks "${call}"`)
+  }
+  assert.doesNotMatch(b, /<(gluetun|vpn|dependent)[ _-]?(svc|name|container)>/i, 'step b uses a second spelling of a service placeholder')
+})
+
+// Gap: the procedure creates the pause file and deletes it "when that call
+// ends". It does not say what to do when a pause file already exists, for
+// example while update-homelab updates the VPN project. "Create" is then a
+// no-op, and the delete at the end removes the other tool's pause file in the
+// middle of its update, so the watchdog can act on Gluetun while it is being
+// recreated. Line 88 says the run deletes only the pause file that it created,
+// but the procedure text does not apply that to an existing file. "Tunnel or
+// route fault" step 3 handles a foreign pause file; the procedure does not.
+// One way: in step b, if a pause file exists that this run did not create,
+// make no write and no delete, report it first, and the outcome is "not started".
+test('PROPOSED CONTRACT: the procedure neither runs under nor deletes a pause file that this run did not create', { todo: true }, () => {
+  const p = flat(procedure()) + ' ' + flat(stackFixes()).slice(0, flat(stackFixes()).indexOf('**The standing stop rule.**'))
+  assert.match(p, /(a|the) pause file (already )?exists[^.]*(this run did not create|before)[^.]*\./)
+  assert.match(p, /(do not|never) delete (it|a pause file that this run did not create)/)
+})
+
+// Gap: the round-4 invariant ("no write leaves a dependent in a state the
+// watchdog would start, unless its route is proven") rests, for the standing
+// stop rule, on the sentence "A `docker stop` of a running container leaves it
+// so". Nothing reads the state back after that stop. If the app exits with a
+// code other than 0, 137, or 143, or the stop sets State.Error, the watchdog
+// (autoheal.sh job 2, line 201) brings the leak-stopped dependent up through
+// compose. When the Leak came from the compose route itself (for example
+// `network_mode: host`), that start leaks again. Step e reads the state back
+// after step c's stop; the standing stop rule has no such read.
+// One way: after each standing-stop `docker stop`, read Status, ExitCode, and
+// Error; if it is not stopped on purpose, put it first in the report.
+test('PROPOSED CONTRACT: the standing stop rule reads the state back and reports a stop that the watchdog would undo', { todo: true }, () => {
+  const rule = flat(stackFixes()).match(/\*\*The standing stop rule\.\*\*.*?(?=\*\*Stopped on purpose\.\*\*)/)[0]
+  assert.match(rule, /\.State\.(Status|ExitCode)/)
+  assert.match(rule, /not stopped on purpose[^.]*(first in the report|Needs your decision)/)
+})
+
+// Gap: step a refuses a start only when the recorded trigger IS the kill-switch
+// probe. A marker with no trigger, or one that cannot be read, passes step a,
+// so a probe-found leak whose marker lost its trigger is started again. Every
+// other unreadable value in this procedure fails closed.
+test('PROPOSED CONTRACT: an open marker with no readable trigger is not started, like one whose trigger is the kill-switch probe', { todo: true }, () => {
+  const a = flat(procedure()).match(/\*\*a\.\*\*.*?(?=\*\*b\.\*\*)/)[0]
+  assert.match(a, /(no trigger|trigger (is missing|cannot be read))[^.]*do not start/)
+})
+
+// Gap (round-4 item 6 leftover): Step 7 asks for each "stale pause file" that
+// the watchdog log shows. The watchdog has no age check: autoheal.sh line 79
+// logs "paused (<file> exists); nothing done" and exits 0. The log never marks
+// a pause file stale, so this line asks for something the log cannot show.
+// One way: report the paused runs the log shows and the pause file's age.
+test('PROPOSED CONTRACT: the Step 7 report asks only for what the watchdog log shows (paused runs), not a "stale" pause file', { todo: true }, () => {
+  assert.doesNotMatch(flat(section('Step 7')), /stale pause file that it shows/)
+})
