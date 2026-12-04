@@ -918,6 +918,75 @@ test('loader: with LAUNCHD_JOB_LABEL set, a changed chezmoi plist still fails cl
     assert.deepEqual(callsFor(sb, 'com.rdegges.chezmoi'), ['print', 'bootout', 'print', 'bootstrap'], 'only the first, interactive run touched it')
   }))
 
+// The seam the two unit tests above leave open: the real chezmoi-update.sh
+// calls a chezmoi that runs the real loader, as the hourly job does. `xpc` is
+// what the child of the job's shell saw on the Mac (0, not the label).
+const runUpdater = (sb, env = {}) => {
+  const base = join(sb.home, '..')
+  const cm = join(base, 'chezmoi')
+  writeFileSync(cm, `#!/bin/sh\nexec ${BASH} "${join(base, 'load-launch-agents.sh')}"\n`)
+  chmodSync(cm, 0o755)
+  return spawnSync('sh', [join(SOURCE, 'dot_cron/executable_chezmoi-update.sh')], {
+    encoding: 'utf8',
+    env: { HOME: sb.home, PATH: `${join(base, 'bin')}:${SYS_PATH}`, CALLS: join(base, 'calls'), STATE: join(base, 'state'),
+      CHEZMOI: cm, WAIT_FOR_NETWORK: '/bin/true', XPC_SERVICE_NAME: '0', ...env },
+  })
+}
+const FAILED_MARKER = (sb) => join(sb.home, '.cron/logs/chezmoi.FAILED')
+
+test('seam: the hourly job (XPC_SERVICE_NAME=0, its own label running, plist unchanged) ends ok and clears the marker', () =>
+  withLoader({}, (sb) => {
+    assert.equal(sb.run().status, 0)
+    writeFileSync(FAILED_MARKER(sb), 'old failure\n')
+    const r = runUpdater(sb, { STUB_RUNNING: 'com.rdegges.chezmoi' })
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.match(r.stdout, /^chezmoi-update: ok$/m)
+    assert.equal(existsSync(FAILED_MARKER(sb)), false)
+    assert.deepEqual(sb.loaded(), MANAGED)
+  }))
+
+test('seam: the hourly job with a changed own plist fails and writes the marker', () =>
+  withLoader({}, (sb) => {
+    assert.equal(sb.run().status, 0)
+    writeFileSync(join(sb.agents, 'com.rdegges.chezmoi.plist'), '<plist>changed</plist>\n')
+    const r = runUpdater(sb, { STUB_RUNNING: 'com.rdegges.chezmoi' })
+    assert.equal(r.status, 1, r.stdout + r.stderr)
+    assert.ok(existsSync(FAILED_MARKER(sb)))
+    assert.deepEqual(sb.loaded(), MANAGED)
+  }))
+
+// chezmoi-update.sh is also run by hand. Then the job is not its parent, and it
+// may not be loaded at all. An unloaded hourly job must not be reported as ok:
+// either load it or fail.
+test('seam: chezmoi-update.sh run by hand while the chezmoi job is not loaded does not report ok and leave it unloaded', () =>
+  withLoader({}, (sb) => {
+    assert.equal(sb.run().status, 0)
+    rmSync(join(sb.home, '..', 'state', 'loaded', 'com.rdegges.chezmoi'))
+    const r = runUpdater(sb, { XPC_SERVICE_NAME: 'application.com.apple.Terminal.1234' })
+    assert.ok(r.status !== 0 || sb.loaded().includes('com.rdegges.chezmoi'),
+      'exit 0, but the hourly job is not loaded and nothing will load it: ' + r.stdout + r.stderr)
+  }))
+
+test('loader: an empty LAUNCHD_JOB_LABEL falls back to XPC_SERVICE_NAME; an unmanaged one changes nothing', () =>
+  withLoader({}, (sb) => {
+    assert.equal(sb.run().status, 0)
+    let before = sb.calls().length
+    let r = sb.run({ LAUNCHD_JOB_LABEL: '', XPC_SERVICE_NAME: 'com.rdegges.chezmoi' })
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.deepEqual(sb.calls().slice(before).filter((c) => c.includes('com.rdegges.chezmoi')), [])
+    before = sb.calls().length
+    r = sb.run({ LAUNCHD_JOB_LABEL: 'not.a.job' })
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.ok(sb.calls().slice(before).some((c) => c.startsWith('bootstrap') && c.endsWith('com.rdegges.chezmoi.plist')))
+  }))
+
+test('loader: a retired job that runs this apply (LAUNCHD_JOB_LABEL) is not booted out under itself', () =>
+  withLoader({ loaded: ['com.rdegges.old-job'] }, (sb) => {
+    const r = sb.run({ LAUNCHD_JOB_LABEL: 'com.rdegges.old-job' })
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.deepEqual(callsFor(sb, 'com.rdegges.old-job'), [])
+  }))
+
 test('loader: the copy of a loaded plist is written only after a bootstrap that worked', () =>
   withLoader({}, (sb) => {
     const r = sb.run({ STUB_BOOTSTRAP_FAIL: 'com.rdegges.chezmoi' })
