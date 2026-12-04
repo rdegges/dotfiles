@@ -752,7 +752,7 @@ test('Audio row: only commentary or audio-description audio left is missing main
 const act = () => section('When to act and when to ask')
 const flat = (s) => s.replace(/\s+/g, ' ')
 
-const DELETE_TAGS = ['replaced', 'rule-b', 'queue-removal', 'not-wanted', 'download-leftover',
+const DELETE_TAGS = ['replaced', 'upgraded', 'rule-b', 'queue-removal', 'not-wanted', 'download-leftover',
   'empty-folder', 'mp4-original', 'remux-temp', 'failed-replacement', 'housekeeping', 'seed-expired']
 
 test('act rule: three conditions, recoverable defined, and the only question before the report', () => {
@@ -798,7 +798,8 @@ test('standing answers: the user\'s words name the class; date, class, and wordi
   assert.match(s7, /under the standing-answer rules/)
 })
 
-test('closed delete list: exactly the eleven tags, and any other delete goes to the user', () => {
+// Updated for the `upgraded` delete (the better copy of a movie): the list grew from eleven to twelve tags.
+test('closed delete list: exactly the twelve tags, and any other delete goes to the user', () => {
   const body = subsection(act(), 'The deletes this skill can do')
   assert.match(body, /^\| Tag \| Delete \| Ruled by \|$/m)
   const tags = body.split('\n').filter((l) => l.startsWith('| `')).map((l) => l.split('|')[1].trim().replace(/^`|`$/g, ''))
@@ -1009,7 +1010,7 @@ test('undo data: the record for each class, queue removals labeled a record, and
   assert.match(u, /Make no config backup by default/)
   const classes = u.split('\n').filter((l) => l.startsWith('| ') && !l.startsWith('| Class |') && !l.startsWith('|-')).map((l) => l.split('|')[1].trim())
   assert.deepEqual(classes, ['Flag or tag edit', 'Rename or move', 'Manual Import', 'Unmanaged add', 'Jellyfin match apply', 'Seerr reset',
-    'Orphans, broken sidecars, empty-folder files', 'Replacement', 'Queue removal', '`rule-b` delete', '`seed-expired` removal',
+    'Orphans, broken sidecars, empty-folder files', 'Replacement', '`upgraded` replacement', 'Queue removal', '`rule-b` delete', '`seed-expired` removal',
     'Standing answers'])
   assert.match(u, /\| `seed-expired` removal \|[^\n]*Label it a \*\*record\*\*, not undo data\./)
   // Updated in gate round 3 (Design A): the skill makes no compose or `.env` edit, so that undo row is gone.
@@ -1090,7 +1091,8 @@ test('every tag on the closed delete list is used by a rule outside the list its
 test('Step 5 fix bullets take no hard-limit action: no restart, no re-encode, no monitoring turned on, no item removed or unmonitored', () => {
   assert.match(flat(hardLimits()), /^\s*Do these only after the user answers, and put each one under "Needs your decision"/)
   // Updated in gate round 3 (Design A): the one compose edit (the probe) is gone from the exceptions.
-  assert.match(flat(hardLimits()), /There are only these exceptions: the two delete cases in "The only copy", the API-key copy in "Money and credentials", and the restarts and starts that "Restart any container" lists\. The skill/)
+  // Updated for the `upgraded` delete: "The only copy" has three cases now, (a) to (c).
+  assert.match(flat(hardLimits()), /There are only these exceptions: the three delete cases in "The only copy", the API-key copy in "Money and credentials", and the restarts and starts that "Restart any container" lists\. The skill/)
   const s5 = section('Step 5')
   const fixes = ['Queue fixes', 'Library fixes', 'Housekeeping'].flatMap((t) => bullets(subsection(s5, t)))
   const banned = [/\brestart/i, /\bre-?encode/i, /\bturn on monitoring|\bset (it )?monitored|\bmonitor (it|the item)\b/i,
@@ -3314,4 +3316,103 @@ test('PROPOSED CONTRACT: Step 7 sums the repeated stale pause-file alerts (count
 // back to the time of the last audit, or report the time of the oldest line read.
 test('PROPOSED CONTRACT: the watchdog log that Step 3 reads covers the time since the last audit, or the report gives the time of its oldest line', { todo: true }, () => {
   assert.match(flat(section('Step 3')), /watchdog[^.]*log[^.]*(since the (time of the )?last audit|back to the (time of the )?last audit|oldest line)/)
+})
+
+// --- Better copy of a movie (the `upgraded` delete) ---------------------------
+//
+// Radarr deletes the old movie file when Manual Import brings in a better one,
+// so this import is a delete of a library video. These tests pin that the
+// delete sits in the closed list and in "The only copy", that every check runs
+// before the import, and that a failed upgrade with no recycle bin never
+// deletes the only copy left. A pass proves only that the text states these
+// rules. It does not prove the Radarr quality-order or Manual Import behavior.
+
+const betterCopy = () => queueFix('Better copy of a movie.')
+
+test('the `upgraded` delete is case (c) of "The only copy", and its checks run before the import', () => {
+  const only = hardLimit('The only copy.')
+  assert.match(only, /\(c\) `upgraded`: a better copy of the same movie passes every check in "Better copy of a movie" in "Queue fixes"/)
+  assert.match(only, /Those checks run before the import, because Radarr deletes the old file when it imports the new one/)
+  const row = subsection(act(), 'The deletes this skill can do').split('\n').find((l) => l.startsWith('| `upgraded` |'))
+  assert.ok(row, 'no `upgraded` row in the delete list')
+  assert.match(row, /Radarr Manual Import/)
+  assert.match(row, /recycle bin if one is set/)
+})
+
+test('better copy: every condition is stated, and the quality comes from records, not the release name', () => {
+  const b = betterCopy()
+  assert.match(b, /A download for a movie that already has a file replaces that file when all of these are true/)
+  assert.match(b, /quality is higher than the quality of the current file, in the order of the quality profile of the movie/)
+  assert.match(b, /new quality from the Manual Import preview or the parse API, and the old quality from the movie file record/)
+  assert.match(b, /A release name alone is not evidence/)
+  assert.match(b, /The title and year agree, and the ffprobe runtime is within 25% of the Radarr metadata runtime/)
+  assert.match(b, /ffprobe shows a real video of normal length, with audio in the original language/)
+  assert.match(b, /if the current file has English subtitles, the new file has them too, embedded or as an English sidecar in the download/)
+  assert.match(b, /The resume-point rule passes/)
+  assert.match(b, /`upgradeAllowed` on and the new quality is `allowed` in it/)
+})
+
+test('better copy: "not an upgrade" and "already imported" stay with "Not wanted"', () => {
+  assert.match(betterCopy(), /does not apply when the block reason is "not an upgrade" or "already imported": "Not wanted" applies/)
+  queueFix('Not wanted.')
+})
+
+test('better copy: the record comes first, then a single-file Manual Import, then the queue row goes with no blocklist', () => {
+  const b = betterCopy()
+  inOrder(b, ['Record the old file first (see "Undo data")', 'Then use Manual Import by download ID, with explicit IDs, for that one file only'], 'better copy')
+  assert.match(b, /Radarr replaces the old file \(`upgraded`\)/)
+  // A torrent that imported fine keeps seeding: same rule as every other complete torrent.
+  assert.match(b, /remove it with `blocklist=false`, and `removeFromClient=false` for a complete torrent/)
+  assert.match(b, /In a pack, judge each file by itself, and leave a file that fails/)
+  assert.match(b, /If a check fails or cannot be evaluated, put the item under "Needs your decision"/)
+})
+
+// Invariant: with no recycle bin, the old file is gone after the import, so the
+// new file is the only copy. A failed Step 6 must never delete it.
+test('better copy: a failed upgrade rolls back from the recycle bin, and with no recycle bin deletes nothing', () => {
+  const b = betterCopy()
+  assert.match(b, /If the new file fails Step 6 and a recycle bin is set, delete it through Radarr \(`failed-replacement`\), move the old file back from the recycle bin, and rescan/)
+  assert.match(b, /With no recycle bin, the new file is the only copy: delete nothing, start no search, and put the item first under "Needs your decision" with the record/)
+  const row = subsection(act(), 'The deletes this skill can do').split('\n').find((l) => l.startsWith('| `failed-replacement` |'))
+  assert.match(row, /"Queue fixes": Better copy of a movie/)
+})
+
+test('better copy: "Import blocked, identity proven" still imports only into movies with no file, and points to the new rule', () => {
+  const b = queueFix('Import blocked, identity proven.')
+  assert.match(b, /Import only into episodes or movies that have no file\. For a movie that has a file, see "Better copy of a movie"\./)
+})
+
+test('better copy: the undo row, the Step 6 check, and the report line all name `upgraded`', () => {
+  const u = subsection(section('Step 5'), 'Undo data')
+  assert.match(u, /\| `upgraded` replacement \| Old path, size, quality, a short ffprobe summary, and the recycle-bin path if one is set\. With no recycle bin, label it a \*\*record\*\*, not undo data\. \|/)
+  assert.match(flat(section('Step 6')), /After an "only copy" delete, make sure that \(a\) the replacement passed, \(b\) a search started, or \(c\) the `upgraded` file passed/)
+  assert.match(flat(section('Step 7')), /For each renamed, moved, or upgraded item, say that its played status can reset/)
+})
+
+test('better copy: each quoted rule name in the bullet resolves to a heading or a bold rule title', () => {
+  const anchors = [
+    ...[...skill.matchAll(/^#{2,3} (.+)$/gm)].map((m) => m[1].trim()),
+    ...[...skill.matchAll(/^\s*- \*\*([^*]+)\*\*/gm)].map((m) => m[1].trim().replace(/[.:]$/, '')),
+  ]
+  for (const ref of ['Undo data', 'Not wanted', 'Queue fixes', 'Better copy of a movie', 'The only copy']) {
+    assert.ok(anchors.includes(ref), `"${ref}" is no heading or bold rule title`)
+  }
+})
+
+// Defect proof. Step 3 says it collects what Step 5 uses, and the better-copy
+// rule decides on `upgradeAllowed`, the `allowed` qualities of the movie's
+// quality profile, and the quality in the movie file record. Step 3 reads none
+// of them, so an agent that follows the text either improvises reads or never
+// gets past "cannot evaluate".
+test('Step 3 reads the quality-profile and movie-file inputs that "Better copy of a movie" decides on', () => {
+  const s3 = section('Step 3')
+  assert.ok(s3.includes('`upgradeAllowed`'), 'Step 3 does not read `upgradeAllowed` of the quality profile')
+  assert.match(s3, /quality profile/i, 'Step 3 does not read the quality profile of the movie')
+  assert.match(s3, /movie file[^.\n]*quality|quality[^.\n]*movie file/i, 'Step 3 does not read the quality of the current movie file')
+})
+
+test('PROPOSED CONTRACT: with Infuse over SMB, an upgrade goes under "Needs your decision" like a rename, move, or remux', { todo: true }, () => {
+  // An upgrade changes the file path just as a rename does, so Infuse loses its progress.
+  // The Infuse bullet of the resume-point rule names only rename, move, and remux.
+  assert.match(flat(act()), /If Infuse reads the library over SMB, put each rename, move, remux, and upgrade under "Needs your decision"/)
 })
