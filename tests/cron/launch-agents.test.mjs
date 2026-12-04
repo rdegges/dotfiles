@@ -876,6 +876,25 @@ test('loader: an orphan running under another process is booted out; XPC_SERVICE
     }
   }))
 
+// When ps fails during the walk, the loader cannot tell, so that orphan stays.
+// An orphan with no process (no pid line) needs no walk and is still booted out.
+test('loader: ps fails while checking a running orphan: it is not booted out, the other orphan is, and the run fails', () =>
+  withLoader({ loaded: ['com.rdegges.old-job', 'com.rdegges.idle-job'] }, (sb) => {
+    const other = spawn('sleep', ['30'])
+    try {
+      writeFileSync(join(sb.home, '..', 'bin', 'ps'), '#!/bin/sh\necho "ps: failed" >&2\nexit 1\n', { mode: 0o755 })
+      const r = sb.run({ STUB_PID: `com.rdegges.old-job=${other.pid}` })
+      assert.equal(r.status, 1, r.stdout + r.stderr)
+      assert.deepEqual(callsFor(sb, 'com.rdegges.old-job'), ['print'])
+      assert.deepEqual(callsFor(sb, 'com.rdegges.idle-job'), ['print', 'bootout', 'print'])
+      assert.match(r.stderr, /cannot tell whether this apply runs inside com\.rdegges\.old-job; not booted out/)
+      assert.ok(sb.loaded().includes('com.rdegges.old-job'))
+      assert.equal(sb.loaded().includes('com.rdegges.idle-job'), false)
+    } finally {
+      other.kill()
+    }
+  }))
+
 // Orphans (retired com.rdegges.* jobs) get no running check: one that is mid-run
 // when its plist is retired is killed by the bootout.
 test.todo('PROPOSED CONTRACT: loader: a running orphan is not booted out until it finishes', () =>

@@ -73,7 +73,9 @@
 //   service with exit 0, fails with a marker when a bootout leaves it
 //   loaded for 10s, and never restarts from inside the service (its stub
 //   pid is a parent of the script) or when that cannot be checked (print or
-//   ps fails); XPC_SERVICE_NAME no longer counts; under a
+//   ps fails, launchctl print shows two job pid lines, ps prints no pid, or
+//   the parent walk never ends); a nested (two-tab) pid line is not the job's;
+//   XPC_SERVICE_NAME no longer counts; under a
 //   real `chezmoi apply`, a deferred restart runs again on the next apply.
 // What a pass does not prove: that the real server registers with claude.ai
 // under that name, the real trust prompt or ~/.claude.json format beyond
@@ -1369,7 +1371,8 @@ test('gate: every machine config has `work` (asked with promptBoolOnce), so a mi
 
 // launchctl: $STATE/loaded/<label> is load state; `print gui/<uid>` lists it. STUB_DISABLED / STUB_ENABLED
 // fill print-disabled; STUB_PRINT_DISABLED_FAIL and STUB_BOOTSTRAP_FAIL fail. STUB_BOOTOUT_STUCK: bootout
-// succeeds but the label stays loaded.
+// succeeds but the label stays loaded. `print gui/<uid>/<label>` adds `\tpid = $STUB_PID` when it is set,
+// then STUB_PRINT_EXTRA as raw lines (printf %b, so "\t" is a tab).
 const LAUNCHCTL =
   '#!/bin/sh\n' +
   'echo "$*" >> "$CALLS"\n' +
@@ -1379,7 +1382,8 @@ const LAUNCHCTL =
   '  if [ "$2" = "$dom" ]; then echo "$dom = {"; for f in "$STATE"/loaded/*; do [ -e "$f" ] && printf "\\t\\t0\\t-\\t%s\\n" "${f##*/}"; done; echo "}"; exit 0; fi\n' +
   '  l=${2#"$dom"/}; [ "$l" != "$2" ] || exit 64; [ -e "$STATE/loaded/$l" ] || exit 113\n' +
   '  [ -n "${STUB_PRINT_FAIL:-}" ] && { echo "Bad request." >&2; exit 1; }\n' +
-  '  printf "\\tstate = running\\n"; [ -z "${STUB_PID:-}" ] || printf "\\tpid = %s\\n" "$STUB_PID"; exit 0 ;;\n' +
+  '  printf "\\tstate = running\\n"; [ -z "${STUB_PID:-}" ] || printf "\\tpid = %s\\n" "$STUB_PID"\n' +
+  '  [ -z "${STUB_PRINT_EXTRA:-}" ] || printf "%b" "$STUB_PRINT_EXTRA"; exit 0 ;;\n' +
   'print-disabled)\n' +
   '  [ "$2" = "$dom" ] || exit 64\n' +
   '  [ -n "${STUB_PRINT_DISABLED_FAIL:-}" ] && { echo "Bad request." >&2; exit 1; }\n' +
@@ -1538,9 +1542,10 @@ test('restart: print-disabled fails: exit 1, no bootout', () =>
 
 // "Inside the server" means the server's process is a parent of this script.
 // The node test runner is a real parent, so its pid stands in for the server's.
-test('restart: from inside the server (its pid is a parent): only print, exit 1, a marker', () =>
+// Both outcomes of the walk also run on macOS, with Apple's bash and BSD ps.
+testShells('restart: from inside the server (its pid is a parent): only print, exit 1, a marker', (t, bash) =>
   withRestart({}, (sb) => {
-    const r = sb.run({ STUB_PID: String(process.pid) })
+    const r = sb.run({ STUB_PID: String(process.pid) }, bash)
     assert.equal(r.status, 1, r.stdout + r.stderr)
     assert.deepEqual(sb.launchctl(), ['print'])
     assert.ok(sb.loaded())
@@ -1549,11 +1554,11 @@ test('restart: from inside the server (its pid is a parent): only print, exit 1,
   }))
 
 // A sibling process, never pid 1: in Docker, pid 1 is a parent of everything.
-test('restart: the server runs under another process: restarted, even with XPC_SERVICE_NAME set to its label', () =>
+testShells('restart: the server runs under another process: restarted, even with XPC_SERVICE_NAME set to its label', (t, bash) =>
   withRestart({}, (sb) => {
     const other = spawn('sleep', ['30'])
     try {
-      const r = sb.run({ STUB_PID: String(other.pid), XPC_SERVICE_NAME: LABEL })
+      const r = sb.run({ STUB_PID: String(other.pid), XPC_SERVICE_NAME: LABEL }, bash)
       assert.equal(r.status, 0, r.stdout + r.stderr)
       assert.deepEqual(sb.launchctl(), ['print', 'print-disabled', 'bootout', 'print', 'bootstrap'])
     } finally {
@@ -1583,11 +1588,76 @@ test('restart: launchctl print fails (not "not found"): deferred, no bootout', (
     assert.match(r.stderr, /restart deferred, cannot tell whether this apply runs inside the server/)
   }))
 
-test('restart: loaded with no pid line (not running): restarted', () =>
+test('restart: loaded with no pid line (not running): restarted, the marker cleared', () =>
   withRestart({}, (sb) => {
+    mkdirSync(join(sb.marker, '..'), { recursive: true })
+    writeFileSync(sb.marker, 'old\n')
     const r = sb.run()
     assert.equal(r.status, 0, r.stdout + r.stderr)
-    assert.ok(sb.launchctl().includes('bootstrap'))
+    assert.deepEqual(sb.launchctl(), ['print', 'print-disabled', 'bootout', 'print', 'bootstrap'])
+    assert.equal(existsSync(sb.marker), false)
+  }))
+
+// Real `launchctl print` output nests other blocks one tab deeper, and some of
+// them have their own `pid = N` lines. Only the job's own line (one tab) names
+// the job's process, so a nested pid line of a parent must not count.
+test('restart: a nested (two-tab) pid line of a parent process is not the job pid: restarted', () =>
+  withRestart({}, (sb) => {
+    const r = sb.run({ STUB_PRINT_EXTRA: `\\tendpoints = {\\n\\t\\tpid = ${process.pid}\\n\\t}\\n` })
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.deepEqual(sb.launchctl(), ['print', 'print-disabled', 'bootout', 'print', 'bootstrap'])
+  }))
+
+test('restart: two job pid lines (output it cannot read): deferred, no bootout, a marker', () =>
+  withRestart({}, (sb) => {
+    const other = spawn('sleep', ['30'])
+    try {
+      const r = sb.run({ STUB_PID: String(other.pid), STUB_PRINT_EXTRA: `\\tpid = ${process.pid}\\n` })
+      assert.equal(r.status, 1, r.stdout + r.stderr)
+      assert.deepEqual(sb.launchctl(), ['print'])
+      assert.ok(sb.loaded())
+      assert.match(r.stderr, /restart deferred, cannot tell whether this apply runs inside the server/)
+      assert.match(readFileSync(sb.marker, 'utf8'), /cannot tell whether this apply runs inside the server/)
+    } finally {
+      other.kill()
+    }
+  }))
+
+// A parent chain that never reaches the job or pid 1 (here a ps that always
+// names the same parent) must end, and must count as "cannot tell".
+test('restart: a parent walk that never ends (ps loops): stops, deferred, no bootout', () =>
+  withRestart({}, (sb) => {
+    const other = spawn('sleep', ['30'])
+    try {
+      writeFileSync(join(sb.home, '..', 'bin', 'ps'), '#!/bin/sh\necho "ps $*" >> "$CALLS"\necho " 4242"\n', { mode: 0o755 })
+      const t0 = Date.now()
+      const r = spawnSync('bash', [join(sb.home, '..', 'restart.sh')], {
+        encoding: 'utf8', timeout: 20000,
+        env: { HOME: sb.home, PATH: `${join(sb.home, '..', 'bin')}:${SYS_PATH}`, CALLS: join(sb.home, '..', 'calls'), STATE: join(sb.home, '..', 'state'), STUB_PID: String(other.pid) },
+      })
+      assert.equal(r.signal, null, `the walk did not end within 20s (${Date.now() - t0}ms)`)
+      assert.equal(r.status, 1, r.stdout + r.stderr)
+      assert.deepEqual(sb.launchctl(), ['print'])
+      assert.match(r.stderr, /restart deferred, cannot tell whether this apply runs inside the server/)
+      const psCalls = sb.calls().filter((c) => c.startsWith('ps ')).length
+      assert.ok(psCalls > 1 && psCalls <= 1000, `ps ran ${psCalls} times`)
+    } finally {
+      other.kill()
+    }
+  }))
+
+test('restart: ps prints something that is not a pid: deferred, no bootout', () =>
+  withRestart({}, (sb) => {
+    const other = spawn('sleep', ['30'])
+    try {
+      writeFileSync(join(sb.home, '..', 'bin', 'ps'), '#!/bin/sh\necho "PPID"\n', { mode: 0o755 })
+      const r = sb.run({ STUB_PID: String(other.pid) })
+      assert.equal(r.status, 1, r.stdout + r.stderr)
+      assert.deepEqual(sb.launchctl(), ['print'])
+      assert.match(r.stderr, /restart deferred, cannot tell whether this apply runs inside the server/)
+    } finally {
+      other.kill()
+    }
   }))
 
 test('restart: not loaded (and not disabled): bootstrapped', () =>
