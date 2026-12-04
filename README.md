@@ -496,8 +496,13 @@ when its plist, the shared template, or its script changes. If a file in the
 `~/Code` transcript folder (`~/.claude/projects/-Users-<you>-Code`) changed in
 the last 20 minutes, the restart waits. It then writes
 `~/.cron/logs/claude-remote-control-restart.FAILED`, and the next apply (the
-hourly job too) tries again. A running server keeps its Claude Code version
-until it restarts, for example at the next login.
+hourly job too) tries again. The restart also waits when the apply runs
+inside the server, in one of the sessions it started: the script checks
+whether the server's process is one of its parent processes. If it cannot
+check, it waits too. A process that has left the server's process tree, for
+example a tmux server started from one of its sessions, is not seen; only the
+20-minute check covers it. A running server keeps its Claude Code version until it
+restarts, for example at the next login.
 
 To stop the server on one Mac, run both commands. A `bootout` alone comes back
 at the next login, or at the next apply that changes a launch agent.

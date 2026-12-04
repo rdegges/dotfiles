@@ -21,8 +21,10 @@
 // bootstrap while a label is still loaded, the loader boots out and then
 // bootstraps every agent, waits until a booted-out label is really gone, fails
 // when that takes over 10s or a bootstrap fails, boots out orphaned
-// com.rdegges.* labels and only those, and never touches the label in
-// XPC_SERVICE_NAME (it loads the others and exits 1). A managed job that
+// com.rdegges.* labels and only those, except an orphan whose stub pid is a
+// parent of the loader or whose state cannot be read (the run exits 1), and
+// never touches the label in XPC_SERVICE_NAME (it loads the others and exits
+// 1). A managed job that
 // launchd reports as running is neither booted out nor bootstrapped: the run
 // passes when its plist equals the saved copy, and exits 1 when the plist
 // changed or has no saved copy. A job whose state launchctl print cannot read
@@ -52,7 +54,7 @@ import { testShells } from '../roles/shells.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, existsSync, chmodSync, rmSync, readdirSync, cpSync, appendFileSync, statSync, symlinkSync } from 'node:fs'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -569,6 +571,7 @@ test('loader: changing only the shared template, or only one agent, changes the 
 // loaded or not); STUB_PRINT_DOMAIN_FAIL makes `launchctl print gui/<uid>` fail.
 // `print gui/<uid>/<label>` of a loaded label says `state = not running`, or
 // `state = running` for STUB_RUNNING labels (a job that is running right now);
+// with STUB_PID="<label>=<pid> ..." it also prints that label's `pid = <pid>` line;
 // for STUB_PRINT_FAIL labels it fails with an error other than "not found"
 // (launchd busy or a bad request), so the job's state is unknown.
 // `print-disabled gui/<uid>` lists STUB_DISABLED labels as `=> disabled` and
@@ -593,6 +596,7 @@ const LAUNCHCTL =
   '  [ -e "$STATE/loaded/$l" ] || { echo "Could not find service" >&2; exit 113; }\n' +
   '  has "$l" "${STUB_PRINT_FAIL:-}" && { echo "Bad request." >&2; exit 1; }\n' +
   '  if has "$l" "${STUB_RUNNING:-}"; then printf "\\tstate = running\\n"; else printf "\\tstate = not running\\n"; fi\n' +
+  '  case " ${STUB_PID:-} " in *" $l="*) p=" ${STUB_PID} "; p=${p#*" $l="}; printf "\\tpid = %s\\n" "${p%% *}" ;; esac\n' +
   '  if [ -e "$STATE/linger/$l" ]; then\n' +
   '    n=$(cat "$STATE/linger/$l")\n' +
   '    if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$STATE/linger/$l"; exit 0; fi\n' +
@@ -734,7 +738,7 @@ test('loader: boots out orphaned com.rdegges.* labels only, even when their plis
   withLoader({ loaded: ['com.rdegges.old-job', 'com.apple.keep', 'org.other.rdegges'], plists: [...MANAGED, 'com.rdegges.old-job'] }, (sb) => {
     const r = sb.run()
     assert.equal(r.status, 0, r.stdout + r.stderr)
-    assert.deepEqual(callsFor(sb, 'com.rdegges.old-job'), ['bootout', 'print'])
+    assert.deepEqual(callsFor(sb, 'com.rdegges.old-job'), ['print', 'bootout', 'print'])
     assert.deepEqual(sb.loaded(), [...MANAGED, 'com.apple.keep', 'org.other.rdegges'].sort())
     assert.ok(!sb.calls().some((c) => c.includes('com.apple.keep') || c.includes('org.other.rdegges')), sb.calls().join('\n'))
   }))
@@ -806,7 +810,7 @@ test('loader: several running jobs are each skipped and reported; orphans are st
       assert.match(r.stderr, new RegExp(`^launch-agents: ${l.replace(/\./g, '\\.')} is running; not reloaded`, 'm'))
     }
     for (const l of LABELS.filter((x) => !running.includes(x))) assert.deepEqual(callsFor(sb, l), ['print', 'bootout', 'print', 'bootstrap'], l)
-    assert.deepEqual(callsFor(sb, 'com.rdegges.old-job'), ['bootout', 'print'])
+    assert.deepEqual(callsFor(sb, 'com.rdegges.old-job'), ['print', 'bootout', 'print'])
     assert.deepEqual(sb.loaded(), MANAGED)
   }))
 
@@ -836,6 +840,59 @@ test('loader: a loaded job whose state cannot be read is not booted out, and the
     assert.ok(!callsFor(sb, 'com.rdegges.update').includes('bootout'), callsFor(sb, 'com.rdegges.update').join(' '))
     assert.equal(r.status, 1, r.stdout + r.stderr)
     assert.match(r.stderr, /com\.rdegges\.update failed \(exit 1\); not reloaded/)
+  }))
+
+// An orphan whose process is a parent of this apply (for example a Remote
+// Control server that a `work` flip retired, running the apply in one of its
+// sessions) is never booted out: that would stop the apply. The node test
+// runner is a real parent of the loader, so its pid stands in for the job's.
+test('loader: an orphan that runs this apply is not booted out, and the run fails', () =>
+  withLoader({ loaded: ['com.rdegges.old-job'] }, (sb) => {
+    const r = sb.run({ STUB_PID: `com.rdegges.old-job=${process.pid}` })
+    assert.equal(r.status, 1, r.stdout + r.stderr)
+    assert.deepEqual(callsFor(sb, 'com.rdegges.old-job'), ['print'])
+    assert.match(r.stderr, /^launch-agents: com\.rdegges\.old-job runs this apply; not booted out \(run 'chezmoi apply' in a terminal\)$/m)
+    assert.ok(sb.loaded().includes('com.rdegges.old-job'))
+  }))
+
+test('loader: an orphan whose state cannot be read is not booted out, and the run fails', () =>
+  withLoader({ loaded: ['com.rdegges.old-job'] }, (sb) => {
+    const r = sb.run({ STUB_PRINT_FAIL: 'com.rdegges.old-job' })
+    assert.equal(r.status, 1, r.stdout + r.stderr)
+    assert.deepEqual(callsFor(sb, 'com.rdegges.old-job'), ['print'])
+    assert.match(r.stderr, /cannot tell whether this apply runs inside com\.rdegges\.old-job; not booted out/)
+  }))
+
+test('loader: an orphan running under another process is booted out; XPC_SERVICE_NAME does not save it', () =>
+  withLoader({ loaded: ['com.rdegges.old-job'] }, (sb) => {
+    const other = spawn('sleep', ['30'])
+    try {
+      const r = sb.run({ XPC_SERVICE_NAME: 'com.rdegges.old-job', STUB_PID: `com.rdegges.old-job=${other.pid}` })
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+      assert.deepEqual(callsFor(sb, 'com.rdegges.old-job'), ['print', 'bootout', 'print'])
+      assert.equal(sb.loaded().includes('com.rdegges.old-job'), false)
+    } finally {
+      other.kill()
+    }
+  }))
+
+// When ps fails during the walk, the loader cannot tell, so that orphan stays.
+// An orphan with no process (no pid line) needs no walk and is still booted out.
+test('loader: ps fails while checking a running orphan: it is not booted out, the other orphan is, and the run fails', () =>
+  withLoader({ loaded: ['com.rdegges.old-job', 'com.rdegges.idle-job'] }, (sb) => {
+    const other = spawn('sleep', ['30'])
+    try {
+      writeFileSync(join(sb.home, '..', 'bin', 'ps'), '#!/bin/sh\necho "ps: failed" >&2\nexit 1\n', { mode: 0o755 })
+      const r = sb.run({ STUB_PID: `com.rdegges.old-job=${other.pid}` })
+      assert.equal(r.status, 1, r.stdout + r.stderr)
+      assert.deepEqual(callsFor(sb, 'com.rdegges.old-job'), ['print'])
+      assert.deepEqual(callsFor(sb, 'com.rdegges.idle-job'), ['print', 'bootout', 'print'])
+      assert.match(r.stderr, /cannot tell whether this apply runs inside com\.rdegges\.old-job; not booted out/)
+      assert.ok(sb.loaded().includes('com.rdegges.old-job'))
+      assert.equal(sb.loaded().includes('com.rdegges.idle-job'), false)
+    } finally {
+      other.kill()
+    }
   }))
 
 // Orphans (retired com.rdegges.* jobs) get no running check: one that is mid-run
@@ -1165,11 +1222,13 @@ test('loader: a failed service bootstrap fails the run', () =>
     assert.match(r.stderr, /ERROR: launchctl bootstrap gui\/\d+ com\.rdegges\.claude-remote-control failed/)
   }))
 
-test('loader: run from a session the service started (XPC_SERVICE_NAME is the service), no launchctl call names it and the run does not fail', () =>
+// XPC_SERVICE_NAME no longer decides anything here: a loaded service is left
+// alone, also when this apply runs in a session that it started.
+test('loader: run from a session the service started, the loaded service is only printed and the run does not fail', () =>
   withLoader({ loaded: MANAGED }, (sb) => {
-    const r = sb.run({ XPC_SERVICE_NAME: SERVICE, STUB_RUNNING: SERVICE })
+    const r = sb.run({ XPC_SERVICE_NAME: SERVICE, STUB_RUNNING: SERVICE, STUB_PID: `${SERVICE}=${process.pid}` })
     assert.equal(r.status, 0, r.stdout + r.stderr)
-    assert.deepEqual(callsFor(sb, SERVICE), [])
+    assert.deepEqual(callsFor(sb, SERVICE), ['print'])
     for (const l of LABELS) assert.deepEqual(callsFor(sb, l), ['print', 'bootout', 'print', 'bootstrap'], l)
     assert.deepEqual(sb.loaded(), MANAGED)
   }))

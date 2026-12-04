@@ -85,6 +85,7 @@ unchanged() {
         && [ "$(<"$loaded_dir/$1.plist")" = "$(<"$HOME/Library/LaunchAgents/$1.plist")" ]
 }
 
+{{ includeTemplate ".chezmoitemplates/launchd-inside.sh" . }}
 # bootout returns before launchd has fully removed the service, and a bootstrap
 # in that window fails. Wait (at most 10s) until `launchctl print` no longer
 # finds the label.
@@ -101,14 +102,10 @@ bootout() {
 }
 
 # load_service <label>: bootstrap a service that is not loaded, unless it is
-# disabled. A loaded one is left alone, also when this apply runs inside it (a
-# session that the service started).
+# disabled. A loaded one is left alone. So is one that this apply runs inside (a
+# session that the service started): it is loaded.
 load_service() {
     local prc disabled
-    if [ "$1" = "${XPC_SERVICE_NAME:-}" ]; then
-        echo "launch-agents: $1 runs this apply; left alone"
-        return
-    fi
     run launchctl print "$domain/$1" >/dev/null 2>&1; prc=$?
     if [ "$prc" -eq 0 ]; then
         echo "launch-agents: $1 is loaded; left alone (its restart script applies changes)"
@@ -180,7 +177,17 @@ done
 if listing=$(run launchctl print "$domain" 2>&1); then
     for label in $(grep -oE 'com\.rdegges\.[A-Za-z0-9._-]+' <<<"$listing" | sort -u); do
         case " com.rdegges.lock-at-login ${labels[*]} " in *" $label "*) continue ;; esac
-        [ "$label" = "${XPC_SERVICE_NAME:-}" ] && continue
+        # Booting out the job that runs this apply would stop the apply.
+        inside "$label"; irc=$?
+        if [ "$irc" -eq 0 ]; then
+            echo "launch-agents: $label runs this apply; not booted out (run 'chezmoi apply' in a terminal)" >&2
+            rc=1
+            continue
+        elif [ "$irc" -ne 1 ]; then
+            echo "launch-agents: ERROR: cannot tell whether this apply runs inside $label; not booted out" >&2
+            rc=1
+            continue
+        fi
         echo "launch-agents: booting out $label (no managed plist)"
         bootout "$label" || rc=1
     done

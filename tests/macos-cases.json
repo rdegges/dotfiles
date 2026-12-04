@@ -41,7 +41,9 @@
     "filter (macos-sh): killed while the server runs: the wrapper does not hang, and on TERM it still forwards the TERM (exit 0)",
     "filter (macos-sh): killed while the server runs: the wrapper does not hang, and on claude exits it still writes the marker",
     "filter (macos-sh): a TERM, then a second TERM during the 5s drain (a process that claude started holds the FIFO): exit 0, no marker, temp folder removed",
-    "macos bash: restart: no ~/Code transcript folder: bootout, then bootstrap, exit 0, the marker cleared"
+    "macos bash: restart: no ~/Code transcript folder: bootout, then bootstrap, exit 0, the marker cleared",
+    "macos bash: restart: from inside the server (its pid is a parent): only print, exit 1, a marker",
+    "macos bash: restart: the server runs under another process: restarted, even with XPC_SERVICE_NAME set to its label"
   ],
   "tests/cron/herdr-server.test.mjs": [
     "macos sh: missing herdr writes FAILED",
