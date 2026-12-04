@@ -889,6 +889,35 @@ test('loader: inside com.rdegges.chezmoi, a changed chezmoi plist fails the run 
     assert.equal(r.status, 0, r.stdout + r.stderr)
   }))
 
+// On the Mac, XPC_SERVICE_NAME inside the hourly job was not its label, so the
+// job saw itself as running and failed every hour. chezmoi-update.sh exports
+// LAUNCHD_JOB_LABEL, which wins over XPC_SERVICE_NAME.
+test('loader: LAUNCHD_JOB_LABEL names the job running this apply even when XPC_SERVICE_NAME does not', () =>
+  withLoader({}, (sb) => {
+    assert.equal(sb.run().status, 0)
+    const before = sb.calls().length
+    for (const xpc of [undefined, '0', 'application.com.apple.Terminal.1234']) {
+      const env = { LAUNCHD_JOB_LABEL: 'com.rdegges.chezmoi', STUB_RUNNING: 'com.rdegges.chezmoi' }
+      if (xpc !== undefined) env.XPC_SERVICE_NAME = xpc
+      const r = sb.run(env)
+      assert.equal(r.status, 0, `${xpc}: ${r.stdout}${r.stderr}`)
+      assert.equal(r.stderr, '')
+      assert.match(r.stdout, /^launch-agents: com\.rdegges\.chezmoi runs this apply and its plist did not change; left alone$/m)
+    }
+    assert.deepEqual(sb.calls().slice(before).filter((c) => c.includes('com.rdegges.chezmoi')), [])
+    assert.deepEqual(sb.loaded(), MANAGED)
+  }))
+
+test('loader: with LAUNCHD_JOB_LABEL set, a changed chezmoi plist still fails closed', () =>
+  withLoader({}, (sb) => {
+    assert.equal(sb.run().status, 0)
+    writeFileSync(join(sb.agents, 'com.rdegges.chezmoi.plist'), '<plist>changed</plist>\n')
+    const r = sb.run({ LAUNCHD_JOB_LABEL: 'com.rdegges.chezmoi', XPC_SERVICE_NAME: '0' })
+    assert.equal(r.status, 1, r.stdout + r.stderr)
+    assert.match(r.stderr, /com\.rdegges\.chezmoi not reloaded from inside itself/)
+    assert.deepEqual(callsFor(sb, 'com.rdegges.chezmoi'), ['print', 'bootout', 'print', 'bootstrap'], 'only the first, interactive run touched it')
+  }))
+
 test('loader: the copy of a loaded plist is written only after a bootstrap that worked', () =>
   withLoader({}, (sb) => {
     const r = sb.run({ STUB_BOOTSTRAP_FAIL: 'com.rdegges.chezmoi' })

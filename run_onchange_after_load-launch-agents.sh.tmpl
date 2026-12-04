@@ -38,6 +38,9 @@
 # A managed job that is running, or whose state cannot be read, is left alone
 # and the run fails, so the next apply reloads it.
 # The job that runs this apply (the hourly chezmoi job) cannot reload itself.
+# It is found by LAUNCHD_JOB_LABEL, which chezmoi-update.sh exports, and
+# otherwise by XPC_SERVICE_NAME: on the Mac, launchd did not set that to the
+# job's label, so the job saw itself as "running" and failed every hour.
 # After each bootstrap the loader keeps a copy of the plist in ~/.cron/loaded.
 # When the job's own plist equals that copy, launchd already has it and the run
 # does not fail. Only a change to that one plist needs a `chezmoi apply` by hand.
@@ -70,6 +73,8 @@ run() { if [ -n "$TO" ]; then "$TO" -k 5 30 "$@"; else "$@"; fi; }
 
 domain="gui/$(id -u)"
 self=
+# The label of the job that runs this apply, if any (see the header).
+runner=${LAUNCHD_JOB_LABEL:-${XPC_SERVICE_NAME:-}}
 rc=0
 
 # remember <label>: keep a copy of the plist that launchd just loaded.
@@ -138,7 +143,7 @@ for label in "${labels[@]}"; do
     # kill this script half way through. When its plist did not change, there
     # is nothing to reload. Otherwise load everything else, then fail so the
     # banner asks for an interactive apply.
-    if [ "$label" = "${XPC_SERVICE_NAME:-}" ]; then
+    if [ "$label" = "$runner" ]; then
         if unchanged "$label"; then
             echo "launch-agents: $label runs this apply and its plist did not change; left alone"
         else
@@ -173,7 +178,7 @@ done
 if listing=$(run launchctl print "$domain" 2>&1); then
     for label in $(grep -oE 'com\.rdegges\.[A-Za-z0-9._-]+' <<<"$listing" | sort -u); do
         case " com.rdegges.lock-at-login ${labels[*]} " in *" $label "*) continue ;; esac
-        [ "$label" = "${XPC_SERVICE_NAME:-}" ] && continue
+        [ "$label" = "$runner" ] && continue
         echo "launch-agents: booting out $label (no managed plist)"
         bootout "$label" || rc=1
     done
