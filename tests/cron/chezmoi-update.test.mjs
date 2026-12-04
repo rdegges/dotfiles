@@ -125,16 +125,6 @@ function assertFailed(sb, r, rc) {
   return m
 }
 
-// The launch-agents loader finds the job it runs inside by this variable,
-// because launchd on the Mac did not put the job's label in XPC_SERVICE_NAME.
-test('chezmoi-update: chezmoi sees LAUNCHD_JOB_LABEL=com.rdegges.chezmoi', () =>
-  withSandbox({}, (sb) => {
-    writeFileSync(join(sb.bin, 'chezmoi'), '#!/bin/sh\necho "label=${LAUNCHD_JOB_LABEL:-}" >> "$CALLS"\n')
-    const r = sb.run()
-    assert.equal(r.status, 0, r.stdout + r.stderr)
-    assert.deepEqual(sb.calls(), ['label=com.rdegges.chezmoi'])
-  }))
-
 // --- chezmoi-update.sh: behavior, under each /bin/sh flavor ------------------
 
 for (const shell of SHELLS) {

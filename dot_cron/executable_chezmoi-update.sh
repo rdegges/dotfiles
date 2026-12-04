@@ -10,11 +10,6 @@
 
 set -u
 
-# Tells the launch-agents loader that this apply runs inside the hourly job, so
-# it does not try to reload that job. XPC_SERVICE_NAME did not carry the label
-# on the Mac.
-export LAUNCHD_JOB_LABEL=com.rdegges.chezmoi
-
 marker="$HOME/.cron/logs/chezmoi.FAILED"
 stamp="$HOME/.cron/logs/chezmoi.ok"
 

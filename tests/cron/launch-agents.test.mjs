@@ -23,8 +23,10 @@
 // when that takes over 10s or a bootstrap fails, boots out orphaned
 // com.rdegges.* labels and only those, and never touches the label in
 // XPC_SERVICE_NAME (it loads the others and exits 1). A managed job that
-// launchd reports as running, or whose state launchctl print cannot read, is
-// neither booted out nor bootstrapped, and the run exits 1 (checked against
+// launchd reports as running is neither booted out nor bootstrapped: the run
+// passes when its plist equals the saved copy, and exits 1 when the plist
+// changed or has no saved copy. A job whose state launchctl print cannot read
+// is left alone in the same way, and the run exits 1 (checked against
 // stub output; the real text was confirmed by hand on launchd). The
 // homelab-only agents render to their own commands: the Tailscale watchdog on a
 // 5-minute schedule that skips :15 and :20, and the nightly app update at 02:40,
@@ -889,38 +891,49 @@ test('loader: inside com.rdegges.chezmoi, a changed chezmoi plist fails the run 
     assert.equal(r.status, 0, r.stdout + r.stderr)
   }))
 
-// On the Mac, XPC_SERVICE_NAME inside the hourly job was not its label, so the
-// job saw itself as running and failed every hour. chezmoi-update.sh exports
-// LAUNCHD_JOB_LABEL, which wins over XPC_SERVICE_NAME.
-test('loader: LAUNCHD_JOB_LABEL names the job running this apply even when XPC_SERVICE_NAME does not', () =>
+// Inside the hourly job, a program started from the job's shell can see
+// XPC_SERVICE_NAME=0. The loader then finds a running job, not itself.
+test('loader: a running job with an unchanged plist is left alone and the run passes, whatever XPC_SERVICE_NAME says', () =>
   withLoader({}, (sb) => {
     assert.equal(sb.run().status, 0)
-    const before = sb.calls().length
-    for (const xpc of [undefined, '0', 'application.com.apple.Terminal.1234']) {
-      const env = { LAUNCHD_JOB_LABEL: 'com.rdegges.chezmoi', STUB_RUNNING: 'com.rdegges.chezmoi' }
-      if (xpc !== undefined) env.XPC_SERVICE_NAME = xpc
-      const r = sb.run(env)
-      assert.equal(r.status, 0, `${xpc}: ${r.stdout}${r.stderr}`)
-      assert.equal(r.stderr, '')
-      assert.match(r.stdout, /^launch-agents: com\.rdegges\.chezmoi runs this apply and its plist did not change; left alone$/m)
-    }
-    assert.deepEqual(sb.calls().slice(before).filter((c) => c.includes('com.rdegges.chezmoi')), [])
+    for (const label of ['com.rdegges.chezmoi', 'com.rdegges.update'])
+      for (const xpc of [undefined, '0', 'application.com.apple.Terminal.1234']) {
+        const before = callsFor(sb, label).length
+        const env = { STUB_RUNNING: label }
+        if (xpc !== undefined) env.XPC_SERVICE_NAME = xpc
+        const r = sb.run(env)
+        assert.equal(r.status, 0, `${label} ${xpc}: ${r.stdout}${r.stderr}`)
+        assert.equal(r.stderr, '')
+        assert.deepEqual(callsFor(sb, label).slice(before), ['print'])
+        assert.ok(r.stdout.split('\n').includes(`launch-agents: ${label} is running and its plist did not change; left alone`), r.stdout)
+      }
     assert.deepEqual(sb.loaded(), MANAGED)
   }))
 
-test('loader: with LAUNCHD_JOB_LABEL set, a changed chezmoi plist still fails closed', () =>
+test('loader: a running job whose saved copy is gone is not booted out, and the run fails', () =>
   withLoader({}, (sb) => {
     assert.equal(sb.run().status, 0)
-    writeFileSync(join(sb.agents, 'com.rdegges.chezmoi.plist'), '<plist>changed</plist>\n')
-    const r = sb.run({ LAUNCHD_JOB_LABEL: 'com.rdegges.chezmoi', XPC_SERVICE_NAME: '0' })
+    rmSync(join(sb.home, '.cron/loaded/com.rdegges.chezmoi.plist'))
+    const before = callsFor(sb, 'com.rdegges.chezmoi').length
+    const r = sb.run({ STUB_RUNNING: 'com.rdegges.chezmoi' })
     assert.equal(r.status, 1, r.stdout + r.stderr)
-    assert.match(r.stderr, /com\.rdegges\.chezmoi not reloaded from inside itself/)
-    assert.deepEqual(callsFor(sb, 'com.rdegges.chezmoi'), ['print', 'bootout', 'print', 'bootstrap'], 'only the first, interactive run touched it')
+    assert.equal(r.stderr, "launch-agents: com.rdegges.chezmoi is running; not reloaded (run 'chezmoi apply' when it is idle)\n")
+    assert.deepEqual(callsFor(sb, 'com.rdegges.chezmoi').slice(before), ['print'])
   }))
 
-// The seam the two unit tests above leave open: the real chezmoi-update.sh
-// calls a chezmoi that runs the real loader, as the hourly job does. `xpc` is
-// what the child of the job's shell saw on the Mac (0, not the label).
+test('loader: a saved copy that matches does not excuse a job whose state cannot be read', () =>
+  withLoader({}, (sb) => {
+    assert.equal(sb.run().status, 0)
+    const before = callsFor(sb, 'com.rdegges.chezmoi').length
+    const r = sb.run({ STUB_PRINT_FAIL: 'com.rdegges.chezmoi' })
+    assert.equal(r.status, 1, r.stdout + r.stderr)
+    assert.match(r.stderr, /com\.rdegges\.chezmoi failed \(exit 1\); not reloaded/)
+    assert.deepEqual(callsFor(sb, 'com.rdegges.chezmoi').slice(before), ['print'])
+  }))
+
+// The seam the loader tests above leave open: the real chezmoi-update.sh
+// calls a chezmoi that runs the real loader, as the hourly job does. The
+// default XPC_SERVICE_NAME is 0, as a program below the job can see it.
 const runUpdater = (sb, env = {}) => {
   const base = join(sb.home, '..')
   const cm = join(base, 'chezmoi')
@@ -967,24 +980,15 @@ test('seam: chezmoi-update.sh run by hand while the chezmoi job is not loaded do
       'exit 0, but the hourly job is not loaded and nothing will load it: ' + r.stdout + r.stderr)
   }))
 
-test('loader: an empty LAUNCHD_JOB_LABEL falls back to XPC_SERVICE_NAME; an unmanaged one changes nothing', () =>
+test('seam: chezmoi-update.sh run by hand while the chezmoi job is idle reloads a changed chezmoi plist', () =>
   withLoader({}, (sb) => {
     assert.equal(sb.run().status, 0)
-    let before = sb.calls().length
-    let r = sb.run({ LAUNCHD_JOB_LABEL: '', XPC_SERVICE_NAME: 'com.rdegges.chezmoi' })
+    writeFileSync(join(sb.agents, 'com.rdegges.chezmoi.plist'), '<plist>changed</plist>\n')
+    const before = callsFor(sb, 'com.rdegges.chezmoi').length
+    const r = runUpdater(sb, { XPC_SERVICE_NAME: 'application.com.apple.Terminal.1234' })
     assert.equal(r.status, 0, r.stdout + r.stderr)
-    assert.deepEqual(sb.calls().slice(before).filter((c) => c.includes('com.rdegges.chezmoi')), [])
-    before = sb.calls().length
-    r = sb.run({ LAUNCHD_JOB_LABEL: 'not.a.job' })
-    assert.equal(r.status, 0, r.stdout + r.stderr)
-    assert.ok(sb.calls().slice(before).some((c) => c.startsWith('bootstrap') && c.endsWith('com.rdegges.chezmoi.plist')))
-  }))
-
-test('loader: a retired job that runs this apply (LAUNCHD_JOB_LABEL) is not booted out under itself', () =>
-  withLoader({ loaded: ['com.rdegges.old-job'] }, (sb) => {
-    const r = sb.run({ LAUNCHD_JOB_LABEL: 'com.rdegges.old-job' })
-    assert.equal(r.status, 0, r.stdout + r.stderr)
-    assert.deepEqual(callsFor(sb, 'com.rdegges.old-job'), [])
+    assert.deepEqual(callsFor(sb, 'com.rdegges.chezmoi').slice(before), ['print', 'bootout', 'print', 'bootstrap'])
+    assert.deepEqual(sb.loaded(), MANAGED)
   }))
 
 test('loader: the copy of a loaded plist is written only after a bootstrap that worked', () =>

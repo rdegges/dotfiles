@@ -35,12 +35,12 @@
 # Homelab-only agents are not managed here unless `homelab` is true, so turning
 # the flag off boots them out (their plist files stay; see the README).
 # Personal-only agents are not managed here when `work` is true, in the same way.
-# A managed job that is running, or whose state cannot be read, is left alone
-# and the run fails, so the next apply reloads it.
+# A running job whose plist did not change is left alone and the run passes. A
+# running job whose plist changed or has no saved copy, or a job whose state
+# cannot be read, is left alone and the run fails.
 # The job that runs this apply (the hourly chezmoi job) cannot reload itself.
-# It is found by LAUNCHD_JOB_LABEL, which chezmoi-update.sh exports, and
-# otherwise by XPC_SERVICE_NAME: on the Mac, launchd did not set that to the
-# job's label, so the job saw itself as "running" and failed every hour.
+# launchd sets XPC_SERVICE_NAME to its label, but programs started from the
+# job's shell can see 0, so the running check covers that case.
 # After each bootstrap the loader keeps a copy of the plist in ~/.cron/loaded.
 # When the job's own plist equals that copy, launchd already has it and the run
 # does not fail. Only a change to that one plist needs a `chezmoi apply` by hand.
@@ -73,8 +73,6 @@ run() { if [ -n "$TO" ]; then "$TO" -k 5 30 "$@"; else "$@"; fi; }
 
 domain="gui/$(id -u)"
 self=
-# The label of the job that runs this apply, if any (see the header).
-runner=${LAUNCHD_JOB_LABEL:-${XPC_SERVICE_NAME:-}}
 rc=0
 
 # remember <label>: keep a copy of the plist that launchd just loaded.
@@ -143,7 +141,7 @@ for label in "${labels[@]}"; do
     # kill this script half way through. When its plist did not change, there
     # is nothing to reload. Otherwise load everything else, then fail so the
     # banner asks for an interactive apply.
-    if [ "$label" = "$runner" ]; then
+    if [ "$label" = "${XPC_SERVICE_NAME:-}" ]; then
         if unchanged "$label"; then
             echo "launch-agents: $label runs this apply and its plist did not change; left alone"
         else
@@ -157,8 +155,12 @@ for label in "${labels[@]}"; do
     # between this check and the bootout is still killed; that window is accepted.
     info=$(run launchctl print "$domain/$label" 2>&1); prc=$?
     if [ "$prc" -eq 0 ] && grep -q 'state = running' <<<"$info"; then
-        echo "launch-agents: $label is running; not reloaded (the next apply retries)" >&2
-        rc=1
+        if unchanged "$label"; then
+            echo "launch-agents: $label is running and its plist did not change; left alone"
+        else
+            echo "launch-agents: $label is running; not reloaded (run 'chezmoi apply' when it is idle)" >&2
+            rc=1
+        fi
         continue
     elif [ "$prc" -ne 0 ] && [ "$prc" -ne 113 ]; then
         echo "launch-agents: ERROR: launchctl print $domain/$label failed (exit $prc); not reloaded" >&2
@@ -178,7 +180,7 @@ done
 if listing=$(run launchctl print "$domain" 2>&1); then
     for label in $(grep -oE 'com\.rdegges\.[A-Za-z0-9._-]+' <<<"$listing" | sort -u); do
         case " com.rdegges.lock-at-login ${labels[*]} " in *" $label "*) continue ;; esac
-        [ "$label" = "$runner" ] && continue
+        [ "$label" = "${XPC_SERVICE_NAME:-}" ] && continue
         echo "launch-agents: booting out $label (no managed plist)"
         bootout "$label" || rc=1
     done

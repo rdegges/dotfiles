@@ -248,19 +248,6 @@ test('a services pull with no new upstream commit is a clean no-op that still ap
   assert.equal(existsSync(join(f.home, '.cron/logs/chezmoi.FAILED')), false)
 })
 
-// The launch-agents loader finds the job it runs inside by this variable.
-for (const role of roles) test(role + ' pull passes LAUNCHD_JOB_LABEL to chezmoi', t => {
-  const f = fixture(t)
-  mkdirSync(join(f.home, '.cron/logs'), { recursive: true })
-  assert.equal(f.run(first, { role }).status, 0)
-  f.git(f.src, 'remote', 'set-url', 'origin', url)
-  const cm = join(f.base, 'chezmoi'), seen = join(f.base, 'label')
-  writeFileSync(cm, '#!/bin/sh\nprintf %s "${LAUNCHD_JOB_LABEL:-}" > "' + seen + '"\n', { mode: 0o755 })
-  const r = f.run('sh "$job" "$role"', { role, job: join(source, 'dot_cron/executable_chezmoi-update.sh'), CHEZMOI: cm, WAIT_FOR_NETWORK: '/bin/true' })
-  assert.equal(r.status, 0, r.stdout + r.stderr)
-  assert.equal(readFileSync(seen, 'utf8'), 'com.rdegges.chezmoi')
-})
-
 for (const tamper of ['symlinked source', 'second origin URL', 'symlinked .git']) {
   test('services pull refuses a ' + tamper + ' and leaves HEAD at the pin', t => {
     const f = fixture(t)
