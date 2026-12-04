@@ -499,7 +499,9 @@ the last 20 minutes, the restart waits. It then writes
 hourly job too) tries again. The restart also waits when the apply runs
 inside the server, in one of the sessions it started: the script checks
 whether the server's process is one of its parent processes. If it cannot
-check, it waits too. A running server keeps its Claude Code version until it
+check, it waits too. A process that has left the server's process tree, for
+example a tmux server started from one of its sessions, is not seen; only the
+20-minute check covers it. A running server keeps its Claude Code version until it
 restarts, for example at the next login.
 
 To stop the server on one Mac, run both commands. A `bootout` alone comes back
