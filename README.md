@@ -265,7 +265,8 @@ and the run passes. If the plist of a running job changed or has no copy, or if
 the load script cannot read the state of a job, the run fails:
 `chezmoi.FAILED` shows. For a running job, `chezmoi.log` tells you to run
 `chezmoi apply` by hand. A run of `chezmoi-update.sh` by hand follows the same
-rules: it loads a job that is not loaded and reloads one that is idle.
+rules. When chezmoi runs the load script, the script loads a job that is not
+loaded and reloads one that is idle.
 
 ### Daily update
 
@@ -298,8 +299,8 @@ On the homelab server Mac (`homelab = true`, see
 In the normal case, this schedule keeps the job away from the hourly chezmoi
 apply at :15. A worst-case run lasts about 4.5 minutes, so a run that starts at
 :12 can still be running at :15. In that case the load script leaves the job
-alone. If the plist of the job changed, it also sets `chezmoi.FAILED`, and the
-next apply tries again.
+alone. If the plist of the job changed or has no copy, it also sets
+`chezmoi.FAILED`, and the next apply tries again.
 
 Tailscale updates stay with the App Store (or the updater of the Standalone
 build). The watchdog does not update the app. It makes sure that the client is
