@@ -72,6 +72,7 @@ Act with no question when all three of these conditions are true:
 | Tag | Delete | Ruled by |
 |---|---|---|
 | `replaced` | Old file of an item whose replacement was imported through Sonarr or Radarr (goes to the recycle bin) | "The only copy" (a) |
+| `upgraded` | Old file of a movie that a better copy replaced through Radarr Manual Import (to the recycle bin if one is set; if not, a permanent delete that the owner approved) | "Queue fixes": Better copy of a movie |
 | `rule-b` | Library video proven fake, corrupt, not the title, or broken | "The only copy" (b) |
 | `queue-removal` | Queue removal with client data, only in the cases in "Queue fixes" | "Queue fixes" |
 | `not-wanted` | "Not an upgrade" or "already imported" data that nothing seeds | "Queue fixes": Not wanted |
@@ -79,7 +80,7 @@ Act with no question when all three of these conditions are true:
 | `empty-folder` | Empty media folder | "Library fixes": Leftovers |
 | `mp4-original` | MP4 original after the remux checks pass | "Library fixes": MP4 that needs a flag or tag change |
 | `remux-temp` | Temp file left by a failed remux, deleted in the same run | "Library fixes": MP4 that needs a flag or tag change |
-| `failed-replacement` | A failed better-release replacement, deleted through Sonarr or Radarr into the recycle bin | "Library fixes": No audio in the original language |
+| `failed-replacement` | A failed better-release replacement, deleted through Sonarr or Radarr into the recycle bin | "Library fixes": No audio in the original language; "Queue fixes": Better copy of a movie |
 | `housekeeping` | Dated helper copies, and run folders past the newest 5 | "Housekeeping" |
 | `seed-expired` | Imported, complete torrent and its download data, past its seed limit, after a library copy of every video file of the torrent is confirmed | "Stack fixes": Seed lifecycle |
 
@@ -91,11 +92,12 @@ Step 5 lists the fix classes. Apply the three conditions to a fault that Step 5 
 
 ### Hard limits
 
-Do these only after the user answers, and put each one under "Needs your decision" with the fix that you recommend. There are only these exceptions: the two delete cases in "The only copy", the API-key copy in "Money and credentials", and the restarts and starts that "Restart any container" lists. The skill does those without asking, under the conditions in the bullet. An account credential is a user name, password, or token that signs in to an account; an API key here is a key that a stack app made for its own API.
+Do these only after the user answers, and put each one under "Needs your decision" with the fix that you recommend. There are only these exceptions: the three delete cases in "The only copy", the API-key copy in "Money and credentials", and the restarts and starts that "Restart any container" lists. The skill does those without asking, under the conditions in the bullet. An account credential is a user name, password, or token that signs in to an account; an API key here is a key that a stack app made for its own API.
 
 - **The only copy.** Delete a library video only in one of these cases:
   - (a) `replaced`: a replacement for the same item is imported and passed Step 6.
   - (b) `rule-b`: evidence proves that the file is fake, corrupt, not the title, or broken. Do this only on a monitored item, and start a new search in the same run.
+  - (c) `upgraded`: a better copy of the same movie passes every check in "Better copy of a movie" in "Queue fixes". Those checks run before the import, because Radarr deletes the old file when it imports the new one.
 
   The evidence for case (b):
   - **Fake:** the file has no video stream, or it is under 50 MB and claims a runtime of more than 20 min.
@@ -468,8 +470,20 @@ All removals go through the Sonarr or Radarr queue, with `skipRedownload=true`. 
 
 If the recorded seed cleanup does not act on torrents that have no queue row, keep those torrents seeding anyway. Report them one time, with a count, as one policy item. Name the Prowlarr indexer. "Seed lifecycle" in "Stack fixes" removes such a torrent only after its seed limit.
 
-- **Import blocked, identity proven.** All of these must be true: the title and year agree, the parse result and the preview agree on one episode for each file, ffprobe shows a real video of normal length, and the file has audio in the original language. For a block reason that questions the identity ("matched by ID", "unexpected considering"), the episode title or the air date in the file name must also agree, for every series. Then use Manual Import by download ID, with explicit IDs. Import only into episodes or movies that have no file. Set `importMode` explicitly: `copy` for torrents, `move` for usenet. With hardlinks on, the imported file has a link count of 2. The seeding guard then defers its edits until the torrent is gone.
+- **Import blocked, identity proven.** All of these must be true: the title and year agree, the parse result and the preview agree on one episode for each file, ffprobe shows a real video of normal length, and the file has audio in the original language. For a block reason that questions the identity ("matched by ID", "unexpected considering"), the episode title or the air date in the file name must also agree, for every series. Then use Manual Import by download ID, with explicit IDs. Import only into episodes or movies that have no file. For a movie that has a file, see "Better copy of a movie". Set `importMode` explicitly: `copy` for torrents, `move` for usenet. With hardlinks on, the imported file has a link count of 2. The seeding guard then defers its edits until the torrent is gone.
 - **Import blocked, identity not proven.** If the parse API does not give one episode for the file, map the file by its title, air date, and absolute number against the episodes that have no file. If the mapping finds exactly one episode, and ffprobe shows a real video of normal length with audio in the original language, import the file into that episode with Manual Import, explicit IDs, and the `importMode` above. If the parse API and the mapping both fail, the identity is not proven. A file that maps to an episode that already has a file counts as not proven, unless the block reason is "not an upgrade" or "already imported". Otherwise, remove and block the item (`queue-removal`). Then start a search if the item has no file. If Step 4 counted more than 3 identity failures for a series, make no removals for that series, and put it under "Needs your decision". For a series that memory marks for manual matching, put the unmatched items under "Needs your decision", with no blocklist.
+- **Better copy of a movie.** A download for a movie that already has a file replaces that file when all of these are true:
+  - Its quality is higher than the quality of the current file, in the order of the quality profile of the movie. Take the new quality from the Manual Import preview or the parse API, and the old quality from the movie file record. A release name alone is not evidence.
+  - The title and year agree, and the ffprobe runtime is within 25% of the Radarr metadata runtime. For a block reason that questions the identity ("matched by ID", "unexpected considering"), this check is required, not optional.
+  - ffprobe shows a real video of normal length, with audio in the original language.
+  - It keeps each required track, and English audio if the current file has it: if the current file has English subtitles, the new file has them too, embedded or as an English sidecar in the download.
+  - The resume-point rule passes.
+
+  This rule does not apply when the block reason is "not an upgrade" or "already imported": "Not wanted" applies. It applies only when the quality profile of the movie has `upgradeAllowed` on and the new quality is `allowed` in it.
+
+  Record the old file first (see "Undo data"). Then use Manual Import by download ID, with explicit IDs, for that one file only, and the `importMode` above. Radarr replaces the old file (`upgraded`). If the queue row is still there after the import, remove it with `blocklist=false`, and `removeFromClient=false` for a complete torrent. In a pack, judge each file by itself, and leave a file that fails. If a check fails or cannot be evaluated, put the item under "Needs your decision".
+
+  If the new file fails Step 6 and a recycle bin is set, delete it through Radarr (`failed-replacement`), move the old file back from the recycle bin, and rescan. With no recycle bin, the new file is the only copy: delete nothing, start no search, and put the item first under "Needs your decision" with the record.
 - **Not wanted.** Remove the queue row, and the download data that nothing seeds (`not-wanted`). A complete torrent keeps seeding, as above.
 - **Wrong release, wrong language, fake.** Remove and block (`queue-removal`). Then start a search if the item has no file. Wrong language is as defined in "The target state". If the kept run folders show a wrong-language removal for the same item, put the second one under "Needs your decision".
 - **Bad release groups.** The known-bad list belongs to the user, and only the user adds a group to it. If one group failed two times in the run folders, for fake, executable, or not-the-title reasons, propose it under "Needs your decision" as an addition to the known-bad list. Cite the two run folders, and recommend a custom format. Wrong-language and identity failures never count toward this.
@@ -550,6 +564,7 @@ A stuck or stalled state does not prove that a release is dead. Fix the client t
 | Seerr reset | The record |
 | Orphans, broken sidecars, empty-folder files | The files themselves |
 | Replacement | Recycle-bin path, and the paths of both files |
+| `upgraded` replacement | Old path, size, quality, a short ffprobe summary, and the recycle-bin path if one is set. With no recycle bin, label it a **record**, not undo data. |
 | Queue removal | Title, indexer, download ID, reason. Label it a **record**, not undo data. |
 | `rule-b` delete | Path, size, and the evidence. Label it a **record**, not undo data. |
 | `seed-expired` removal | Torrent, download ID, library path, and the reason. Label it a **record**, not undo data. |
@@ -570,7 +585,7 @@ A stuck or stalled state does not prove that a release is dead. Fix the client t
 7. After a cleanup, make sure that each deleted folder is gone, that no new folder other than library content is on the media share, and that each removed Sonarr or Radarr item no longer shows in Seerr as "available". Then give the disk space that the cleanup made free.
 8. After the Bazarr search is complete, list each file that still has no English subtitle. Put it under "Left as is", with what you tried.
 9. After a remux, check the streams, the flags, and the duration (within 1 s). Make sure that the MP4 is gone and that no temp file is left.
-10. After an "only copy" delete, make sure that (a) the replacement passed, or (b) a search started.
+10. After an "only copy" delete, make sure that (a) the replacement passed, (b) a search started, or (c) the `upgraded` file passed.
 11. After the stack fixes, do each Stack health check again that was a fault, and check again each setting that you changed. A stopped dependent starts only through "Start a Gluetun dependent safely" in "Stack fixes". Report the outcome of each call: "started", "stopped again", or "not started". If a recheck finds a Leak while a dependent runs, the standing stop rule applies.
 12. After the early write, do the checks of the rows that read a stopped dependent (qBittorrent or SABnzbd) again when that dependent runs again. Cannot evaluate stays only if the dependent does not come back.
 
@@ -594,7 +609,7 @@ Then give the result in one sentence. Then give four short lists:
 - **Needs your decision:** the hard-limit items, and the items that fail a condition of the act rule. Account failures go first. Give each item the fault, the fix you recommend, and what it changes. The target is 0 to 3 items. It is not a cap: never drop or downgrade a hard-limit item to meet it.
 - **Left as is:** each low-impact fault, and the reason.
 
-For each renamed or moved item, say that its played status can reset. List each standing answer that the run used, and how to revoke it.
+For each renamed, moved, or upgraded item, say that its played status can reset. List each standing answer that the run used, and how to revoke it.
 
 If Infuse reads the library over SMB, it keeps its own metadata. If it shows wrong episode data after a numbering fix, tell the user to fix the match in Infuse. If Infuse uses a Jellyfin share, the fix is the Jellyfin match.
 
