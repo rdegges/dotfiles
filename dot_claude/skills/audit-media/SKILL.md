@@ -60,8 +60,8 @@ Act with no question when all three of these conditions are true:
 **Resume points.** Rename, move, or remux an item only when no Jellyfin user has a resume point on it and no current session plays it.
 
 - A failed read counts as a resume point.
-- If Infuse reads the library over SMB, put each rename, move, and remux under "Needs your decision". A standing answer that accepts the loss of Infuse progress removes this stop.
-- The report says that the played status of a renamed or moved item can reset.
+- If Infuse reads the library over SMB, put each rename, move, remux, and upgrade under "Needs your decision". A standing answer that accepts the loss of Infuse progress removes this stop.
+- The report says that the played status of a renamed, moved, or upgraded item can reset.
 
 **Standing answers.** Record a standing answer only when the words of the user name the class of fault. Never infer one from approvals of single items. Each entry holds the date, the class, and the exact words of the user. A standing answer for a hard-limit item covers that one item only. The report lists each standing answer that the run used, and how to revoke it.
 
@@ -72,7 +72,7 @@ Act with no question when all three of these conditions are true:
 | Tag | Delete | Ruled by |
 |---|---|---|
 | `replaced` | Old file of an item whose replacement was imported through Sonarr or Radarr (goes to the recycle bin) | "The only copy" (a) |
-| `upgraded` | Old file of a movie that a better copy replaced through Radarr Manual Import (to the recycle bin if one is set; if not, a permanent delete that the owner approved) | "Queue fixes": Better copy of a movie |
+| `upgraded` | Old file of a movie that a better copy replaced through Radarr Manual Import (to the recycle bin if one is set; if not, a permanent delete that the owner approved) | "The only copy" (c); "Queue fixes": Better copy of a movie |
 | `rule-b` | Library video proven fake, corrupt, not the title, or broken | "The only copy" (b) |
 | `queue-removal` | Queue removal with client data, only in the cases in "Queue fixes" | "Queue fixes" |
 | `not-wanted` | "Not an upgrade" or "already imported" data that nothing seeds | "Queue fixes": Not wanted |
@@ -231,7 +231,8 @@ If the leak check cannot be evaluated, do not stop a running dependent. Hold the
 6. Read the Sonarr and Radarr queues, including status messages, the download state, the protocol, and the indexer of each item. Also read:
    - For each import-blocked item, the manual-import preview and the parse result.
    - The `ffprobe` of item 1 for each video in each complete or import-blocked queue item, at the mapped path.
-   - For each series or movie that has a queue item, its episode list: `hasFile`, title, air date, and absolute number.
+    - For each series or movie that has a queue item, its episode list: `hasFile`, title, air date, and absolute number.
+   - For each movie with an import-blocked queue item that already has a file: its quality profile (`upgradeAllowed`, and the `allowed` qualities in profile order), its movie file record (quality), and the `ffprobe` of item 1 for that file, plus any English subtitle sidecar next to it.
 7. Read the qBittorrent torrent list: state, progress, category, save path, `added_on`, `num_complete`, and `last_activity`. Find the torrents that still hold a file in scope. Also read the client health: `dht_nodes` and `connection_status` from `/api/v2/transfer/info`, and the tracker messages (`/api/v2/torrents/trackers`) of at least two stuck torrents (all of them if fewer are stuck). Also read the share-limit preferences `max_seeding_time_enabled` and `max_ratio_enabled`, and the share-limit action.
 8. Read SABnzbd with read modes only, and never with a `name=` parameter: with one, each of these modes becomes a write. Read the queue (`mode=queue`: the queue-level `paused`, and each slot's `status`, `percentage`, `cat`, and `labels`; a `cat` of `*` or `None` means no category), the failed history (`mode=history&failed_only=1&limit=50`: each slot's `status`, `fail_message`, `category`, and `completed`; only failures inside the audit's scope window count), the server status (`mode=status&skip_dashboard=1`: keep only each server's `servername`, `serveractive`, and `servererror`; the response also carries the API key, so never print it whole), and the warnings (`mode=warnings`: each warning's `text`).
 9. Read the Seerr media list. Compare it with the Jellyfin movies and series by TMDB ID.
@@ -474,9 +475,10 @@ If the recorded seed cleanup does not act on torrents that have no queue row, ke
 - **Import blocked, identity not proven.** If the parse API does not give one episode for the file, map the file by its title, air date, and absolute number against the episodes that have no file. If the mapping finds exactly one episode, and ffprobe shows a real video of normal length with audio in the original language, import the file into that episode with Manual Import, explicit IDs, and the `importMode` above. If the parse API and the mapping both fail, the identity is not proven. A file that maps to an episode that already has a file counts as not proven, unless the block reason is "not an upgrade" or "already imported". Otherwise, remove and block the item (`queue-removal`). Then start a search if the item has no file. If Step 4 counted more than 3 identity failures for a series, make no removals for that series, and put it under "Needs your decision". For a series that memory marks for manual matching, put the unmatched items under "Needs your decision", with no blocklist.
 - **Better copy of a movie.** A download for a movie that already has a file replaces that file when all of these are true:
   - Its quality is higher than the quality of the current file, in the order of the quality profile of the movie. Take the new quality from the Manual Import preview or the parse API, and the old quality from the movie file record. A release name alone is not evidence.
-  - The title and year agree, and the ffprobe runtime is within 25% of the Radarr metadata runtime. For a block reason that questions the identity ("matched by ID", "unexpected considering"), this check is required, not optional.
+  - The title and year agree, and the ffprobe runtime is within 25% of the Radarr metadata runtime.
   - ffprobe shows a real video of normal length, with audio in the original language.
-  - It keeps each required track, and English audio if the current file has it: if the current file has English subtitles, the new file has them too, embedded or as an English sidecar in the download.
+  - It keeps each required track, and English audio if the current file has it.
+  - If the current file has English subtitles, the new file has them too, embedded or as an English sidecar in the download.
   - The resume-point rule passes.
 
   This rule does not apply when the block reason is "not an upgrade" or "already imported": "Not wanted" applies. It applies only when the quality profile of the movie has `upgradeAllowed` on and the new quality is `allowed` in it.

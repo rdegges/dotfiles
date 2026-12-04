@@ -3411,7 +3411,7 @@ test('Step 3 reads the quality-profile and movie-file inputs that "Better copy o
   assert.match(s3, /movie file[^.\n]*quality|quality[^.\n]*movie file/i, 'Step 3 does not read the quality of the current movie file')
 })
 
-test('PROPOSED CONTRACT: with Infuse over SMB, an upgrade goes under "Needs your decision" like a rename, move, or remux', { todo: true }, () => {
+test('with Infuse over SMB, an upgrade goes under "Needs your decision" like a rename, move, or remux', () => {
   // An upgrade changes the file path just as a rename does, so Infuse loses its progress.
   // The Infuse bullet of the resume-point rule names only rename, move, and remux.
   assert.match(flat(act()), /If Infuse reads the library over SMB, put each rename, move, remux, and upgrade under "Needs your decision"/)
