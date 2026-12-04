@@ -23,8 +23,10 @@
 // when that takes over 10s or a bootstrap fails, boots out orphaned
 // com.rdegges.* labels and only those, and never touches the label in
 // XPC_SERVICE_NAME (it loads the others and exits 1). A managed job that
-// launchd reports as running, or whose state launchctl print cannot read, is
-// neither booted out nor bootstrapped, and the run exits 1 (checked against
+// launchd reports as running is neither booted out nor bootstrapped: the run
+// passes when its plist equals the saved copy, and exits 1 when the plist
+// changed or has no saved copy. A job whose state launchctl print cannot read
+// is left alone in the same way, and the run exits 1 (checked against
 // stub output; the real text was confirmed by hand on launchd). The
 // homelab-only agents render to their own commands: the Tailscale watchdog on a
 // 5-minute schedule that skips :15 and :20, and the nightly app update at 02:40,
@@ -889,6 +891,156 @@ test('loader: inside com.rdegges.chezmoi, a changed chezmoi plist fails the run 
     assert.equal(r.status, 0, r.stdout + r.stderr)
   }))
 
+// Inside the hourly job, a program started from the job's shell can see
+// XPC_SERVICE_NAME=0. The loader then finds a running job, not itself.
+test('loader: a running job with an unchanged plist is left alone and the run passes, whatever XPC_SERVICE_NAME says', () =>
+  withLoader({}, (sb) => {
+    assert.equal(sb.run().status, 0)
+    for (const label of ['com.rdegges.chezmoi', 'com.rdegges.update'])
+      for (const xpc of [undefined, '0', 'application.com.apple.Terminal.1234']) {
+        const before = callsFor(sb, label).length
+        const env = { STUB_RUNNING: label }
+        if (xpc !== undefined) env.XPC_SERVICE_NAME = xpc
+        const r = sb.run(env)
+        assert.equal(r.status, 0, `${label} ${xpc}: ${r.stdout}${r.stderr}`)
+        assert.equal(r.stderr, '')
+        assert.deepEqual(callsFor(sb, label).slice(before), ['print'])
+        assert.ok(r.stdout.split('\n').includes(`launch-agents: ${label} is running and its plist did not change; left alone`), r.stdout)
+      }
+    assert.deepEqual(sb.loaded(), MANAGED)
+  }))
+
+test('loader: a running job whose saved copy is gone is not booted out, and the run fails', () =>
+  withLoader({}, (sb) => {
+    assert.equal(sb.run().status, 0)
+    rmSync(join(sb.home, '.cron/loaded/com.rdegges.chezmoi.plist'))
+    const before = callsFor(sb, 'com.rdegges.chezmoi').length
+    const r = sb.run({ STUB_RUNNING: 'com.rdegges.chezmoi' })
+    assert.equal(r.status, 1, r.stdout + r.stderr)
+    assert.equal(r.stderr, "launch-agents: com.rdegges.chezmoi is running; not reloaded (run 'chezmoi apply' when it is idle)\n")
+    assert.deepEqual(callsFor(sb, 'com.rdegges.chezmoi').slice(before), ['print'])
+  }))
+
+// A changed plist of one running job must not be hidden by another running job
+// that passes, in either order of the label list.
+test('loader: with an unchanged and a changed job both running, neither is touched, the idle jobs reload, and the run fails for the changed one only', () =>
+  withLoader({}, (sb) => {
+    const pair = ['com.rdegges.chezmoi', 'com.rdegges.update']
+    for (const [changed, same] of [pair, [...pair].reverse()]) {
+      assert.equal(sb.run().status, 0)
+      writeFileSync(join(sb.agents, `${changed}.plist`), `<plist>changed ${changed}</plist>\n`)
+      const before = sb.calls().length
+      const r = sb.run({ XPC_SERVICE_NAME: '0', STUB_RUNNING: pair.join(' ') })
+      assert.equal(r.status, 1, r.stdout + r.stderr)
+      assert.ok(r.stderr.includes(changed) && !r.stderr.includes(same), r.stderr)
+      assert.ok(r.stdout.includes(`${same} is running and its plist did not change`), r.stdout)
+      const calls = sb.calls().slice(before).filter((c) => /^(bootout|bootstrap) /.test(c))
+      assert.ok(!calls.some((c) => pair.some((l) => c.endsWith(`/${l}`) || c.endsWith(`/${l}.plist`))), calls.join('\n'))
+      assert.equal(calls.filter((c) => c.startsWith('bootstrap ')).length, LABELS.length - 2)
+      assert.deepEqual(sb.loaded(), MANAGED)
+    }
+  }))
+
+test('loader: a running job is never excused by an empty copy, a prefix copy, or a plist that is gone', () =>
+  withLoader({}, (sb) => {
+    const label = 'com.rdegges.update'
+    const copy = join(sb.home, '.cron/loaded', `${label}.plist`)
+    const plist = join(sb.agents, `${label}.plist`)
+    for (const spoil of [() => writeFileSync(copy, ''), () => writeFileSync(copy, '<plist'), () => rmSync(plist),
+      () => { rmSync(plist); rmSync(copy) }]) {
+      writeFileSync(plist, '<plist/>\n')
+      assert.equal(sb.run().status, 0)
+      spoil()
+      const before = callsFor(sb, label).length
+      const r = sb.run({ STUB_RUNNING: label })
+      assert.equal(r.status, 1, spoil + r.stdout + r.stderr)
+      assert.deepEqual(callsFor(sb, label).slice(before), ['print'])
+    }
+  }))
+
+test('loader: A->B->A of a running job: pass, fail while its plist differs from the loaded one, pass again', () =>
+  withLoader({}, (sb) => {
+    const label = 'com.rdegges.update'
+    const plist = join(sb.agents, `${label}.plist`)
+    const a = readFileSync(plist, 'utf8')
+    assert.equal(sb.run().status, 0)
+    for (const [text, want] of [[a, 0], ['<plist>b</plist>\n', 1], ['<plist>b</plist>\n', 1], [a, 0]]) {
+      writeFileSync(plist, text)
+      assert.equal(sb.run({ STUB_RUNNING: label }).status, want, text)
+    }
+    assert.deepEqual(callsFor(sb, label).filter((c) => c === 'bootstrap').length, 1)
+  }))
+
+test('loader: a saved copy that matches does not excuse a job whose state cannot be read', () =>
+  withLoader({}, (sb) => {
+    assert.equal(sb.run().status, 0)
+    const before = callsFor(sb, 'com.rdegges.chezmoi').length
+    const r = sb.run({ STUB_PRINT_FAIL: 'com.rdegges.chezmoi' })
+    assert.equal(r.status, 1, r.stdout + r.stderr)
+    assert.match(r.stderr, /com\.rdegges\.chezmoi failed \(exit 1\); not reloaded/)
+    assert.deepEqual(callsFor(sb, 'com.rdegges.chezmoi').slice(before), ['print'])
+  }))
+
+// The seam the loader tests above leave open: the real chezmoi-update.sh
+// calls a chezmoi that runs the real loader, as the hourly job does. The
+// default XPC_SERVICE_NAME is 0, as a program below the job can see it.
+const runUpdater = (sb, env = {}) => {
+  const base = join(sb.home, '..')
+  const cm = join(base, 'chezmoi')
+  writeFileSync(cm, `#!/bin/sh\nexec ${BASH} "${join(base, 'load-launch-agents.sh')}"\n`)
+  chmodSync(cm, 0o755)
+  return spawnSync('sh', [join(SOURCE, 'dot_cron/executable_chezmoi-update.sh')], {
+    encoding: 'utf8',
+    env: { HOME: sb.home, PATH: `${join(base, 'bin')}:${SYS_PATH}`, CALLS: join(base, 'calls'), STATE: join(base, 'state'),
+      CHEZMOI: cm, WAIT_FOR_NETWORK: '/bin/true', XPC_SERVICE_NAME: '0', ...env },
+  })
+}
+const FAILED_MARKER = (sb) => join(sb.home, '.cron/logs/chezmoi.FAILED')
+
+test('seam: the hourly job (XPC_SERVICE_NAME=0, its own label running, plist unchanged) ends ok and clears the marker', () =>
+  withLoader({}, (sb) => {
+    assert.equal(sb.run().status, 0)
+    writeFileSync(FAILED_MARKER(sb), 'old failure\n')
+    const r = runUpdater(sb, { STUB_RUNNING: 'com.rdegges.chezmoi' })
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.match(r.stdout, /^chezmoi-update: ok$/m)
+    assert.equal(existsSync(FAILED_MARKER(sb)), false)
+    assert.deepEqual(sb.loaded(), MANAGED)
+  }))
+
+test('seam: the hourly job with a changed own plist fails and writes the marker', () =>
+  withLoader({}, (sb) => {
+    assert.equal(sb.run().status, 0)
+    writeFileSync(join(sb.agents, 'com.rdegges.chezmoi.plist'), '<plist>changed</plist>\n')
+    const r = runUpdater(sb, { STUB_RUNNING: 'com.rdegges.chezmoi' })
+    assert.equal(r.status, 1, r.stdout + r.stderr)
+    assert.ok(existsSync(FAILED_MARKER(sb)))
+    assert.deepEqual(sb.loaded(), MANAGED)
+  }))
+
+// chezmoi-update.sh is also run by hand. Then the job is not its parent, and it
+// may not be loaded at all. An unloaded hourly job must not be reported as ok:
+// either load it or fail.
+test('seam: chezmoi-update.sh run by hand while the chezmoi job is not loaded does not report ok and leave it unloaded', () =>
+  withLoader({}, (sb) => {
+    assert.equal(sb.run().status, 0)
+    rmSync(join(sb.home, '..', 'state', 'loaded', 'com.rdegges.chezmoi'))
+    const r = runUpdater(sb, { XPC_SERVICE_NAME: 'application.com.apple.Terminal.1234' })
+    assert.ok(r.status !== 0 || sb.loaded().includes('com.rdegges.chezmoi'),
+      'exit 0, but the hourly job is not loaded and nothing will load it: ' + r.stdout + r.stderr)
+  }))
+
+test('seam: chezmoi-update.sh run by hand while the chezmoi job is idle reloads a changed chezmoi plist', () =>
+  withLoader({}, (sb) => {
+    assert.equal(sb.run().status, 0)
+    writeFileSync(join(sb.agents, 'com.rdegges.chezmoi.plist'), '<plist>changed</plist>\n')
+    const before = callsFor(sb, 'com.rdegges.chezmoi').length
+    const r = runUpdater(sb, { XPC_SERVICE_NAME: 'application.com.apple.Terminal.1234' })
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.deepEqual(callsFor(sb, 'com.rdegges.chezmoi').slice(before), ['print', 'bootout', 'print', 'bootstrap'])
+    assert.deepEqual(sb.loaded(), MANAGED)
+  }))
+
 test('loader: the copy of a loaded plist is written only after a bootstrap that worked', () =>
   withLoader({}, (sb) => {
     const r = sb.run({ STUB_BOOTSTRAP_FAIL: 'com.rdegges.chezmoi' })
@@ -1326,6 +1478,52 @@ for (const [name, extra] of HOMELAB_CASES) {
     }
   })
 }
+
+// The hourly job as chezmoi really runs it: chezmoi records the loader as done
+// only when it passed, so the running rule decides whether the next apply retries.
+test('apply: the hourly job (its own label running, XPC_SERVICE_NAME=0) passes for another agent, and for its own plist fails every hour until it is idle', () => {
+  const sb = applySandbox()
+  try {
+    const hourly = { XPC_SERVICE_NAME: '0', STUB_RUNNING: 'com.rdegges.chezmoi' }
+    const own = () => sb.calls().filter((c) => /^(bootout|bootstrap) .*com\.rdegges\.chezmoi(\.plist)?$/.test(c))
+    const change = (job) => {
+      const f = join(sb.src, AGENTS_DIR, `com.rdegges.${job}.plist.tmpl`)
+      const t = readFileSync(f, 'utf8')
+      writeFileSync(f, t.replace('{ date;', '{ date; true;'))
+      assert.notEqual(readFileSync(f, 'utf8'), t)
+    }
+    assert.equal(sb.apply().status, 0)
+
+    sb.resetCalls()
+    change('update')
+    let r = sb.apply(hourly)
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.ok(sb.calls().some((c) => /^bootstrap .*com\.rdegges\.update\.plist$/.test(c)), sb.calls().join('\n'))
+    assert.deepEqual(own(), [])
+
+    // The pass was recorded: the next hourly run does not run the loader.
+    sb.resetCalls()
+    assert.equal(sb.apply(hourly).status, 0)
+    assert.deepEqual(sb.calls(), [])
+
+    change('chezmoi')
+    for (let i = 0; i < 2; i++) {
+      sb.resetCalls()
+      r = sb.apply(hourly)
+      assert.notEqual(r.status, 0, `hour ${i}: ${r.stdout}${r.stderr}`)
+      assert.deepEqual(own(), [])
+    }
+    sb.resetCalls()
+    r = sb.apply()
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.equal(own().length, 2, sb.calls().join('\n'))
+    sb.resetCalls()
+    assert.equal(sb.apply(hourly).status, 0)
+    assert.deepEqual(sb.calls(), [])
+  } finally {
+    sb.cleanup()
+  }
+})
 
 test('apply: only the agent role loads the Herdr login job', t => {
   for (const role of ['legacy', 'services', 'agent']) {

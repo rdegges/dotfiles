@@ -259,10 +259,14 @@ The Remote Control job never writes a marker when it skips; see [Remote Control 
 The hourly chezmoi job cannot load its own agent again. After each load, the
 load script keeps a copy of the plist in `~/.cron/loaded/`. If an hourly apply
 changes other agents, the load script loads them and the run passes, because
-the chezmoi plist equals its copy. Only a change to
-`com.rdegges.chezmoi.plist` itself fails the run: `chezmoi.FAILED` shows, and
-`chezmoi.log` tells you to run `chezmoi apply` by hand. A Mac that has no copy
-yet (the first run after this change) also needs that one `chezmoi apply`.
+the chezmoi plist equals its copy. The same rule applies to every scheduled job
+that is running: if its plist equals its copy, the load script leaves it alone
+and the run passes. If the plist of a running job changed or has no copy, or if
+the load script cannot read the state of a job, the run fails:
+`chezmoi.FAILED` shows. For a running job, `chezmoi.log` tells you to run
+`chezmoi apply` by hand. A run of `chezmoi-update.sh` by hand follows the same
+rules. When chezmoi runs the load script, the script loads a job that is not
+loaded and reloads one that is idle.
 
 ### Daily update
 
@@ -295,7 +299,8 @@ On the homelab server Mac (`homelab = true`, see
 In the normal case, this schedule keeps the job away from the hourly chezmoi
 apply at :15. A worst-case run lasts about 4.5 minutes, so a run that starts at
 :12 can still be running at :15. In that case the load script leaves the job
-alone and sets `chezmoi.FAILED`, and the next apply tries again.
+alone. If the plist of the job changed or has no copy, it also sets
+`chezmoi.FAILED`, and the next apply tries again.
 
 Tailscale updates stay with the App Store (or the updater of the Standalone
 build). The watchdog does not update the app. It makes sure that the client is

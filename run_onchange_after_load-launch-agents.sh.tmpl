@@ -35,9 +35,12 @@
 # Homelab-only agents are not managed here unless `homelab` is true, so turning
 # the flag off boots them out (their plist files stay; see the README).
 # Personal-only agents are not managed here when `work` is true, in the same way.
-# A managed job that is running, or whose state cannot be read, is left alone
-# and the run fails, so the next apply reloads it.
+# A running job whose plist did not change is left alone and the run passes. A
+# running job whose plist changed or has no saved copy, or a job whose state
+# cannot be read, is left alone and the run fails.
 # The job that runs this apply (the hourly chezmoi job) cannot reload itself.
+# launchd sets XPC_SERVICE_NAME to its label, but programs started from the
+# job's shell can see 0, so the running check covers that case.
 # After each bootstrap the loader keeps a copy of the plist in ~/.cron/loaded.
 # When the job's own plist equals that copy, launchd already has it and the run
 # does not fail. Only a change to that one plist needs a `chezmoi apply` by hand.
@@ -152,8 +155,12 @@ for label in "${labels[@]}"; do
     # between this check and the bootout is still killed; that window is accepted.
     info=$(run launchctl print "$domain/$label" 2>&1); prc=$?
     if [ "$prc" -eq 0 ] && grep -q 'state = running' <<<"$info"; then
-        echo "launch-agents: $label is running; not reloaded (the next apply retries)" >&2
-        rc=1
+        if unchanged "$label"; then
+            echo "launch-agents: $label is running and its plist did not change; left alone"
+        else
+            echo "launch-agents: $label is running; not reloaded (run 'chezmoi apply' when it is idle)" >&2
+            rc=1
+        fi
         continue
     elif [ "$prc" -ne 0 ] && [ "$prc" -ne 113 ]; then
         echo "launch-agents: ERROR: launchctl print $domain/$label failed (exit $prc); not reloaded" >&2
