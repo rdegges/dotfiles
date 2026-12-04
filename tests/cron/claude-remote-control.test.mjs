@@ -71,7 +71,9 @@
 //   changed in 20 minutes, defers with exit 1 and a marker when one did, when
 //   find fails, or when the folder name cannot be derived, skips a disabled
 //   service with exit 0, fails with a marker when a bootout leaves it
-//   loaded for 10s, and never restarts from inside the service; under a
+//   loaded for 10s, and never restarts from inside the service (its stub
+//   pid is a parent of the script) or when that cannot be checked (print or
+//   ps fails); XPC_SERVICE_NAME no longer counts; under a
 //   real `chezmoi apply`, a deferred restart runs again on the next apply.
 // What a pass does not prove: that the real server registers with claude.ai
 // under that name, the real trust prompt or ~/.claude.json format beyond
@@ -1375,7 +1377,9 @@ const LAUNCHCTL =
   'case "$1" in\n' +
   'print)\n' +
   '  if [ "$2" = "$dom" ]; then echo "$dom = {"; for f in "$STATE"/loaded/*; do [ -e "$f" ] && printf "\\t\\t0\\t-\\t%s\\n" "${f##*/}"; done; echo "}"; exit 0; fi\n' +
-  '  l=${2#"$dom"/}; [ "$l" != "$2" ] || exit 64; [ -e "$STATE/loaded/$l" ] || exit 113; exit 0 ;;\n' +
+  '  l=${2#"$dom"/}; [ "$l" != "$2" ] || exit 64; [ -e "$STATE/loaded/$l" ] || exit 113\n' +
+  '  [ -n "${STUB_PRINT_FAIL:-}" ] && { echo "Bad request." >&2; exit 1; }\n' +
+  '  printf "\\tstate = running\\n"; [ -z "${STUB_PID:-}" ] || printf "\\tpid = %s\\n" "$STUB_PID"; exit 0 ;;\n' +
   'print-disabled)\n' +
   '  [ "$2" = "$dom" ] || exit 64\n' +
   '  [ -n "${STUB_PRINT_DISABLED_FAIL:-}" ] && { echo "Bad request." >&2; exit 1; }\n' +
@@ -1463,7 +1467,7 @@ testShells('restart: no ~/Code transcript folder: bootout, then bootstrap, exit 
     writeFileSync(sb.marker, 'old\n')
     const r = sb.run({}, bash)
     assert.equal(r.status, 0, r.stdout + r.stderr)
-    assert.deepEqual(sb.launchctl(), ['print-disabled', 'bootout', 'print', 'bootstrap'])
+    assert.deepEqual(sb.launchctl(), ['print', 'print-disabled', 'bootout', 'print', 'bootstrap'])
     assert.ok(sb.loaded())
     assert.equal(existsSync(sb.marker), false)
     assert.match(r.stdout, /restarted com\.rdegges\.claude-remote-control/)
@@ -1484,7 +1488,7 @@ test('restart: a ~/Code transcript changed 5 minutes ago (HOME with a space and 
     const r = sb.run()
     assert.equal(r.status, 1, r.stdout + r.stderr)
     assert.equal(r.stderr, DEFER_BUSY)
-    assert.deepEqual(sb.launchctl(), ['print-disabled'])
+    assert.deepEqual(sb.launchctl(), ['print', 'print-disabled'])
     assert.ok(sb.loaded())
     assert.match(readFileSync(sb.marker, 'utf8'), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} claude-remote-control: restart deferred, a session in ~\/Code is active/)
   }))
@@ -1518,7 +1522,7 @@ test('restart: a disabled service is not restarted, exit 0 (an enabled look-alik
   withRestart({}, (sb) => {
     let r = sb.run({ STUB_DISABLED: LABEL })
     assert.equal(r.status, 0, r.stdout + r.stderr)
-    assert.deepEqual(sb.launchctl(), ['print-disabled'])
+    assert.deepEqual(sb.launchctl(), ['print', 'print-disabled'])
     assert.match(r.stdout, /is disabled; not restarted/)
     r = sb.run({ STUB_ENABLED: LABEL, STUB_DISABLED: `${LABEL}-old` })
     assert.equal(r.status, 0, r.stdout + r.stderr)
@@ -1529,15 +1533,61 @@ test('restart: print-disabled fails: exit 1, no bootout', () =>
   withRestart({}, (sb) => {
     const r = sb.run({ STUB_PRINT_DISABLED_FAIL: '1' })
     assert.equal(r.status, 1, r.stdout + r.stderr)
-    assert.deepEqual(sb.launchctl(), ['print-disabled'])
+    assert.deepEqual(sb.launchctl(), ['print', 'print-disabled'])
   }))
 
-test('restart: from inside the server (XPC_SERVICE_NAME is the service): no launchctl call, exit 1', () =>
+// "Inside the server" means the server's process is a parent of this script.
+// The node test runner is a real parent, so its pid stands in for the server's.
+test('restart: from inside the server (its pid is a parent): only print, exit 1, a marker', () =>
   withRestart({}, (sb) => {
-    const r = sb.run({ XPC_SERVICE_NAME: LABEL })
+    const r = sb.run({ STUB_PID: String(process.pid) })
     assert.equal(r.status, 1, r.stdout + r.stderr)
-    assert.deepEqual(sb.calls(), [])
+    assert.deepEqual(sb.launchctl(), ['print'])
+    assert.ok(sb.loaded())
     assert.match(r.stderr, /restart deferred, this apply runs inside the server/)
+    assert.match(readFileSync(sb.marker, 'utf8'), /restart deferred, this apply runs inside the server/)
+  }))
+
+// A sibling process, never pid 1: in Docker, pid 1 is a parent of everything.
+test('restart: the server runs under another process: restarted, even with XPC_SERVICE_NAME set to its label', () =>
+  withRestart({}, (sb) => {
+    const other = spawn('sleep', ['30'])
+    try {
+      const r = sb.run({ STUB_PID: String(other.pid), XPC_SERVICE_NAME: LABEL })
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+      assert.deepEqual(sb.launchctl(), ['print', 'print-disabled', 'bootout', 'print', 'bootstrap'])
+    } finally {
+      other.kill()
+    }
+  }))
+
+test('restart: ps fails during the walk: deferred, no bootout', () =>
+  withRestart({}, (sb) => {
+    const other = spawn('sleep', ['30'])
+    try {
+      writeFileSync(join(sb.home, '..', 'bin', 'ps'), '#!/bin/sh\necho "ps: failed" >&2\nexit 1\n', { mode: 0o755 })
+      const r = sb.run({ STUB_PID: String(other.pid) })
+      assert.equal(r.status, 1, r.stdout + r.stderr)
+      assert.deepEqual(sb.launchctl(), ['print'])
+      assert.match(r.stderr, /restart deferred, cannot tell whether this apply runs inside the server/)
+    } finally {
+      other.kill()
+    }
+  }))
+
+test('restart: launchctl print fails (not "not found"): deferred, no bootout', () =>
+  withRestart({}, (sb) => {
+    const r = sb.run({ STUB_PRINT_FAIL: '1' })
+    assert.equal(r.status, 1, r.stdout + r.stderr)
+    assert.deepEqual(sb.launchctl(), ['print'])
+    assert.match(r.stderr, /restart deferred, cannot tell whether this apply runs inside the server/)
+  }))
+
+test('restart: loaded with no pid line (not running): restarted', () =>
+  withRestart({}, (sb) => {
+    const r = sb.run()
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.ok(sb.launchctl().includes('bootstrap'))
   }))
 
 test('restart: not loaded (and not disabled): bootstrapped', () =>
@@ -1641,14 +1691,14 @@ test('restart: under a real `chezmoi apply`, it runs after the loader; a deferre
     assert.notEqual(r.status, 0, 'a deferred restart must fail the apply')
     assert.match(r.stderr, /restart deferred, a session in ~\/Code is active/)
     assert.ok(existsSync(join(state, 'loaded', LABEL)))
-    assert.deepEqual(c.filter(svc).map((x) => x.split(' ')[0]), ['print', 'bootstrap'])
+    assert.deepEqual(c.filter(svc).map((x) => x.split(' ')[0]), ['print', 'bootstrap', 'print'])
     assert.ok(existsSync(join(home, '.cron', 'claude-remote-control.sh')), 'the wrapper was not written')
 
     // 2. Idle: the failed script runs again and restarts it; the loader leaves it alone.
     transcript(codeProject, 30)
     ;({ r, calls: c } = apply())
     assert.equal(r.status, 0, r.stdout + r.stderr)
-    assert.deepEqual(c.filter(svc).map((x) => x.split(' ')[0]), ['bootout', 'print', 'bootstrap'])
+    assert.deepEqual(c.filter(svc).map((x) => x.split(' ')[0]), ['print', 'bootout', 'print', 'bootstrap'])
     assert.equal(existsSync(join(home, '.cron', 'logs', 'claude-remote-control-restart.FAILED')), false)
 
     // 3. Nothing changed: nothing runs.
@@ -1660,7 +1710,7 @@ test('restart: under a real `chezmoi apply`, it runs after the loader; a deferre
     appendFileSync(join(src, WRAPPER), '\n')
     ;({ r, calls: c } = apply())
     assert.equal(r.status, 0, r.stdout + r.stderr)
-    assert.deepEqual(c.filter(svc).map((x) => x.split(' ')[0]), ['bootout', 'print', 'bootstrap'])
+    assert.deepEqual(c.filter(svc).map((x) => x.split(' ')[0]), ['print', 'bootout', 'print', 'bootstrap'])
   } finally {
     rmSync(base, { recursive: true, force: true })
   }
