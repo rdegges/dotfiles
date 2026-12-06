@@ -173,9 +173,15 @@ Do these without being asked whenever the session touches Snyk work.
   GTM board after Tim Smith's departure, at Randall Degges's request. Account
   segmentation clusters were handed to Business Operations at the August 2026
   offsite. Track any remaining decisions there."
-- **Assignees.** Randall's account lacks "Assign Issues" in `AI`, `AITE`, and
-  `AAIGTM`. Name the intended owner in the comment and ask them to
-  self-assign, or ask a Jira admin for the permission.
+- **Assignees.** Assign every ticket Randall is doing to Randall when you
+  create it: pass his account ID `60f4c35933876e0068b65c0c` as `assignee`
+  (connector) or `fields.assignee.accountId` (REST). Verified 2026-12-06:
+  creating AI-5064 with that assignee worked on `AI`. When you pick up an
+  existing unassigned ticket for him, assign it to him too. Never reassign a
+  ticket that has another assignee; name the owner in a comment instead. The
+  older note that his account lacked "Assign Issues" is stale for create-time
+  self-assignment; if an assign call on `AITE` or `AAIGTM` is refused, say so
+  and fall back to naming the owner in a comment.
 
 ## 6. Mechanics
 
