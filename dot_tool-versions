@@ -1,6 +1,6 @@
 python 3.15.2t
 nodejs 26.14.0
-golang 1.27.4
+golang 1.27.5
 pipx 1.19.3
 uv 0.13.13
 bun 1.4.5
