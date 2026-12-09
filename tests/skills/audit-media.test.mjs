@@ -1097,10 +1097,48 @@ test('every "Ruled by" cell of the delete list names a heading or a bold rule ti
   const dangling = []
   for (const row of body.split('\n').filter((l) => l.startsWith('| `'))) {
     const cells = row.split('|').slice(1, -1).map((c) => c.trim())
-    const ref = cells[at]
-    if (!anchors.some((a) => ref.includes(a))) dangling.push(`${cells[0]} -> "${ref}"`)
+    // Tester (gate round 2): each ";"-separated reference must resolve. Before,
+    // one resolving name passed the whole cell, so in a cell like
+    // `"The only copy" (e); "Library fixes": X` a dangling X went unseen.
+    for (const ref of cells[at].split(';').map((r) => r.trim())) {
+      if (!anchors.some((a) => ref.includes(a))) dangling.push(`${cells[0]} -> "${ref}"`)
+    }
   }
   assert.deepEqual(dangling, [], 'these "Ruled by" references resolve to no heading or rule in the skill')
+})
+
+// The "Ruled by" column is how an agent finds the conditions of a delete. A
+// reference that resolves to a real rule that never uses the tag sends the
+// agent to text that does not rule that delete. Each reference shape:
+//   "The only copy" (x)  -> case (x) exists and names the tag
+//   "Section": Title     -> the bold rule Title is inside Section and names the tag
+//   "Section"            -> the section names the tag
+test('every "Ruled by" reference of the delete list points at a rule that uses that tag', () => {
+  const body = subsection(act(), 'The deletes this skill can do')
+  const s5 = section('Step 5')
+  const area = (name) => (name === 'The only copy' ? hardLimit('The only copy.') : subsection(s5, name))
+  const bad = []
+  for (const row of body.split('\n').filter((l) => l.startsWith('| `'))) {
+    const cells = row.split('|').slice(1, -1).map((c) => c.trim())
+    const tag = cells[0]
+    for (const ref of cells[2].split(';').map((r) => r.trim())) {
+      const m = ref.match(/^"([^"]+)"(?: \(([a-z])\)|: (.+))?$/)
+      if (!m) { bad.push(`${tag}: unparsed reference "${ref}"`); continue }
+      const [, name, letter, title] = m
+      let text
+      try { text = area(name) } catch { bad.push(`${tag}: "${name}" is no Step 5 subsection or "The only copy"`); continue }
+      if (letter) {
+        const c = flat(text).match(new RegExp(`\\(${letter}\\) ([^(]*)`))
+        if (!c) bad.push(`${tag}: "${name}" has no case (${letter})`)
+        else if (!c[1].includes(tag)) bad.push(`${tag}: case (${letter}) of "${name}" does not name ${tag}`)
+      } else if (title) {
+        const b = text.split(/^- /m).find((x) => x.startsWith(`**${title}.`) || x.startsWith(`**${title}:`))
+        if (!b) bad.push(`${tag}: no bold rule "${title}" in "${name}"`)
+        else if (!b.includes(tag)) bad.push(`${tag}: "${name}": ${title} does not name ${tag}`)
+      } else if (!text.includes(tag)) bad.push(`${tag}: "${name}" does not name ${tag}`)
+    }
+  }
+  assert.deepEqual(bad, [], 'these "Ruled by" references do not lead to a rule that uses the tag')
 })
 
 test('every tag on the closed delete list is used by a rule outside the list itself (no dead tags)', () => {
@@ -3766,3 +3804,104 @@ test('regressed upgrade: with no readable old file in the recycle bin, the impor
   assert.ok(row, 'no Regressed upgrade row in "Queue and downloads"')
   assert.match(row, /If the history shows an Upgrade delete but the old file is not in the recycle bin, no recycle bin is set, or the old file cannot be read, report the import as "cannot evaluate" under "Left as is", with the history record\. No fix runs\./)
 })
+
+// --- Tester additions, gate round 2: the reworked upgrade rules ----------------
+//
+// A pass proves only what the text states. It does not prove any Sonarr or
+// Radarr behavior (recycle-bin naming, `/history/failed` side effects).
+
+// Defect proof. "Better copy" lists "The resume-point rule passes" as one of the
+// checks of the upgrade definition, and "Not wanted" removes and blocks a
+// download that is "proven to fail the upgrade definition". A resume point, a
+// playing session, or the Infuse-over-SMB stop is the state of the viewer, not
+// of the release. As written, a user who is mid-episode gets a correct upgrade
+// blocklisted for good. Invariant: a viewer-state check never blocklists a
+// release. The maker can fix it either way: take the check out of the
+// definition (hold the import instead), or say in the rule that a failure of it
+// holds the item and never blocklists.
+test('better copy: a resume point or a playing session never blocklists the release', () => {
+  const raw = rawBullet(queueFixes(), 'Better copy of a movie or episode.')
+  const def = raw.split(/It is an upgrade when all of these are true:/)[1]?.split(/\n\s*\n/)[0] ?? ''
+  assert.ok(def.trim(), 'no upgrade definition list in "Better copy of a movie or episode"')
+  const viewerCheckInDefinition = /resume[- ]point|session plays|Infuse/i.test(def)
+  // A chunk is one list item or one paragraph, so the exemption may sit in the
+  // sentence after the check that it exempts.
+  const chunks = [...raw.split(/\n(?=\s*- )|\n\s*\n/), queueFix('Not wanted.')].map(flat)
+  const exempt = chunks.some((s) => /resume[- ]point|session plays/i.test(s) &&
+    /\bheld\b|stays held|Needs your decision|never blocklist|not blocklist|no blocklist|`blocklist=false`|later in the run/i.test(s))
+  assert.ok(!viewerCheckInDefinition || exempt,
+    'the resume-point check is part of the upgrade definition, and a proven fail of that definition is removed and blocked ' +
+    '("Not wanted"), so a resume point blocklists a good release; no sentence holds the item instead')
+})
+
+// Invariant: a rollback can only write back what the undo data recorded. The
+// custom-format rollback writes back "the old condition", but the undo row and
+// "Policy and taste" record "its old term list". A Sonarr or Radarr release-group
+// condition holds one regex, not a term list, so an agent that follows the undo
+// row records the wrong thing. The test takes the noun from the rollback
+// sentence, so either text can change to match the other.
+test('regressed upgrade: what the custom-format rollback writes back is what the undo data records', () => {
+  const rollback = regressed().match(/write back the old ([a-z -]+?) from the undo data/)
+  assert.ok(rollback, 'the custom-format rollback no longer writes back from the undo data')
+  const noun = rollback[1]
+  const row = subsection(section('Step 5'), 'Undo data').split('\n').find((l) => l.startsWith('| Block-action append |'))
+  assert.ok(row, 'no "Block-action append" row in "Undo data"')
+  assert.ok(row.includes(`old ${noun}`), `the rollback writes back "the old ${noun}", but the undo row records: ${row}`)
+  assert.ok(flat(hardLimit('Policy and taste.')).includes(`old ${noun}`), `"Policy and taste" does not record "the old ${noun}" as undo data`)
+})
+
+// Every quoted name in the "Regressed upgrade" fix and its Step 4 row must lead
+// somewhere: a heading, a bold rule title, or one of the literal values the
+// skill quotes on purpose. A renamed rule otherwise leaves a dead pointer.
+test('regressed upgrade: each quoted name in the fix and its Step 4 row resolves to a heading or a bold rule title', () => {
+  const anchors = new Set([
+    ...[...skill.matchAll(/^#{2,3} (.+)$/gm)].map((m) => m[1].trim()),
+    ...[...skill.matchAll(/^\s*- \*\*([^*]+)\*\*/gm)].map((m) => m[1].trim().replace(/[.:]$/, '')),
+  ])
+  const literals = new Set(['no group', 'cannot evaluate'])
+  const row = subsection(section('Step 4'), 'Queue and downloads').split('\n').find((l) => l.startsWith('| Regressed upgrade |'))
+  assert.ok(row, 'no Regressed upgrade row in "Queue and downloads"')
+  const refs = [...`${regressed()} ${row}`.matchAll(/"([^"]+)"/g)].map((m) => m[1])
+  assert.ok(refs.length >= 5, `only ${refs.length} quoted names found`)
+  const dangling = [...new Set(refs)].filter((r) => !anchors.has(r) && !literals.has(r))
+  assert.deepEqual(dangling, [], 'these quoted names resolve to no heading, bold rule, or known literal')
+})
+
+// Regression pin for ruling 7 plus f3dd7b4: the cutoff gate applies only to a
+// higher quality. A same-quality copy that adds a required track still counts
+// at or above the cutoff, and the cutoff never lets a lower quality in.
+test('better copy: the cutoff gates only a higher quality; a same-quality copy that adds a track is not cut off', () => {
+  const b = betterCopy()
+  const clause = b.match(/Its quality is higher and the current file is below the cutoff of the quality profile, or (.*?)\./)
+  assert.ok(clause, 'the higher-quality clause no longer names the cutoff')
+  assert.match(clause[1], /^its quality is the same and it adds a required track/)
+  assert.doesNotMatch(clause[1], /cutoff/, 'the cutoff now gates the same-quality branch too')
+  assert.match(b, /Its quality is the same as or higher than the quality of the current file, in the order of the quality profile of the item/)
+})
+
+// PROPOSED CONTRACT. Step 2 deletes the new file into the recycle bin, then
+// step 3 moves the old file back out of it. When the naming format leaves the
+// quality out of the file name, the new and the old file have the same name in
+// the same recycle-bin folder, so the delete can overwrite or block on the only
+// good copy. Whether Sonarr renames, overwrites, or fails there is unverified.
+// A possible contract: before step 2, the fix moves the old file out of the
+// recycle bin (or checks the names differ), and after step 2 it confirms that
+// the old file in the recycle bin still has the size and ffprobe of the undo data.
+test.todo('PROPOSED CONTRACT: the regressed-upgrade restore cannot lose the old file to a same-name delete into the recycle bin')
+
+// PROPOSED CONTRACT. Step 5 marks the release failed through `/history/failed`.
+// The queue removals of the skill all pass `skipRedownload=true` and the audit
+// runs its own single search. Whether `/history/failed` starts an automatic
+// re-search (the "Redownload failed" setting) is unverified; if it does, that is
+// a second search the skill does not control, and a new grab can replace the
+// restored file again. A possible contract: the step names how the re-search is
+// suppressed, or states that it is expected and counted.
+test.todo('PROPOSED CONTRACT: marking a regressed release failed does not start a search the skill does not control')
+
+// PROPOSED CONTRACT. "Import blocked, identity not proven" says a file that maps
+// to an episode that already has a file "counts as not proven" and is removed
+// and blocked. "Better copy of a movie or episode" says that, for an episode
+// with a file, a failed identity path goes under "Needs your decision". For a
+// download whose parse fails and that maps to an episode with a file, the two
+// rules give different outcomes (blocklist vs. ask). The owner picks which wins.
+test.todo('PROPOSED CONTRACT: "identity not proven" and "Better copy" give one outcome for a download that maps to an episode with a file')
