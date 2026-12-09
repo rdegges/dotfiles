@@ -3430,16 +3430,18 @@ test('better copy: each quoted rule name in the bullet resolves to a heading or 
   }
 })
 
-// Defect proof. Step 3 says it collects what Step 5 uses, and the better-copy
-// rule decides on `upgradeAllowed`, the `allowed` qualities of the movie's
-// quality profile, and the quality in the movie file record. Step 3 reads none
-// of them, so an agent that follows the text either improvises reads or never
-// gets past "cannot evaluate".
-test('Step 3 reads the quality-profile and movie-file inputs that "Better copy of a movie" decides on', () => {
-  const s3 = section('Step 3')
+// Regression pin (was a defect proof before 216fe9f). Step 3 says it collects
+// what Step 5 uses, and the better-copy rule decides on `upgradeAllowed`, the
+// `allowed` qualities of the item's quality profile, and the quality in the movie
+// file or episode file record. Without these reads an agent improvises them or
+// never gets past "cannot evaluate".
+// Tester: renamed (the rule covers episodes now) and the episode file and the
+// `allowed` list added, which the old version did not check.
+test('Step 3 reads the quality-profile and file-record inputs that "Better copy of a movie or episode" decides on', () => {
+  const s3 = flat(section('Step 3'))
   assert.ok(s3.includes('`upgradeAllowed`'), 'Step 3 does not read `upgradeAllowed` of the quality profile')
-  assert.match(s3, /quality profile/i, 'Step 3 does not read the quality profile of the movie')
-  assert.match(s3, /movie file[^.\n]*quality|quality[^.\n]*movie file/i, 'Step 3 does not read the quality of the current movie file')
+  assert.ok(s3.includes('`allowed` qualities in profile order'), 'Step 3 does not read the `allowed` qualities in profile order')
+  assert.match(s3, /its movie file or episode file record \(quality\)/, 'Step 3 does not read the quality of the current movie or episode file')
 })
 
 test('with Infuse over SMB, an upgrade goes under "Needs your decision" like a rename, move, or remux', () => {
@@ -3632,4 +3634,95 @@ test('resume points: a standing answer lifts the Infuse stop only for the classe
   assert.match(a, /If a standing answer names upgrades, it removes this stop and the resume-point stop for upgrades only\. A current session that plays the file still stops the upgrade/)
   // The old wording let one answer about lost progress lift renames, moves, and remuxes too.
   assert.doesNotMatch(a, /A standing answer that accepts the loss of Infuse progress removes this stop/)
+})
+
+// --- Tester additions: cross-references and consistency of the upgrade rules --
+//
+// A pass proves only that the text is self-consistent: counts, step numbers, and
+// the reasons of Step 4 line up with the rules of Step 5. It does not prove any
+// Sonarr or Radarr behavior.
+
+// The intro of "Hard limits" names how many delete cases "The only copy" has.
+// When a case is added (as (c) was here), a stale count tells the agent that a
+// listed case is not an exception.
+test('Hard limits: the count of delete cases in the intro matches the lettered cases of "The only copy"', () => {
+  const words = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6 }
+  const m = flat(hardLimits()).match(/the (\w+) delete cases in "The only copy"/)
+  assert.ok(m, 'the intro of "Hard limits" does not count the delete cases of "The only copy"')
+  const cases = [...hardLimit('The only copy.').matchAll(/\(([a-z])\) `[a-z-]+`:/g)].map((x) => x[1])
+  assert.deepEqual(cases, 'abcdef'.slice(0, cases.length).split(''), `cases are not lettered a, b, c...: ${cases.join(',')}`)
+  assert.equal(words[m[1]], cases.length, `the intro says "${m[1]}", but "The only copy" has ${cases.length} cases`)
+})
+
+// "the blocklist of step 5" is a numeric cross-reference inside the bullet. A
+// new step or a reorder would point it at the wrong action with no other test
+// noticing.
+test('regressed upgrade: the steps are numbered 1..6, and each "step N" reference points at the mark-failed step', () => {
+  const raw = rawBullet(queueFixes(), 'Regressed upgrade.')
+  const steps = [...raw.matchAll(/^ +(\d+)\. (.*)$/gm)]
+  assert.deepEqual(steps.map((s) => Number(s[1])), [1, 2, 3, 4, 5, 6], 'the fix steps are not numbered 1..6')
+  const refs = [...flat(raw).matchAll(/\bstep (\d+)\b/g)].map((r) => Number(r[1]))
+  assert.ok(refs.length >= 2, `only ${refs.length} "step N" references found; the scan is not seeing the block actions`)
+  for (const n of refs) {
+    assert.ok(steps[n - 1], `"step ${n}" names no step of the fix`)
+    assert.match(steps[n - 1][2], /^Mark the release that caused the regression as failed/, `"step ${n}" is not the mark-failed step`)
+  }
+})
+
+// Invariant: every check that Step 4 can fail a regressed upgrade on has exactly
+// one block action in Step 5. A check with no action leaves the agent with no
+// rule; an action with no check is dead text.
+test('regressed upgrade: each check of the Step 4 row has one block action in Step 5, and each action has a check', () => {
+  const row = subsection(section('Step 4'), 'Queue and downloads').split('\n').find((l) => l.startsWith('| Regressed upgrade |'))
+  assert.ok(row, 'no Regressed upgrade row in "Queue and downloads"')
+  const labels = [...rawBullet(queueFixes(), 'Regressed upgrade.').matchAll(/^ +- \*\*([^*]+):\*\*/gm)].map((m) => m[1].toLowerCase())
+  assert.equal(labels.length, 3, `block-action labels: ${labels.join(' | ')}`)
+  const checks = ['not the title', 'lost audio in the original language', 'lost english subtitles', 'lost english audio']
+  for (const c of checks) {
+    assert.ok(row.toLowerCase().includes(c), `the Step 4 row does not name the check "${c}"`)
+    assert.equal(labels.filter((l) => l.includes(c)).length, 1, `the check "${c}" maps to ${labels.filter((l) => l.includes(c)).length} block actions`)
+  }
+  for (const l of labels) assert.ok(checks.some((c) => l.includes(c)), `the block action "${l}" has no check in Step 4`)
+})
+
+// Markdown nests a list item by its indent. Under "6. " the children sit at 3
+// spaces, under "22. " at 4. A child at a width between the two renders by luck,
+// and the next edit that trusts it nests a bullet under the wrong parent.
+// Defect proof: f45668b re-indented one child of item 6 from 3 to 4 spaces.
+test('Step 3: each nested bullet is indented to the content of its numbered item', () => {
+  const bad = []
+  let width = null
+  for (const line of section('Step 3').split('\n')) {
+    const num = line.match(/^(\d+\. )/)
+    if (num) { width = num[1].length; continue }
+    const sub = line.match(/^( +)- /)
+    if (!sub || width === null) continue
+    const n = sub[1].length
+    if (n !== width && n < width + 2) bad.push(`${n} spaces, want ${width}: ${line.trim().slice(0, 70)}`)
+  }
+  assert.deepEqual(bad, [], 'these Step 3 bullets do not line up with their numbered item')
+})
+
+// PROPOSED CONTRACT. "The target state" says English audio "never replaces a
+// file that has the required audio and subtitles". "Regressed upgrade" restores
+// the old file when the new file lost English audio, even when the new file has
+// every required track: that is English audio replacing such a file. One of the
+// two texts must yield; which one is the user's call.
+test('PROPOSED CONTRACT: the target state and "Regressed upgrade" agree on whether lost English audio alone undoes an import', { todo: true }, () => {
+  const neverReplaces = /It never replaces a file that has the required audio and subtitles/.test(flat(section('The target state')))
+  const undoesOnEnglishAudio = /lost English audio/.test(queueFix('Regressed upgrade.'))
+  assert.ok(!(neverReplaces && undoesOnEnglishAudio),
+    'the target state forbids English audio to replace a file with the required tracks, but "Regressed upgrade" restores for lost English audio')
+})
+
+// PROPOSED CONTRACT. "The only copy" says "Delete a library video only in one of
+// these cases", and lists (a) to (c). The `regressed-upgrade` delete (new file of
+// a regressed import) and the `failed-replacement` delete (pre-existing) delete a
+// library video with no question, and are neither a case nor an exception there.
+test('PROPOSED CONTRACT: every no-question delete of a library video is a case of "The only copy", or that limit no longer claims every library-video delete', { todo: true }, () => {
+  const only = hardLimit('The only copy.')
+  const exclusive = /Delete a library video only in one of these cases/.test(only)
+  for (const t of ['regressed-upgrade', 'failed-replacement']) {
+    assert.ok(!exclusive || only.includes(`\`${t}\``), `\`${t}\` deletes a library video, but "The only copy" neither lists nor exempts it`)
+  }
 })
