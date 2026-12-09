@@ -45,14 +45,18 @@
 // starvation restart, and the webhook restore each state their order, their
 // conditions, and their rollback; every restart and start is on one closed
 // list, every recreate pulls no image, and the skill never starts, restarts,
-// or recreates Gluetun (the watchdog owns its recovery). With ffmpeg and mkvtoolnix installed, it also proves the
+// or recreates Gluetun (the watchdog owns its recovery). "Usenet recovery" only probes
+// and decides: its probe contract, classes, and asked-once rule are stated, it reads the
+// Gluetun control server only at `/v1/publicip/ip` with the key in `X-API-Key`, and it
+// prints only allow-listed fields. With ffmpeg and mkvtoolnix installed, it also proves the
 // skill's selector rule (mkvpropedit track:N = ffprobe stream index + 1) on a
 // real MKV with a font attachment, and the track-tag pitfall on a real MKV: a
 // per-track LANGUAGE=und tag overrides the header language in ffprobe, and
 // mkvpropedit --tags track:N: removes it and keeps the global tags; on an
 // mkvmerge-muxed file, --set language alone does not fix it, and the removal
 // touches only that track (its statistics tags go with it). No step anywhere
-// calls a SABnzbd write mode. A pass proves only that the text states these
+// calls a SABnzbd write mode, and the Steps 1-4 config read is the two misc keys or
+// the filtered server list. A pass proves only that the text states these
 // rules. It says nothing about the live Jellyfin, Seerr, SABnzbd, Prowlarr,
 // Bazarr, Gluetun, qBittorrent, or *arr APIs (field names, endpoints, defaults), or whether an agent
 // obeys the text; that needs a supervised run against the real library.
@@ -237,8 +241,9 @@ test('no private host name from PRIVATE_HOSTS_FILE is in the skill or this test 
     // Fail closed: an empty list proves nothing.
     assert.ok(entries.length > 0, 'PRIVATE_HOSTS_FILE holds no names')
     const self = readFileSync(new URL(import.meta.url), 'utf8')
+    const probe = readFileSync(new URL('../../dot_claude/skills/audit-media/nntp_greeting_probe.py', import.meta.url), 'utf8')
     // Report the line number in the hosts file, not the name, so logs stay clean.
-    assert.deepEqual(hostNameHits(entries, [['SKILL.md', skill], ['test file', self]]), [])
+    assert.deepEqual(hostNameHits(entries, [['SKILL.md', skill], ['test file', self], ['nntp_greeting_probe.py', probe]]), [])
   })
 
 test('Step 1 gets the setup from memory or one question, never a guess', () => {
@@ -687,11 +692,15 @@ test('Steps 1-4 call SABnzbd only through allow-listed read modes, with no name=
   assert.doesNotMatch(early, /\bname=\w/)
   assert.doesNotMatch(early, /\bvalue=/)
   // A bare get_config returns the whole config, API keys in clear text.
+  // Exactly two shapes: one of the two misc keys, or the server section with
+  // nothing after it (a second keyword or section widens the read).
+  const shapes = new Set()
   for (const m of early.matchAll(/mode=get_config/g)) {
-    // The call must end after the key: a trailing `&section=servers` or second keyword widens the read.
-    assert.match(early.slice(m.index + m[0].length), /^&section=misc&keyword=(complete_dir|download_dir)(?![\w&=])/,
-      'a mode=get_config call is not limited to the misc keys complete_dir and download_dir')
+    const shape = early.slice(m.index + m[0].length).match(/^&section=(misc&keyword=(complete_dir|download_dir)|servers)(?![\w&=])/)
+    assert.ok(shape, 'a mode=get_config call is not one of the misc keys complete_dir and download_dir, or section=servers')
+    shapes.add(shape[1] === 'servers' ? 'servers' : 'misc')
   }
+  assert.deepEqual([...shapes].sort(), ['misc', 'servers'])
 })
 
 // The Steps 1-4 test above cannot see Steps 5-7. SABnzbd faults are report-only and
@@ -1451,9 +1460,136 @@ test('Usenet first row: untagged default profile only, bypass fields printed, an
 
 test('Usenet servers row is written out in full', () => {
   const r = stackHealthRows()['Usenet servers']
-  assert.match(r.pass, /No active server \(`serveractive`\) has a `servererror`, and no warning `text` names a server/)
-  assert.match(r.fault, /Classify it under "Classify a service failure"/)
+  assert.match(r.pass, /No active server \(`serveractive`\) has a `servererror`, and no current server warning names a server\. Proves: at read time no server reports an error, and no server warning came since the last audit\. Does not prove: a working connection while SABnzbd was idle\./)
+  assert.match(r.fault, /a current server warning names a server\. Classify it under "Classify a service failure"\. A connection fault then goes to "Usenet recovery" in "Stack fixes"\./)
   assert.match(r.cannot, /The status read fails/)
+})
+
+// --- Usenet recovery: the endpoint probe and the VPN exit location -------------
+//
+// These pin the text of the read-only usenet recovery. A pass proves only that
+// the text states the rules. The probe's behaviour is in audit-media-probe.test.mjs.
+
+const usenetRecovery = () => flat(rawBullet(stackFixes(), 'Usenet recovery.'))
+const CURRENT = 'current server warning'
+
+test('"current server warning" is defined once, and the row, the client-fault rule, Outage, and the bullets use it', () => {
+  const defs = flat(skill).match(/A current server warning is [^.]*\./g) ?? []
+  assert.equal(defs.length, 1, `"current server warning" has ${defs.length} definitions`)
+  assert.equal(defs[0], 'A current server warning is a `mode=warnings` entry that names a server host and whose `time` is later than the host clock time that the last audit recorded.')
+  assert.match(flat(stackHealth()), /With no recorded time, use the scope window\./)
+  assert.ok(section('Step 3').includes('`text` and `time`'), 'Step 3 does not keep the `time` of each warning')
+  const r = stackHealthRows()['Usenet servers']
+  assert.ok(r.pass.includes(CURRENT) && r.fault.includes(CURRENT), 'the Usenet servers row does not use the term')
+  assert.ok(clientFaultRule().includes(`(a \`servererror\` in the server status, or a ${CURRENT})`), 'the client-fault rule does not use the term')
+  assert.match(clientFaultRule(), /report it, and do not remove or blocklist failed SABnzbd jobs while it holds/)
+  const outage = flat(subsection(section('Step 4'), 'Classify a service failure')).match(/\*\*Outage:\*\*[^*]*/)[0]
+  assert.ok(outage.includes(CURRENT), 'Outage does not use the term')
+  assert.match(outage, /A connection fault of a usenet server \(a `servererror` or a current server warning\) goes to "Usenet recovery" in "Stack fixes" first\./)
+  assert.match(outage, /For a usenet server, the 2-audit count goes on only while "Usenet recovery" does not fix the fault\./)
+  assert.match(outage, /Report it, and restart nothing\./)
+  assert.ok(stackFix('Service failures.').includes(CURRENT), 'the Service failures bullet does not use the term')
+  assert.match(stackFix('Service failures.'), /goes to "Usenet recovery" first\. The 2-audit count goes on only while that does not fix the fault\./)
+  assert.ok(usenetRecovery().includes(CURRENT), 'the Usenet recovery bullet does not use the term')
+  // The old wording counted a warning of any age.
+  assert.doesNotMatch(skill, /warning `text` (that )?names a server/)
+})
+
+test('the Gluetun control server: only `GET /v1/publicip/ip`, the key only in `X-API-Key`, and no other route or method', () => {
+  const routes = [...skill.matchAll(/\/v1\/[\w/]*/g)].map((m) => m[0])
+  assert.ok(routes.length >= 1, 'the skill reads no control-server route')
+  assert.deepEqual([...new Set(routes)], ['/v1/publicip/ip'])
+  assert.doesNotMatch(skill, /\/v1\/vpn/)
+  assert.doesNotMatch(skill, /\bPUT\b/)
+  assert.doesNotMatch(skill, /api_key=/i)
+  assert.doesNotMatch(skill, /test_server/)
+  const s3 = flat(section('Step 3'))
+  assert.match(s3, /If memory records the control server, read `GET \/v1\/publicip\/ip` from inside a dependent \(`curl`, 10 s limit\)\./)
+  assert.match(s3, /Call no other route of the control server\./)
+  const s1 = flat(section('Step 1'))
+  assert.match(s1, /how to reach the Gluetun control server from inside a dependent, and where the key of its read-only role is\. Read the key at run time\. Send it only in the `X-API-Key` header\. Never print it, and never put it in a URL\./)
+  assert.equal(skill.match(/X-API-Key/g).length, 1, 'the key header is named in more than one place')
+})
+
+test('printed fields are allow-listed: the exit location, the server list, and the server status', () => {
+  const s3 = flat(section('Step 3'))
+  assert.match(s3, /Print only `country`, `region`, and `city`\. The answer also holds the IP, a host name that can contain it, and coordinates\./)
+  assert.ok(s3.includes("piped into a filter that prints only each server's `name`, `host`, `port`, `ssl`, `enable`, `priority`, `connections`, and `quota`)"), 'the server-list filter is not the allow-list')
+  assert.match(s3, /The server list holds the user name of each account, so never print, save, or log the unfiltered output\./)
+  assert.ok(s3.includes("keep only each server's `servername`, `serveractive`, `servererror`, `serverwarning`, and `serveractiveconn`;"), 'the status filter is not the allow-list')
+  assert.match(s3, /Also keep the `mbleft` of each downloading slot in the queue\./)
+  assert.match(usenetRecovery(), /It prints only the host, the port, the class, and the median time in ms, and never the greeting text\./)
+  assert.match(stackRows().Gluetun.use, /the exit location \(country, region, city\)\. The audit never starts, restarts, or recreates it: the watchdog of the VPN project owns its recovery\./)
+  assert.match(stackRows().SABnzbd.use, /the greeting probe of its documented endpoints/)
+  assert.match(flat(section('Known pitfalls')), /The public-IP answer of the Gluetun control server holds the IP, a host name, and coordinates\./)
+})
+
+test('Stack fixes order: "Tunnel or route fault" < "Usenet recovery" < "Port mismatch"', () => {
+  const titles = bullets(stackFixes()).map((b) => (b.match(/^\*\*([^*]+)\*\*/) ?? [])[1])
+  const at = ['Tunnel or route fault.', 'Usenet recovery.', 'Port mismatch.'].map((t) => titles.indexOf(t))
+  assert.ok(at.every((i) => i >= 0), `titles: ${titles.join(' | ')}`)
+  assert.deepEqual(at, [at[0], at[0] + 1, at[0] + 2], `order: ${titles.join(' | ')}`)
+})
+
+test('Usenet recovery: when it runs, cannot evaluate, the probe contract, the classes, and what a pass proves', () => {
+  const u = usenetRecovery()
+  assert.match(u, /^\*\*Usenet recovery\.\*\* Use this bullet when the Usenet servers row is a fault classed Outage, Local, or Unknown\. It holds only the probe and the decision\./)
+  assert.match(u, /The result is cannot evaluate when the Gluetun-side check did not pass in this run, when SABnzbd is a dependent whose route is not Safe, or when "Tunnel or route fault" applies\./)
+  assert.ok(u.includes('Run `docker exec -i <sabnzbd container> python3 -I - <endpoints> < <skill folder>/nntp_greeting_probe.py`. Copy nothing into the container or onto the host.'), 'the probe command is not the stdin form')
+  assert.ok(existsSync(new URL('../../dot_claude/skills/audit-media/nntp_greeting_probe.py', import.meta.url)), 'the probe file is not in the skill folder')
+  assert.match(u, /Probe the live endpoint of each failing server \(one with a `servererror` or a current server warning\) and each listed endpoint\./)
+  assert.match(u, /The probe opens TLS with a certificate and host-name check\. It reads only the greeting, sends `QUIT`, and never signs in\./)
+  assert.match(u, /A probe that cannot run gives cannot evaluate\./)
+  const classes = rawBullet(stackFixes(), 'Usenet recovery.').match(/^ {4}- (up|busy|down|flaky|unprobed): .+$/gm).map((l) => l.trim())
+  assert.deepEqual(classes, [
+    '- up: a 200 or 201 greeting in each of 3 tries.',
+    '- busy: a 400 or 502 greeting in each try.',
+    '- down: each try fails with DNS, refused, timeout, or a certificate error.',
+    '- flaky: any other mix.',
+    '- unprobed: the 2 min total limit ran out.',
+  ])
+  assert.match(u, /At probe time, through the tunnel, the endpoint answered with a valid certificate for its name\. It does not prove a login, that articles are there, or speed\./)
+  for (const d of ['The live endpoint is up, busy, or flaky: the classes of "Classify a service failure" apply.',
+    'The live endpoint is down, and another listed endpoint is up: report "switch available".',
+    'Every listed endpoint is down: report it with the exit location.',
+    'The live endpoint is not on the list: this is a new class, asked once.']) assert.ok(u.includes(d), `no decision: ${d}`)
+  // Read-only: no write of any kind, and no SABnzbd server test.
+  assert.doesNotMatch(u, /mode=|setPreferences|docker (start|restart|stop|rm)|compose|\bup -d\b|PUT|test_server/)
+})
+
+test('asked once: one "Needs your decision" item, a memory record of class, date, and ask, then one "Left as is" line', () => {
+  assert.match(usenetRecovery(), /\*\*Asked once\.\*\* The item goes under "Needs your decision" one time\. Memory records its class, its date, and its ask\. Each later run gives it one "Left as is" line, as in "Port mismatch"\./)
+  assert.match(flat(section('Step 1')), /The asked-once items: each class, with its date and its ask\./)
+  assert.match(stackFix('Port mismatch.'), /Do not repeat it as a decision item in each run\./)
+  const s7 = flat(section('Step 7'))
+  assert.match(s7, /Give the exit location\. If memory records the server filter and the location is outside it, this is a new class, asked once\. With no filter, it is cannot evaluate, with no question\./)
+  assert.match(flat(section('Step 1')), /The server filter: the VPN server filter, as region names only\./)
+})
+
+test('the endpoint list is optional, built under the domain rule, and never asked about', () => {
+  const s1 = flat(section('Step 1'))
+  assert.match(s1, /These facts are optional\. A missing one never leads to the Step 1 question:/)
+  assert.match(s1, /Each entry is a host and a port that the provider documents for SSL or TLS\. Let P be the live host with its leftmost label removed\. P has at least two labels\. Each listed host is P or ends in `\.P`, and the docs page is served from P or a subdomain of P\./)
+  assert.match(s1, /If memory holds no list, build it in the run under this rule, and record it\. If the rule cannot be met, build no list\. Never ask about the list\./)
+  assert.match(s1, /When the list is built or changes, the report shows it in one line, with its source and date\./)
+  // The optional facts sit under item 1, so the question of item 2 does not cover them.
+  const item1 = section('Step 1').split(/^2\. /m)[0]
+  for (const f of ['The endpoint list:', 'The control server:', 'The server filter:', 'The asked-once items:']) {
+    assert.ok(item1.includes(`     - ${f}`), `${f} is not an optional fact of item 1`)
+  }
+})
+
+test('the end time of an audit comes from the host clock, and is recorded in the run folder', () => {
+  assert.match(flat(section('Step 7')), /Record the host clock time of the audit end \(`date \+%s` on the host\) in the run folder, never the Mac clock\./)
+  assert.match(flat(stackHealth()), /later than the host clock time that the last audit recorded/)
+})
+
+test('two audits with every listed endpoint down give one decision item that cannot tell an outage from a blocked exit', () => {
+  const s7 = flat(section('Step 7'))
+  assert.match(s7, /When every listed endpoint was down in this audit and in the last one, give one item for it\. The audit never probes outside the tunnel, so the evidence cannot tell a provider outage from a blocked VPN exit\. Recommend a region change, which stays a hard limit\./)
+  inOrder(s7, ['**Needs your decision:**', 'When every listed endpoint was down', '**Left as is:**'], 'Step 7')
+  assert.match(hardLimit('VPN provider, region, and kill switch.'), /A change of VPN region/)
+  assert.match(flat(section('Known pitfalls')), /A connect timeout shows in `mode=warnings` or `serverwarning`, not in `servererror`\. SABnzbd keeps old warnings until a restart\./)
 })
 
 test('Indexers and Subtitle providers: a pass is every failure classed as Limit; a fault is any other class', () => {
