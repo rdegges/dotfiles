@@ -3444,6 +3444,9 @@ test('Step 3 reads the quality-profile and file-record inputs that "Better copy 
   const s3 = flat(section('Step 3'))
   assert.ok(s3.includes('`upgradeAllowed`'), 'Step 3 does not read `upgradeAllowed` of the quality profile')
   assert.ok(s3.includes('`allowed` qualities in profile order'), 'Step 3 does not read the `allowed` qualities in profile order')
+  // Updated for the cutoff: the upgrade rule counts a higher quality only when the current file is below the cutoff of the profile.
+  assert.match(s3, /its quality profile \(`upgradeAllowed`, the `cutoff`, and the `allowed` qualities in profile order\)/, 'Step 3 does not read the `cutoff` of the quality profile')
+  assert.match(betterCopy(), /the current file is below the cutoff of the quality profile/)
   assert.match(s3, /its movie file or episode file record \(quality\)/, 'Step 3 does not read the quality of the current movie or episode file')
 })
 
