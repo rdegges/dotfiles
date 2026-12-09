@@ -26,7 +26,15 @@
 // removals while a client fault holds; the track policy keeps one default
 // audio, at most one default subtitle, and no forced foreign subtitle, and
 // settles uncertain tracks only by the stated thresholds; Step 6 re-checks
-// every fix before "done". The stack health checks each have three outcomes
+// every fix before "done". A download replaces a movie or episode file only
+// when it is an upgrade (same or higher quality, no lost track, and higher
+// quality or an added track), an episode proves its series by a unique title
+// or a runtime pattern, and only a check proven to fail blocklists. An import
+// that regressed a file is undone from the recycle bin by the item ID in its
+// history record, its release is blocklisted, and each regression reason maps
+// to one block action: an append to an existing guard profile or custom-format
+// condition, the only config writes that "Policy and taste" allows. A standing answer
+// lifts the Infuse stop only for the classes it names. The stack health checks each have three outcomes
 // (pass, fault, cannot evaluate, never counted as a pass); the start
 // procedure of a Gluetun dependent, seed removal, usenet-first write-back, the
 // starvation restart, and the webhook restore each state their order, their
@@ -631,7 +639,15 @@ test('no fix bullet marks a grab failed (a blocklist and re-search by another na
   const s5 = section('Step 5')
   const fixes = ['Queue fixes', 'Library fixes', 'Housekeeping'].flatMap((t) => bullets(subsection(s5, t)))
   assert.ok(fixes.length >= 20, `only ${fixes.length} fix bullets found; the scan is not seeing Step 5`)
-  for (const b of fixes) assert.doesNotMatch(b, /\/history\/failed|mark(ed|s)? (it |the grab )?(as )?failed/i, b)
+  // Updated for the regressed-upgrade blocklist: only that bullet marks a release failed, and it names its tag and the loop limit.
+  // The pattern also catches "mark the release ... as failed", so the exemption cannot leak to another bullet.
+  const MARK = /\/history\/failed|mark(ed|s)?\b[^.]*\bas failed|mark(ed|s)? (it |the grab )?(as )?failed/i
+  const regressed = fixes.filter((b) => b.startsWith('**Regressed upgrade.**'))
+  assert.equal(regressed.length, 1, 'no single "Regressed upgrade" bullet in Queue fixes')
+  assert.match(regressed[0], /Mark the release that caused the regression as failed through the Sonarr or Radarr history \(`\/history\/failed`\)\. This blocklists it\./)
+  assert.match(regressed[0], /\(`regressed-upgrade`\)/)
+  assert.match(regressed[0], /"A fix that failed two times" in "Hard limits" stops a loop/)
+  for (const b of fixes.filter((x) => !x.startsWith('**Regressed upgrade.**'))) assert.doesNotMatch(b, MARK, b)
 })
 
 // Proposal for the maker: the rule as written cannot tell "DHT is off" from "DHT is
@@ -752,7 +768,8 @@ test('Audio row: only commentary or audio-description audio left is missing main
 const act = () => section('When to act and when to ask')
 const flat = (s) => s.replace(/\s+/g, ' ')
 
-const DELETE_TAGS = ['replaced', 'upgraded', 'rule-b', 'queue-removal', 'not-wanted', 'download-leftover',
+// Updated for the `regressed-upgrade` delete (the new file of a regressed upgrade).
+const DELETE_TAGS = ['replaced', 'upgraded', 'regressed-upgrade', 'rule-b', 'queue-removal', 'not-wanted', 'download-leftover',
   'empty-folder', 'mp4-original', 'remux-temp', 'failed-replacement', 'housekeeping', 'seed-expired']
 
 test('act rule: three conditions, recoverable defined, and the only question before the report', () => {
@@ -799,7 +816,8 @@ test('standing answers: the user\'s words name the class; date, class, and wordi
 })
 
 // Updated for the `upgraded` delete (the better copy of a movie): the list grew from eleven to twelve tags.
-test('closed delete list: exactly the twelve tags, and any other delete goes to the user', () => {
+// Updated for the `regressed-upgrade` delete: the list grew from twelve to thirteen tags.
+test('closed delete list: exactly the thirteen tags, and any other delete goes to the user', () => {
   const body = subsection(act(), 'The deletes this skill can do')
   assert.match(body, /^\| Tag \| Delete \| Ruled by \|$/m)
   const tags = body.split('\n').filter((l) => l.startsWith('| `')).map((l) => l.split('|')[1].trim().replace(/^`|`$/g, ''))
@@ -1009,9 +1027,10 @@ test('undo data: the record for each class, queue removals labeled a record, and
   assert.match(u, /Create nothing under the library roots or the media share except library content/)
   assert.match(u, /Make no config backup by default/)
   const classes = u.split('\n').filter((l) => l.startsWith('| ') && !l.startsWith('| Class |') && !l.startsWith('|-')).map((l) => l.split('|')[1].trim())
+  // Updated for the regressed upgrade: its restore and its block-action append each have a row.
   assert.deepEqual(classes, ['Flag or tag edit', 'Rename or move', 'Manual Import', 'Unmanaged add', 'Jellyfin match apply', 'Seerr reset',
-    'Orphans, broken sidecars, empty-folder files', 'Replacement', '`upgraded` replacement', 'Queue removal', '`rule-b` delete', '`seed-expired` removal',
-    'Standing answers'])
+    'Orphans, broken sidecars, empty-folder files', 'Replacement', '`upgraded` replacement', '`regressed-upgrade` restore', 'Block-action append',
+    'Queue removal', '`rule-b` delete', '`seed-expired` removal', 'Standing answers'])
   assert.match(u, /\| `seed-expired` removal \|[^\n]*Label it a \*\*record\*\*, not undo data\./)
   // Updated in gate round 3 (Design A): the skill makes no compose or `.env` edit, so that undo row is gone.
   assert.doesNotMatch(u, /Compose or `\.env` edit/)
@@ -1092,7 +1111,8 @@ test('Step 5 fix bullets take no hard-limit action: no restart, no re-encode, no
   assert.match(flat(hardLimits()), /^\s*Do these only after the user answers, and put each one under "Needs your decision"/)
   // Updated in gate round 3 (Design A): the one compose edit (the probe) is gone from the exceptions.
   // Updated for the `upgraded` delete: "The only copy" has three cases now, (a) to (c).
-  assert.match(flat(hardLimits()), /There are only these exceptions: the three delete cases in "The only copy", the API-key copy in "Money and credentials", and the restarts and starts that "Restart any container" lists\. The skill/)
+  // Updated for the regressed-upgrade block actions: the carve-out in "Policy and taste" is an exception too.
+  assert.match(flat(hardLimits()), /There are only these exceptions: the three delete cases in "The only copy", the API-key copy in "Money and credentials", the block actions in "Policy and taste", and the restarts and starts that "Restart any container" lists\. The skill/)
   const s5 = section('Step 5')
   const fixes = ['Queue fixes', 'Library fixes', 'Housekeeping'].flatMap((t) => bullets(subsection(s5, t)))
   const banned = [/\brestart/i, /\bre-?encode/i, /\bturn on monitoring|\bset (it )?monitored|\bmonitor (it|the item)\b/i,
@@ -3327,25 +3347,30 @@ test('PROPOSED CONTRACT: the watchdog log that Step 3 reads covers the time sinc
 // deletes the only copy left. A pass proves only that the text states these
 // rules. It does not prove the Radarr quality-order or Manual Import behavior.
 
-const betterCopy = () => queueFix('Better copy of a movie.')
+// Updated for episodes: the rule is "Better copy of a movie or episode" now.
+const betterCopy = () => queueFix('Better copy of a movie or episode.')
 
 test('the `upgraded` delete is case (c) of "The only copy", and its checks run before the import', () => {
   const only = hardLimit('The only copy.')
-  assert.match(only, /\(c\) `upgraded`: a better copy of the same movie passes every check in "Better copy of a movie" in "Queue fixes"/)
-  assert.match(only, /Those checks run before the import, because Radarr deletes the old file when it imports the new one/)
+  // Updated for episodes: case (c) covers Sonarr Manual Import too.
+  assert.match(only, /\(c\) `upgraded`: a better copy of the same movie or episode passes every check in "Better copy of a movie or episode" in "Queue fixes"/)
+  assert.match(only, /Those checks run before the import, because Sonarr and Radarr delete the old file when they import the new one/)
   const row = subsection(act(), 'The deletes this skill can do').split('\n').find((l) => l.startsWith('| `upgraded` |'))
   assert.ok(row, 'no `upgraded` row in the delete list')
-  assert.match(row, /Radarr Manual Import/)
+  // Updated for episodes: the row names Sonarr too.
+  assert.match(row, /Old file of a movie or episode that a better copy replaced through Sonarr or Radarr Manual Import/)
   assert.match(row, /recycle bin if one is set/)
 })
 
 test('better copy: every condition is stated, and the quality comes from records, not the release name', () => {
   const b = betterCopy()
-  assert.match(b, /A download for a movie that already has a file replaces that file when all of these are true/)
-  assert.match(b, /quality is higher than the quality of the current file, in the order of the quality profile of the movie/)
-  assert.match(b, /new quality from the Manual Import preview or the parse API, and the old quality from the movie file record/)
+  // Updated for episodes and the upgrade definition: same or higher quality, from the movie or episode file record.
+  assert.match(b, /A download for a movie or an episode that already has a file replaces that file only when it is an upgrade\. It is an upgrade when all of these are true/)
+  assert.match(b, /quality is the same as or higher than the quality of the current file, in the order of the quality profile of the item/)
+  assert.match(b, /new quality from the Manual Import preview or the parse API, and the old quality from the movie file or episode file record/)
   assert.match(b, /A release name alone is not evidence/)
-  assert.match(b, /The title and year agree, and the ffprobe runtime is within 25% of the Radarr metadata runtime/)
+  // Updated for episodes: the runtime comes from Sonarr or Radarr.
+  assert.match(b, /The title and year agree, and the ffprobe runtime is within 25% of the Sonarr or Radarr metadata runtime/)
   assert.match(b, /ffprobe shows a real video of normal length, with audio in the original language/)
   assert.match(b, /If the current file has English subtitles, the new file has them too, embedded or as an English sidecar in the download/)
   assert.match(b, /The resume-point rule passes/)
@@ -3360,26 +3385,31 @@ test('better copy: "not an upgrade" and "already imported" stay with "Not wanted
 test('better copy: the record comes first, then a single-file Manual Import, then the queue row goes with no blocklist', () => {
   const b = betterCopy()
   inOrder(b, ['Record the old file first (see "Undo data")', 'Then use Manual Import by download ID, with explicit IDs, for that one file only'], 'better copy')
-  assert.match(b, /Radarr replaces the old file \(`upgraded`\)/)
+  // Updated for episodes: Sonarr replaces an episode file the same way.
+  assert.match(b, /Sonarr or Radarr replaces the old file \(`upgraded`\)/)
   // A torrent that imported fine keeps seeding: same rule as every other complete torrent.
   assert.match(b, /remove it with `blocklist=false`, and `removeFromClient=false` for a complete torrent/)
   assert.match(b, /In a pack, judge each file by itself, and leave a file that fails/)
-  assert.match(b, /If a check fails or cannot be evaluated, put the item under "Needs your decision"/)
+  // Updated for the "Not wanted" split: a proven fail goes to "Not wanted"; only cannot-evaluate is held for the user.
+  assert.match(b, /If a check is proven to fail, "Not wanted" applies\. If a check cannot be evaluated, the item stays held: put it under "Needs your decision"/)
 })
 
 // Invariant: with no recycle bin, the old file is gone after the import, so the
 // new file is the only copy. A failed Step 6 must never delete it.
 test('better copy: a failed upgrade rolls back from the recycle bin, and with no recycle bin deletes nothing', () => {
   const b = betterCopy()
-  assert.match(b, /If the new file fails Step 6 and a recycle bin is set, delete it through Radarr \(`failed-replacement`\), move the old file back from the recycle bin, and rescan/)
+  // Updated for episodes: the rollback goes through Sonarr or Radarr.
+  assert.match(b, /If the new file fails Step 6 and a recycle bin is set, delete it through Sonarr or Radarr \(`failed-replacement`\), move the old file back from the recycle bin, and rescan/)
   assert.match(b, /With no recycle bin, the new file is the only copy: delete nothing, start no search, and put the item first under "Needs your decision" with the record/)
   const row = subsection(act(), 'The deletes this skill can do').split('\n').find((l) => l.startsWith('| `failed-replacement` |'))
-  assert.match(row, /"Queue fixes": Better copy of a movie/)
+  // Updated for episodes: the rule title names episodes.
+  assert.match(row, /"Queue fixes": Better copy of a movie or episode \|/)
 })
 
 test('better copy: "Import blocked, identity proven" still imports only into movies with no file, and points to the new rule', () => {
   const b = queueFix('Import blocked, identity proven.')
-  assert.match(b, /Import only into episodes or movies that have no file\. For a movie that has a file, see "Better copy of a movie"\./)
+  // Updated for episodes: an episode that has a file goes to the better-copy rule too.
+  assert.match(b, /Import only into episodes or movies that have no file\. For an episode or a movie that has a file, see "Better copy of a movie or episode"\./)
 })
 
 test('better copy: the undo row, the Step 6 check, and the report line all name `upgraded`', () => {
@@ -3394,7 +3424,8 @@ test('better copy: each quoted rule name in the bullet resolves to a heading or 
     ...[...skill.matchAll(/^#{2,3} (.+)$/gm)].map((m) => m[1].trim()),
     ...[...skill.matchAll(/^\s*- \*\*([^*]+)\*\*/gm)].map((m) => m[1].trim().replace(/[.:]$/, '')),
   ]
-  for (const ref of ['Undo data', 'Not wanted', 'Queue fixes', 'Better copy of a movie', 'The only copy']) {
+  // Updated for episodes: the rule title is "Better copy of a movie or episode".
+  for (const ref of ['Undo data', 'Not wanted', 'Queue fixes', 'Better copy of a movie or episode', 'The only copy']) {
     assert.ok(anchors.includes(ref), `"${ref}" is no heading or bold rule title`)
   }
 })
@@ -3415,4 +3446,190 @@ test('with Infuse over SMB, an upgrade goes under "Needs your decision" like a r
   // An upgrade changes the file path just as a rename does, so Infuse loses its progress.
   // The Infuse bullet of the resume-point rule names only rename, move, and remux.
   assert.match(flat(act()), /If Infuse reads the library over SMB, put each rename, move, remux, and upgrade under "Needs your decision"/)
+})
+
+// --- Regressed upgrade (the `regressed-upgrade` delete) -----------------------
+//
+// Sonarr or Radarr can import a file as an upgrade that is worse than the file it
+// replaced: a different title, or a file that lost a required or wanted track.
+// These tests pin that the skill finds such an import from the history and the
+// recycle bin, puts the old file back by the item ID in the history record (never
+// by the file name), blocklists the release every time, and maps each reason to
+// exactly one block action, the only config writes that "Policy and taste" allows.
+// A pass proves only that the text states these rules. It does not prove the
+// Sonarr or Radarr history, recycle-bin, release-profile, or parse API behavior.
+
+const regressed = () => queueFix('Regressed upgrade.')
+
+test('regressed upgrade: Step 4 finds it from the Upgrade delete in the history and the old file in the recycle bin', () => {
+  const q = subsection(section('Step 4'), 'Queue and downloads')
+  assert.match(flat(q), /Examine each Sonarr and Radarr queue item, each torrent, each SABnzbd job, and each import in scope for these faults/)
+  const row = q.split('\n').find((l) => l.startsWith('| Regressed upgrade |'))
+  assert.ok(row, 'no Regressed upgrade row in "Queue and downloads"')
+  assert.match(row, /the Sonarr or Radarr history shows the old file deleted with the reason Upgrade/)
+  assert.match(row, /The new file fails a check that the old file, still in the recycle bin, passes/)
+  assert.match(row, /not the title \(the runtime is more than 25% different from the metadata runtime while the old runtime is within 25%, or the guard release profile of the item should have blocked the release\)/)
+  assert.match(row, /lost audio in the original language, lost English subtitles \(embedded or sidecar\), or lost English audio/)
+})
+
+test('regressed upgrade: Step 3 reads the history, the old file in the recycle bin, and the release profiles and custom formats', () => {
+  const s3 = flat(section('Step 3'))
+  assert.match(s3, /22\. For each import in scope, read the Sonarr or Radarr history of its item/)
+  assert.match(s3, /Each `episodeFileDeleted` or `movieFileDeleted` event with the reason Upgrade, and the import event \(`downloadFolderImported`\) that came with it, with its download ID and release name/)
+  assert.match(s3, /its path in the recycle bin, and the `ffprobe` of item 1 on it, plus any English subtitle sidecar next to it/)
+  assert.match(s3, /The release profiles, with their tags and ignored terms, and the custom formats, with their conditions/)
+  assert.match(flat(section('Step 1')), /the known-bad release groups, the custom format for releases with no English subtitles,/)
+})
+
+test('regressed upgrade: the delete is on the closed list and goes through Sonarr or Radarr into the recycle bin', () => {
+  const row = subsection(act(), 'The deletes this skill can do').split('\n').find((l) => l.startsWith('| `regressed-upgrade` |'))
+  assert.ok(row, 'no `regressed-upgrade` row in the delete list')
+  assert.match(row, /New file of an import that replaced a file and fails a check that the old file passes, deleted through Sonarr or Radarr into the recycle bin \| "Queue fixes": Regressed upgrade \|/)
+  assert.match(regressed(), /Delete the new file through Sonarr or Radarr \(`regressed-upgrade`\)/)
+})
+
+test('regressed upgrade: no question, only when no session plays the item, and the steps come in order', () => {
+  const b = regressed()
+  assert.match(b, /Fix it with no question when Step 4 finds it and no current session plays the item\. If a session plays it, try again later in the run/)
+  // The fix puts back the file the item had, so the Infuse stop (which asks) must not hold it.
+  assert.match(b, /The fix puts back the file that the item had, so the resume-point rule and its Infuse stop do not apply/)
+  inOrder(b, ['Record the undo data (see "Undo data")', 'Delete the new file through Sonarr or Radarr',
+    'Move the old file back from the recycle bin to its old path, and rescan', 'Take the item of each restored file',
+    'Mark the release that caused the regression as failed', 'Do the one block action of the reason'], 'regressed upgrade')
+})
+
+// Invariant: the identity of a restored file comes from the history record, never
+// from its name. A name can belong to the wrong show, which is how the fault began.
+test('regressed upgrade: each restored file is identified by the item ID in its history record, and a mismatch goes back out', () => {
+  const b = regressed()
+  assert.match(b, /Take the item of each restored file from its `episodeFileDeleted` or `movieFileDeleted` history record: the item ID that the record names\. Never take it from the file name/)
+  assert.match(b, /If the rescan maps a restored file to a different item, move that file back to the recycle bin, and put the item under "Needs your decision"/)
+})
+
+test('regressed upgrade: the release is blocklisted every time, and the two-failure limit stops a loop', () => {
+  const b = regressed()
+  assert.match(b, /Mark the release that caused the regression as failed through the Sonarr or Radarr history \(`\/history\/failed`\)\. This blocklists it\. Do this every time/)
+  assert.match(b, /"A fix that failed two times" in "Hard limits" stops a loop/)
+  hardLimit('A fix that failed two times')
+})
+
+test('regressed upgrade: each reason maps to exactly one block action, in a fixed order', () => {
+  const b = regressed()
+  assert.match(b, /Do the one block action of the reason\. If the new file fails more than one check, use the first reason in this list/)
+  inOrder(b, ['**Not the title:**', '**Lost English subtitles:**', '**Lost audio in the original language, or lost English audio:**'], 'block actions')
+  assert.match(b, /These block actions are the only config writes of this fix\. "Policy and taste" in "Hard limits" limits them/)
+})
+
+test('regressed upgrade: not the title appends a term to the existing guard profile only, and never to a group list', () => {
+  const b = regressed()
+  assert.match(b, /\*\*Not the title:\*\* append an ignored term to the existing guard release profile of the item\. A guard release profile is a release profile that is tagged only for that series or movie/)
+  assert.match(b, /Test the new term against the real release name before you save it/)
+  assert.match(b, /If the item has no guard release profile, put the item under "Needs your decision"/)
+  assert.match(b, /Never put the group on a group list: an identity failure never counts toward a group list/)
+})
+
+// The custom-format append is the only automatic group-list write. It needs two
+// releases (two download IDs) and a parse-API proof, because a saved condition
+// can still match nothing.
+test('regressed upgrade: lost English subtitles appends the group only after two releases, and the parse API must prove the block', () => {
+  const b = regressed()
+  assert.match(b, /\*\*Lost English subtitles:\*\* append the release group to the existing release-group condition of the custom format for releases with no English subtitles/)
+  assert.match(b, /Do this only when that group caused regressions in two different releases \(two download IDs\), in this run or in the kept run folders\. If not, the blocklist of step 5 is the only action/)
+  assert.match(b, /After the edit, send the release name to the Sonarr or Radarr parse API, and make sure that it now matches that custom format\. If it does not, put the item under "Needs your decision"/)
+  assert.match(b, /a release matches a custom format only when it matches at least one condition of each condition type\. So a saved edit does not prove that the block works/)
+})
+
+test('regressed upgrade: lost audio is blocklist only, and a placeholder group never goes on a group list', () => {
+  const b = regressed()
+  assert.match(b, /\*\*Lost audio in the original language, or lost English audio:\*\* the blocklist of step 5 is the only action/)
+  assert.match(b, /A placeholder group name \(none, unknown, or a "no group" tag\) never goes on a group list\. It takes the "Not the title" action/)
+})
+
+test('regressed upgrade: "Policy and taste" allows only appends to existing conditions and guard terms, with undo data', () => {
+  const p = hardLimit('Policy and taste.')
+  assert.match(p, /The one exception is the block actions in "Regressed upgrade" in "Queue fixes"/)
+  assert.match(p, /Append only to an existing custom-format condition, or to the ignored terms of an existing guard release profile/)
+  assert.match(p, /Never create a custom format or a release profile\. Never change a score, or the profiles that score it/)
+  assert.match(p, /Record the old term list as undo data, and record the new value in memory and in the vault runbook/)
+})
+
+test('regressed upgrade: "Bad release groups" stays a proposal, except the lost-English-subtitles append', () => {
+  const b = queueFix('Bad release groups.')
+  assert.match(b, /propose it under "Needs your decision"/)
+  assert.match(b, /The one exception to the proposal is the lost-English-subtitles append in "Regressed upgrade", which the skill does by itself/)
+})
+
+test('regressed upgrade: undo data, the Step 6 check, and the two pitfalls', () => {
+  const u = subsection(section('Step 5'), 'Undo data')
+  assert.match(u, /\| `regressed-upgrade` restore \| Old path, recycle-bin path, the ffprobe of both files, and the history record \|/)
+  assert.match(u, /\| Block-action append \| The release profile or custom format, and its old term list \|/)
+  const s6 = flat(section('Step 6'))
+  assert.match(s6, /13\. After a "Regressed upgrade" fix, make sure that each restored file is the episode file or movie file of the item that its history record names\. It passes the 25% runtime check, and it has the tracks that the new file did not have\. Its file owner and mode match the other files in its folder/)
+  const p = flat(section('Known pitfalls'))
+  assert.match(p, /A series guard release profile that matches only `Title \(Year\)` misses release names with the year after the episode number, or with dots \(`Title\.S01E02\.Year\.\.\.`\)\. Test each new term against real release names before you save it/)
+  assert.match(p, /In Sonarr and Radarr, a release matches a custom format only when it matches at least one condition of each condition type\. A saved edit to one condition does not prove a block\. Confirm it with the parse API/)
+})
+
+// --- Better copy of a movie or episode: the upgrade definition and identity ---
+//
+// An upgrade must dominate the current file: same or higher quality, no lost
+// track, and either higher quality or an added required track. An episode with a
+// file can prove its series by a unique title or by a runtime pattern. These
+// tests pin those rules and the "Not wanted" split. A pass proves only that the
+// text states them. It does not prove the Sonarr lookup or parse behavior.
+
+test('better copy: an upgrade dominates the current file, and a lower quality that adds a track stays held', () => {
+  const b = betterCopy()
+  assert.match(b, /It keeps each required track, and English audio if the current file has it/)
+  assert.match(b, /Its quality is higher, or its quality is the same and it adds a required track that the current file does not have, embedded or as a sidecar/)
+  assert.match(b, /A file of lower quality that adds a track is not an upgrade\. It stays held: put it under "Needs your decision"/)
+})
+
+test('better copy: an episode passes "Import blocked, identity proven", and an identity block reason needs path A or path B', () => {
+  const b = betterCopy()
+  assert.match(b, /An episode must also pass the other checks of "Import blocked, identity proven"\. For a block reason that questions the identity \("matched by ID", "unexpected considering"\), one of these two paths proves the series instead/)
+  assert.match(b, /Path A, a unique title: the Sonarr series lookup on the series title in the parse result of the release name returns exactly one series, and it has the TVDB ID of this series\. Or the episode title or the air date in the file name agrees/)
+  assert.match(b, /On both paths, the parse result and the preview agree on one episode for each file, and each file passes the 25% metadata runtime check\. If no path passes, put the item under "Needs your decision"/)
+})
+
+test('better copy: path B needs at least 3 files, a tight runtime match, a wide spread, sound anchors, and no chaining', () => {
+  const b = betterCopy()
+  inOrder(b, ['Path B, a runtime pattern: all of these are true',
+    'The release holds at least 3 files for the series',
+    'The runtime of each file is within the tolerance of the file that is now on its episode. The tolerance is 1 min or 2% of that runtime, whichever is larger',
+    'The longest and the shortest of those current files differ by more than 3 times the largest tolerance',
+    'Each current file passes the 25% metadata runtime check itself',
+    'No current file came in through path B, so path B never builds on path B'], 'path B')
+  // The no-chaining check needs a record of the path of each earlier import.
+  assert.match(b, /The Manual Import record names the path/)
+  assert.match(subsection(section('Step 5'), 'Undo data'), /\| Manual Import \| Download ID, item IDs, mode, and for an episode with a file, the identity path \(A or B\) \|/)
+})
+
+test('better copy: Step 3 reads the episode file record and the series lookup', () => {
+  const s3 = flat(section('Step 3'))
+  assert.match(s3, /For each movie or episode with an import-blocked queue item that already has a file: its quality profile/)
+  assert.match(s3, /its movie file or episode file record \(quality\)/)
+  assert.match(s3, /For each such episode whose block reason questions the identity: the Sonarr series lookup on the series title in the parse result/)
+})
+
+// Invariant: blocklist only on a check proven to fail. The Sonarr or Radarr
+// "not an upgrade" reason keeps its old no-blocklist removal, and cannot-evaluate
+// is held.
+test('"Not wanted": the app\'s own reason is removed with no blocklist, a proven fail is removed and blocked, cannot-evaluate is held', () => {
+  const n = queueFix('Not wanted.')
+  assert.match(n, /If the block reason of Sonarr or Radarr says that the file is not an upgrade, or that the item already has this file, remove the queue row, and the download data that nothing seeds \(`not-wanted`\)\. Do not blocklist it/)
+  assert.match(n, /If another blocked download for an item that has a file is proven to fail the upgrade definition in "Better copy of a movie or episode", remove and block it \(`queue-removal`\)/)
+  assert.match(n, /A file of lower quality that adds a track stays held\. Blocklist only on a check that is proven to fail\. If a check cannot be evaluated, the item stays held/)
+  const row = subsection(section('Step 4'), 'Queue and downloads').split('\n').find((l) => l.startsWith('| Not wanted |'))
+  assert.match(row, /Or a blocked download for an item that has a file is proven to fail the upgrade definition in "Better copy of a movie or episode"/)
+})
+
+// --- Resume points: a standing answer lifts only the classes its words name ----
+
+test('resume points: a standing answer lifts the Infuse stop only for the classes it names, and a playing session still blocks', () => {
+  const a = flat(act())
+  assert.match(a, /A standing answer removes this stop for the classes its words name/)
+  assert.match(a, /If a standing answer names upgrades, it removes this stop and the resume-point stop for upgrades only\. A current session that plays the file still stops the upgrade/)
+  // The old wording let one answer about lost progress lift renames, moves, and remuxes too.
+  assert.doesNotMatch(a, /A standing answer that accepts the loss of Infuse progress removes this stop/)
 })
