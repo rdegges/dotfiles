@@ -66,6 +66,7 @@
 .claude/skills
 .claude/skills/audit-media
 .claude/skills/audit-media/SKILL.md
+.claude/skills/audit-media/nntp_greeting_probe.py
 .claude/skills/gate-protocol
 .claude/skills/gate-protocol/SKILL.md
 .claude/skills/graph-engineering
