@@ -26,7 +26,20 @@
 // removals while a client fault holds; the track policy keeps one default
 // audio, at most one default subtitle, and no forced foreign subtitle, and
 // settles uncertain tracks only by the stated thresholds; Step 6 re-checks
-// every fix before "done". The stack health checks each have three outcomes
+// every fix before "done". A download replaces a movie or episode file only
+// when it is an upgrade (same or higher quality, no lost track, and higher
+// quality or an added track), an episode proves its series by a unique title
+// or a runtime pattern, and only a check proven to fail blocklists. An import
+// that regressed a file is undone from the recycle bin by the item ID in its
+// history record, its release is blocklisted, and each regression reason maps
+// to one block action: an append to an existing guard profile or custom-format
+// condition, or one new guard profile on an unused tag, the only config writes
+// that "Policy and taste" allows. Every rollback runs one recycle-bin restore
+// that renames the old file before any delete. A queue-fix check that lacks a
+// Step 3 value writes nothing, and the routing rule sends a temporary gap to a
+// deferral, an absent input to its own rule, and a setup gap to one report, so
+// that a changed rule asks the user only about what no rule covers. A standing answer
+// lifts the Infuse stop only for the classes it names. The stack health checks each have three outcomes
 // (pass, fault, cannot evaluate, never counted as a pass); the start
 // procedure of a Gluetun dependent, seed removal, usenet-first write-back, the
 // starvation restart, and the webhook restore each state their order, their
@@ -631,7 +644,16 @@ test('no fix bullet marks a grab failed (a blocklist and re-search by another na
   const s5 = section('Step 5')
   const fixes = ['Queue fixes', 'Library fixes', 'Housekeeping'].flatMap((t) => bullets(subsection(s5, t)))
   assert.ok(fixes.length >= 20, `only ${fixes.length} fix bullets found; the scan is not seeing Step 5`)
-  for (const b of fixes) assert.doesNotMatch(b, /\/history\/failed|mark(ed|s)? (it |the grab )?(as )?failed/i, b)
+  // Updated for the regressed-upgrade blocklist: only that bullet marks a release failed, and it names its tag and the loop limit.
+  // The pattern also catches "mark the release ... as failed", so the exemption cannot leak to another bullet.
+  const MARK = /\/history\/failed|mark(ed|s)?\b[^.]*\bas failed|mark(ed|s)? (it |the grab )?(as )?failed/i
+  const regressed = fixes.filter((b) => b.startsWith('**Regressed upgrade.**'))
+  assert.equal(regressed.length, 1, 'no single "Regressed upgrade" bullet in Queue fixes')
+  assert.match(regressed[0], /Mark the release that caused the regression as failed through the Sonarr or Radarr history \(`\/history\/failed`\)\. This blocklists it\./)
+  // Updated for the shared restore: the bullet names its tag as the delete tag of "Restore from the recycle bin".
+  assert.match(regressed[0], /with the delete tag `regressed-upgrade`/)
+  assert.match(regressed[0], /"A fix that failed two times" in "Hard limits" stops a loop/)
+  for (const b of fixes.filter((x) => !x.startsWith('**Regressed upgrade.**'))) assert.doesNotMatch(b, MARK, b)
 })
 
 // Proposal for the maker: the rule as written cannot tell "DHT is off" from "DHT is
@@ -752,7 +774,8 @@ test('Audio row: only commentary or audio-description audio left is missing main
 const act = () => section('When to act and when to ask')
 const flat = (s) => s.replace(/\s+/g, ' ')
 
-const DELETE_TAGS = ['replaced', 'rule-b', 'queue-removal', 'not-wanted', 'download-leftover',
+// Updated for the `regressed-upgrade` delete (the new file of a regressed upgrade).
+const DELETE_TAGS = ['replaced', 'upgraded', 'regressed-upgrade', 'rule-b', 'queue-removal', 'not-wanted', 'download-leftover',
   'empty-folder', 'mp4-original', 'remux-temp', 'failed-replacement', 'housekeeping', 'seed-expired']
 
 test('act rule: three conditions, recoverable defined, and the only question before the report', () => {
@@ -766,15 +789,17 @@ test('act rule: three conditions, recoverable defined, and the only question bef
   assert.match(a, /A config value that you write back is recoverable only when memory or the vault records the target value/)
   assert.match(a, /Apply the three conditions to a fault that Step 5 does not list/)
   assert.match(a, /\*\*The only question before the report\*\* is the Step 1 question about missing setup facts/)
-  assert.match(a, /If a condition fails, do all other work first\. Then put the item under "Needs your decision"/)
+  // Updated for the routing rule: a failed condition is routed by its class, not always sent to the user.
+  assert.match(a, /If a condition fails, do all other work first\. Then route the item by the routing rule\./)
 })
 
 test('resume-point rule: active sessions, a failed read, Infuse over SMB; Step 3 reads it; renames, MP4s, and series folders obey it', () => {
   const a = flat(act())
-  assert.match(a, /Rename, move, or remux an item only when no Jellyfin user has a resume point on it and no current session plays it/)
+  // Updated for the better-copy rule: an upgrade obeys the resume-point rule like a rename, move, or remux.
+  assert.match(a, /Rename, move, remux, or upgrade an item only when no Jellyfin user has a resume point on it and no current session plays it/)
   assert.match(a, /A failed read counts as a resume point/)
-  assert.match(a, /If Infuse reads the library over SMB, put each rename, move, and remux under "Needs your decision"/)
-  assert.match(a, /played status of a renamed or moved item can reset/)
+  assert.match(a, /If Infuse reads the library over SMB, put each rename, move, remux, and upgrade under "Needs your decision"/)
+  assert.match(a, /played status of a renamed, moved, or upgraded item can reset/)
   const s3 = section('Step 3')
   assert.match(s3, /each Jellyfin user in every library/)
   assert.ok(s3.includes('`Filters=IsResumable`'), 'Step 3 does not read IsResumable items')
@@ -798,7 +823,9 @@ test('standing answers: the user\'s words name the class; date, class, and wordi
   assert.match(s7, /under the standing-answer rules/)
 })
 
-test('closed delete list: exactly the eleven tags, and any other delete goes to the user', () => {
+// Updated for the `upgraded` delete (the better copy of a movie): the list grew from eleven to twelve tags.
+// Updated for the `regressed-upgrade` delete: the list grew from twelve to thirteen tags.
+test('closed delete list: exactly the thirteen tags, and any other delete goes to the user', () => {
   const body = subsection(act(), 'The deletes this skill can do')
   assert.match(body, /^\| Tag \| Delete \| Ruled by \|$/m)
   const tags = body.split('\n').filter((l) => l.startsWith('| `')).map((l) => l.split('|')[1].trim().replace(/^`|`$/g, ''))
@@ -990,7 +1017,8 @@ test('original-audio grab: approved with no rejections, a recycle bin, a query-c
   assert.match(b, /No Prowlarr indexer is at its query cap\. If one is, report a deferral/)
   assert.match(b, /only release search for the item in this run/)
   assert.match(b, /The old file is the `replaced` delete/)
-  assert.match(b, /If the replacement fails Step 6, delete it through Sonarr or Radarr \(`failed-replacement`\)\. Then move the old file back from the recycle bin, and rescan/)
+  // Updated for the shared restore: the rollback runs the one "Restore from the recycle bin" procedure.
+  assert.match(b, /If the replacement fails Step 6, run "Restore from the recycle bin" with the delete tag `failed-replacement`/)
 })
 
 test('English audio is wanted at grab time only; English subtitles are required; the Bazarr search waits on provider limits', () => {
@@ -1008,14 +1036,18 @@ test('undo data: the record for each class, queue removals labeled a record, and
   assert.match(u, /Create nothing under the library roots or the media share except library content/)
   assert.match(u, /Make no config backup by default/)
   const classes = u.split('\n').filter((l) => l.startsWith('| ') && !l.startsWith('| Class |') && !l.startsWith('|-')).map((l) => l.split('|')[1].trim())
+  // Updated for the regressed upgrade: its restore and its block-action append each have a row.
+  // Updated for the guard-profile create: the new profile and its tag have a row.
   assert.deepEqual(classes, ['Flag or tag edit', 'Rename or move', 'Manual Import', 'Unmanaged add', 'Jellyfin match apply', 'Seerr reset',
-    'Orphans, broken sidecars, empty-folder files', 'Replacement', 'Queue removal', '`rule-b` delete', '`seed-expired` removal',
-    'Standing answers'])
+    'Orphans, broken sidecars, empty-folder files', 'Replacement', '`upgraded` replacement', '`regressed-upgrade` restore', 'Block-action append',
+    'Guard profile create', 'Queue removal', '`rule-b` delete', '`seed-expired` removal', 'Standing answers'])
   assert.match(u, /\| `seed-expired` removal \|[^\n]*Label it a \*\*record\*\*, not undo data\./)
   // Updated in gate round 3 (Design A): the skill makes no compose or `.env` edit, so that undo row is gone.
   assert.doesNotMatch(u, /Compose or `\.env` edit/)
   assert.match(u, /\| `rule-b` delete \| Path, size, and the evidence\. Label it a \*\*record\*\*, not undo data\. \|/)
-  assert.match(u, /\| Replacement \| Recycle-bin path, and the paths of both files \|/)
+  // Updated for the shared restore: a replacement records the recycle-bin path of each sidecar too.
+  // Updated for round 3: after a rollback, the undo data names the `.audit-<run id>` path after the rename in step a, for the file and each sidecar.
+  assert.match(u, /\| Replacement \| Recycle-bin path \(after a rollback, the `\.audit-<run id>` path after the rename in step a\), the paths of both files, and the recycle-bin path of each sidecar \(after a rollback, its `\.audit-<run id>` path after the rename in step a\) \|/)
   assert.match(u, /\| Queue removal \|[^\n]*Label it a \*\*record\*\*, not undo data\./)
 })
 
@@ -1031,9 +1063,10 @@ test('housekeeping runs in Step 5, and dated copies go only after an empty diff 
   assert.doesNotMatch(early, /dated cop|Rotate/)
 })
 
-test('report: "Needs your decision" holds hard-limit and failed-condition items; 0 to 3 is a target, not a cap', () => {
+test('report: "Needs your decision" holds hard-limit and routed items; 0 to 3 is a target, not a cap', () => {
   const s7 = flat(section('Step 7'))
-  assert.match(s7, /\*\*Needs your decision:\*\* the hard-limit items, and the items that fail a condition of the act rule/)
+  // Updated for round 3: the bullet names what the routing rule sends there, not the act rule.
+  assert.match(s7, /\*\*Needs your decision:\*\* the hard-limit items, and the items that the routing rule sends there: class \(c\) the first time, class \(d\), and class \(a\) after its 3-run escalation\. Account failures go first\./)
   assert.match(s7, /The target is 0 to 3 items\. It is not a cap: never drop or downgrade a hard-limit item to meet it/)
 })
 
@@ -1076,10 +1109,48 @@ test('every "Ruled by" cell of the delete list names a heading or a bold rule ti
   const dangling = []
   for (const row of body.split('\n').filter((l) => l.startsWith('| `'))) {
     const cells = row.split('|').slice(1, -1).map((c) => c.trim())
-    const ref = cells[at]
-    if (!anchors.some((a) => ref.includes(a))) dangling.push(`${cells[0]} -> "${ref}"`)
+    // Tester (gate round 2): each ";"-separated reference must resolve. Before,
+    // one resolving name passed the whole cell, so in a cell like
+    // `"The only copy" (e); "Library fixes": X` a dangling X went unseen.
+    for (const ref of cells[at].split(';').map((r) => r.trim())) {
+      if (!anchors.some((a) => ref.includes(a))) dangling.push(`${cells[0]} -> "${ref}"`)
+    }
   }
   assert.deepEqual(dangling, [], 'these "Ruled by" references resolve to no heading or rule in the skill')
+})
+
+// The "Ruled by" column is how an agent finds the conditions of a delete. A
+// reference that resolves to a real rule that never uses the tag sends the
+// agent to text that does not rule that delete. Each reference shape:
+//   "The only copy" (x)  -> case (x) exists and names the tag
+//   "Section": Title     -> the bold rule Title is inside Section and names the tag
+//   "Section"            -> the section names the tag
+test('every "Ruled by" reference of the delete list points at a rule that uses that tag', () => {
+  const body = subsection(act(), 'The deletes this skill can do')
+  const s5 = section('Step 5')
+  const area = (name) => (name === 'The only copy' ? hardLimit('The only copy.') : subsection(s5, name))
+  const bad = []
+  for (const row of body.split('\n').filter((l) => l.startsWith('| `'))) {
+    const cells = row.split('|').slice(1, -1).map((c) => c.trim())
+    const tag = cells[0]
+    for (const ref of cells[2].split(';').map((r) => r.trim())) {
+      const m = ref.match(/^"([^"]+)"(?: \(([a-z])\)|: (.+))?$/)
+      if (!m) { bad.push(`${tag}: unparsed reference "${ref}"`); continue }
+      const [, name, letter, title] = m
+      let text
+      try { text = area(name) } catch { bad.push(`${tag}: "${name}" is no Step 5 subsection or "The only copy"`); continue }
+      if (letter) {
+        const c = flat(text).match(new RegExp(`\\(${letter}\\) ([^(]*)`))
+        if (!c) bad.push(`${tag}: "${name}" has no case (${letter})`)
+        else if (!c[1].includes(tag)) bad.push(`${tag}: case (${letter}) of "${name}" does not name ${tag}`)
+      } else if (title) {
+        const b = text.split(/^- /m).find((x) => x.startsWith(`**${title}.`) || x.startsWith(`**${title}:`))
+        if (!b) bad.push(`${tag}: no bold rule "${title}" in "${name}"`)
+        else if (!b.includes(tag)) bad.push(`${tag}: "${name}": ${title} does not name ${tag}`)
+      } else if (!text.includes(tag)) bad.push(`${tag}: "${name}" does not name ${tag}`)
+    }
+  }
+  assert.deepEqual(bad, [], 'these "Ruled by" references do not lead to a rule that uses the tag')
 })
 
 test('every tag on the closed delete list is used by a rule outside the list itself (no dead tags)', () => {
@@ -1090,7 +1161,10 @@ test('every tag on the closed delete list is used by a rule outside the list its
 test('Step 5 fix bullets take no hard-limit action: no restart, no re-encode, no monitoring turned on, no item removed or unmonitored', () => {
   assert.match(flat(hardLimits()), /^\s*Do these only after the user answers, and put each one under "Needs your decision"/)
   // Updated in gate round 3 (Design A): the one compose edit (the probe) is gone from the exceptions.
-  assert.match(flat(hardLimits()), /There are only these exceptions: the two delete cases in "The only copy", the API-key copy in "Money and credentials", and the restarts and starts that "Restart any container" lists\. The skill/)
+  // Updated for the `upgraded` delete: "The only copy" has three cases now, (a) to (c).
+  // Updated for the regressed-upgrade block actions: the carve-out in "Policy and taste" is an exception too.
+  // Updated for cases (d) `regressed-upgrade` and (e) `failed-replacement`: "The only copy" has five cases now.
+  assert.match(flat(hardLimits()), /There are only these exceptions: the five delete cases in "The only copy", the API-key copy in "Money and credentials", the block actions in "Policy and taste", and the restarts and starts that "Restart any container" lists\. The skill/)
   const s5 = section('Step 5')
   const fixes = ['Queue fixes', 'Library fixes', 'Housekeeping'].flatMap((t) => bullets(subsection(s5, t)))
   const banned = [/\brestart/i, /\bre-?encode/i, /\bturn on monitoring|\bset (it )?monitored|\bmonitor (it|the item)\b/i,
@@ -3314,4 +3388,925 @@ test('PROPOSED CONTRACT: Step 7 sums the repeated stale pause-file alerts (count
 // back to the time of the last audit, or report the time of the oldest line read.
 test('PROPOSED CONTRACT: the watchdog log that Step 3 reads covers the time since the last audit, or the report gives the time of its oldest line', { todo: true }, () => {
   assert.match(flat(section('Step 3')), /watchdog[^.]*log[^.]*(since the (time of the )?last audit|back to the (time of the )?last audit|oldest line)/)
+})
+
+// --- Better copy of a movie (the `upgraded` delete) ---------------------------
+//
+// Radarr deletes the old movie file when Manual Import brings in a better one,
+// so this import is a delete of a library video. These tests pin that the
+// delete sits in the closed list and in "The only copy", that every check runs
+// before the import, and that a failed upgrade with no recycle bin never
+// deletes the only copy left. A pass proves only that the text states these
+// rules. It does not prove the Radarr quality-order or Manual Import behavior.
+
+// Updated for episodes: the rule is "Better copy of a movie or episode" now.
+const betterCopy = () => queueFix('Better copy of a movie or episode.')
+
+test('the `upgraded` delete is case (c) of "The only copy", and its checks run before the import', () => {
+  const only = hardLimit('The only copy.')
+  // Updated for episodes: case (c) covers Sonarr Manual Import too.
+  assert.match(only, /\(c\) `upgraded`: a better copy of the same movie or episode passes every check in "Better copy of a movie or episode" in "Queue fixes"/)
+  assert.match(only, /Those checks run before the import, because Sonarr and Radarr delete the old file when they import the new one/)
+  const row = subsection(act(), 'The deletes this skill can do').split('\n').find((l) => l.startsWith('| `upgraded` |'))
+  assert.ok(row, 'no `upgraded` row in the delete list')
+  // Updated for episodes: the row names Sonarr too.
+  assert.match(row, /Old file of a movie or episode that a better copy replaced through Sonarr or Radarr Manual Import/)
+  // Updated for the recycle-bin requirement: an upgrade imports only with a recycle bin, so no permanent delete is left.
+  assert.match(row, /\(goes to the recycle bin\)/)
+  assert.doesNotMatch(row, /permanent delete/)
+})
+
+test('better copy: every condition is stated, and the quality comes from records, not the release name', () => {
+  const b = betterCopy()
+  // Updated for episodes and the upgrade definition: same or higher quality, from the movie or episode file record.
+  assert.match(b, /A download for a movie or an episode that already has a file replaces that file only when it is an upgrade\. It is an upgrade when all of these are true/)
+  assert.match(b, /quality is the same as or higher than the quality of the current file, in the order of the quality profile of the item/)
+  assert.match(b, /new quality from the Manual Import preview or the parse API, and the old quality from the movie file or episode file record/)
+  assert.match(b, /A release name alone is not evidence/)
+  // Updated for episodes: the runtime comes from Sonarr or Radarr.
+  assert.match(b, /The title and year agree, and the ffprobe runtime is within 25% of the Sonarr or Radarr metadata runtime/)
+  assert.match(b, /ffprobe shows a real video of normal length, with audio in the original language/)
+  assert.match(b, /If the current file has English subtitles, the new file has them too, embedded or as an English sidecar in the download/)
+  // Updated for the resume point: it is no check of the upgrade definition; it holds the import and never blocklists.
+  // Updated for round 3: the Infuse-over-SMB stop is class (d); a resume point or a session is a `resume-point` deferral.
+  assert.match(b, /Before the import, the resume-point rule must pass, with any standing answer applied\. If the Infuse-over-SMB stop applies and no standing answer names upgrades, route the item as class \(d\)\. If a Jellyfin resume point or a playing session blocks it, defer it under class \(a\) with `resume-point`\. A failed read defers it with `api-read-failed`\. A resume point never blocklists a release\./)
+  assert.match(b, /`upgradeAllowed` on and the new quality is `allowed` in it/)
+})
+
+test('better copy: "not an upgrade" and "already imported" stay with "Not wanted"', () => {
+  assert.match(betterCopy(), /does not apply when the block reason is "not an upgrade" or "already imported": "Not wanted" applies/)
+  queueFix('Not wanted.')
+})
+
+test('better copy: the record comes first, then a single-file Manual Import, then the queue row goes with no blocklist', () => {
+  const b = betterCopy()
+  inOrder(b, ['Record the old file first (see "Undo data")', 'Then use Manual Import by download ID, with explicit IDs, for that one file only'], 'better copy')
+  // Updated for episodes: Sonarr replaces an episode file the same way.
+  assert.match(b, /Sonarr or Radarr replaces the old file \(`upgraded`\)/)
+  // A torrent that imported fine keeps seeding: same rule as every other complete torrent.
+  assert.match(b, /remove it with `blocklist=false`, and `removeFromClient=false` for a complete torrent/)
+  assert.match(b, /In a pack, judge each file by itself, and leave a file that fails/)
+  // Updated for the "Not wanted" split: a proven fail goes to "Not wanted"; only cannot-evaluate is held for the user.
+  // Updated for packs: only a single-file download goes to "Not wanted"; a pack with an imported file is never blocklisted.
+  // Updated for packs and the routing rule: the pack removal keeps the client data, a held file defers the pack, and cannot-evaluate defers under class (a).
+  // Updated for round 3: each pack deferral names `pack-partial`, and a cannot-evaluate deferral names `api-read-failed`.
+  assert.match(b, /If a check is proven to fail for a single-file download, "Not wanted" applies\. In a pack from which any file was imported, never blocklist the release: remove the queue row with `blocklist=false` and `removeFromClient=false`, and report each file left behind under "Left as is"\. If any file of the pack is held because a check cannot be evaluated, do not remove the queue row: defer the pack under class \(a\) of the routing rule with `pack-partial`\. A pack that is still downloading or still importing is deferred under class \(a\) with `pack-partial` too\. If a check cannot be evaluated, the item stays held: defer it under class \(a\) with `api-read-failed`\. A codec that the bundled ffprobe cannot read is a deferral with the reason code `cannot-probe`\./)
+})
+
+// Invariant: with no recycle bin, the old file is gone after the import, so the
+// new file is the only copy. A failed Step 6 must never delete it.
+// Updated for the recycle-bin requirement: an upgrade never imports without a recycle bin, so the rollback always has the old file.
+test('better copy: an upgrade needs a recycle bin, and a failed upgrade rolls back through "Restore from the recycle bin"', () => {
+  const b = betterCopy()
+  assert.match(b, /An upgrade imports only when Sonarr or Radarr has a recycle bin set\. With none, route the item as class \(c\) of the routing rule\./)
+  assert.match(b, /If the new file fails Step 6, run "Restore from the recycle bin" with the delete tag `failed-replacement`\./)
+  assert.doesNotMatch(b, /With no recycle bin, the new file is the only copy/)
+  const row = subsection(act(), 'The deletes this skill can do').split('\n').find((l) => l.startsWith('| `failed-replacement` |'))
+  // Updated for episodes: the rule title names episodes.
+  assert.match(row, /"Queue fixes": Better copy of a movie or episode \|/)
+})
+
+test('better copy: "Import blocked, identity proven" still imports only into movies with no file, and points to the new rule', () => {
+  const b = queueFix('Import blocked, identity proven.')
+  // Updated for episodes: an episode that has a file goes to the better-copy rule too.
+  assert.match(b, /Import only into episodes or movies that have no file\. For an episode or a movie that has a file, see "Better copy of a movie or episode"\./)
+})
+
+test('better copy: the undo row, the Step 6 check, and the report line all name `upgraded`', () => {
+  const u = subsection(section('Step 5'), 'Undo data')
+  // Updated for the recycle-bin requirement and sidecars: the row records the recycle-bin path of the file and of each sidecar.
+  // Updated for round 3: after a rollback, the undo data names the `.audit-<run id>` path after the rename in step a, for the file and each sidecar.
+  assert.match(u, /\| `upgraded` replacement \| Old path, size, quality, a short ffprobe summary, the recycle-bin path \(after a rollback, the `\.audit-<run id>` path after the rename in step a\), and the recycle-bin path of each sidecar \(after a rollback, its `\.audit-<run id>` path after the rename in step a\) \|/)
+  // Updated for cases (d) and (e): Step 6 checks that the restored old file is back.
+  assert.match(flat(section('Step 6')), /After an "only copy" delete, make sure that \(a\) the replacement passed, \(b\) a search started, or \(c\) the `upgraded` file passed\. For \(d\) and \(e\), make sure that the restored old file is back at its old path and is the file of the item that its record names\./)
+  assert.match(flat(section('Step 7')), /For each renamed, moved, or upgraded item, say that its played status can reset/)
+})
+
+test('better copy: each quoted rule name in the bullet resolves to a heading or a bold rule title', () => {
+  const anchors = [
+    ...[...skill.matchAll(/^#{2,3} (.+)$/gm)].map((m) => m[1].trim()),
+    ...[...skill.matchAll(/^\s*- \*\*([^*]+)\*\*/gm)].map((m) => m[1].trim().replace(/[.:]$/, '')),
+  ]
+  // Updated for episodes: the rule title is "Better copy of a movie or episode".
+  for (const ref of ['Undo data', 'Not wanted', 'Queue fixes', 'Better copy of a movie or episode', 'The only copy']) {
+    assert.ok(anchors.includes(ref), `"${ref}" is no heading or bold rule title`)
+  }
+})
+
+// Regression pin (was a defect proof before 216fe9f). Step 3 says it collects
+// what Step 5 uses, and the better-copy rule decides on `upgradeAllowed`, the
+// `allowed` qualities of the item's quality profile, and the quality in the movie
+// file or episode file record. Without these reads an agent improvises them or
+// never gets past "cannot evaluate".
+// Tester: renamed (the rule covers episodes now) and the episode file and the
+// `allowed` list added, which the old version did not check.
+test('Step 3 reads the quality-profile and file-record inputs that "Better copy of a movie or episode" decides on', () => {
+  const s3 = flat(section('Step 3'))
+  assert.ok(s3.includes('`upgradeAllowed`'), 'Step 3 does not read `upgradeAllowed` of the quality profile')
+  assert.ok(s3.includes('`allowed` qualities in profile order'), 'Step 3 does not read the `allowed` qualities in profile order')
+  // Updated for the cutoff: the upgrade rule counts a higher quality only when the current file is below the cutoff of the profile.
+  assert.match(s3, /its quality profile \(`upgradeAllowed`, the `cutoff`, and the `allowed` qualities in profile order\)/, 'Step 3 does not read the `cutoff` of the quality profile')
+  assert.match(betterCopy(), /the current file is below the cutoff of the quality profile/)
+  assert.match(s3, /its movie file or episode file record \(quality\)/, 'Step 3 does not read the quality of the current movie or episode file')
+})
+
+test('with Infuse over SMB, an upgrade goes under "Needs your decision" like a rename, move, or remux', () => {
+  // An upgrade changes the file path just as a rename does, so Infuse loses its progress.
+  // The Infuse bullet of the resume-point rule names only rename, move, and remux.
+  assert.match(flat(act()), /If Infuse reads the library over SMB, put each rename, move, remux, and upgrade under "Needs your decision"/)
+})
+
+// --- Regressed upgrade (the `regressed-upgrade` delete) -----------------------
+//
+// Sonarr or Radarr can import a file as an upgrade that is worse than the file it
+// replaced: a different title, or a file that lost a required or wanted track.
+// These tests pin that the skill finds such an import from the history and the
+// recycle bin, puts the old file back by the item ID in the history record (never
+// by the file name), blocklists the release every time, and maps each reason to
+// exactly one block action, the only config writes that "Policy and taste" allows.
+// A pass proves only that the text states these rules. It does not prove the
+// Sonarr or Radarr history, recycle-bin, release-profile, or parse API behavior.
+
+const regressed = () => queueFix('Regressed upgrade.')
+
+test('regressed upgrade: Step 4 finds it from the Upgrade delete in the history and the old file in the recycle bin', () => {
+  const q = subsection(section('Step 4'), 'Queue and downloads')
+  assert.match(flat(q), /Examine each Sonarr and Radarr queue item, each torrent, each SABnzbd job, and each import in scope for these faults/)
+  const row = q.split('\n').find((l) => l.startsWith('| Regressed upgrade |'))
+  assert.ok(row, 'no Regressed upgrade row in "Queue and downloads"')
+  assert.match(row, /the Sonarr or Radarr history shows the old file deleted with the reason Upgrade/)
+  assert.match(row, /The new file fails a check that the old file, still in the recycle bin, passes/)
+  assert.match(row, /not the title \(the runtime is more than 25% different from the metadata runtime while the old runtime is within 25%, or the guard release profile of the item should have blocked the release\)/)
+  assert.match(row, /lost audio in the original language, lost English subtitles \(embedded or sidecar\), or lost English audio/)
+})
+
+test('regressed upgrade: Step 3 reads the history, the old file in the recycle bin, and the release profiles and custom formats', () => {
+  const s3 = flat(section('Step 3'))
+  assert.match(s3, /22\. For each import in scope, read the Sonarr or Radarr history of its item/)
+  assert.match(s3, /Each `episodeFileDeleted` or `movieFileDeleted` event with the reason Upgrade, and the import event \(`downloadFolderImported`\) that came with it, with its download ID and release name/)
+  // Updated for the shared restore: every subtitle sidecar is read, because every one comes back.
+  assert.match(s3, /its path in the recycle bin, and the `ffprobe` of item 1 on it, plus every subtitle sidecar next to it/)
+  assert.match(s3, /The release profiles, with their tags and ignored terms, and the custom formats, with their conditions/)
+  assert.match(flat(section('Step 1')), /the known-bad release groups, the custom format for releases with no English subtitles,/)
+})
+
+test('regressed upgrade: the delete is on the closed list and goes through Sonarr or Radarr into the recycle bin', () => {
+  const row = subsection(act(), 'The deletes this skill can do').split('\n').find((l) => l.startsWith('| `regressed-upgrade` |'))
+  assert.ok(row, 'no `regressed-upgrade` row in the delete list')
+  // Updated for case (d): the "Ruled by" cell points at "The only copy" first.
+  assert.match(row, /New file of an import that replaced a file and fails a check that the old file passes, deleted through Sonarr or Radarr into the recycle bin \| "The only copy" \(d\); "Queue fixes": Regressed upgrade \|/)
+  // Updated for the shared restore: the delete is step b of "Restore from the recycle bin", with this tag.
+  assert.match(regressed(), /Do steps a and b of "Restore from the recycle bin", with the delete tag `regressed-upgrade`/)
+  assert.match(flat(subsection(section('Step 5'), 'Restore from the recycle bin')), /b\. Delete the new file through Sonarr or Radarr, with the delete tag of the caller\./)
+})
+
+test('regressed upgrade: no question, only when no session plays the item, and the steps come in order', () => {
+  const b = regressed()
+  assert.match(b, /Fix it with no question when Step 4 finds it and no current session plays the item\. If a session plays it, try again later in the run/)
+  // The fix puts back the file the item had, so the Infuse stop (which asks) must not hold it.
+  assert.match(b, /The fix puts back the file that the item had, so the resume-point rule and its Infuse stop do not apply/)
+  // Updated for the shared restore: steps 2 to 4 run the steps of "Restore from the recycle bin" in order.
+  inOrder(b, ['Record the undo data (see "Undo data")',
+    'Do steps a and b of "Restore from the recycle bin", with the delete tag `regressed-upgrade`',
+    'Do steps c and d of "Restore from the recycle bin"',
+    'Do step e of "Restore from the recycle bin", with the `episodeFileDeleted` or `movieFileDeleted` history record of the old file',
+    'Mark the release that caused the regression as failed', 'Do the one block action of the reason'], 'regressed upgrade')
+})
+
+// Invariant: the identity of a restored file comes from the history record, never
+// from its name. A name can belong to the wrong show, which is how the fault began.
+test('regressed upgrade: each restored file is identified by the item ID in its history record, and a mismatch goes back out', () => {
+  // Updated for the shared restore: step e of "Restore from the recycle bin" holds this rule once for all three rollbacks.
+  assert.match(regressed(), /Do step e of "Restore from the recycle bin", with the `episodeFileDeleted` or `movieFileDeleted` history record of the old file/)
+  const r = flat(subsection(section('Step 5'), 'Restore from the recycle bin'))
+  assert.match(r, /e\. Take the item of each restored file from the item ID of its history record, never from the file name\. If the rescan maps a file to a different item, move it back to the recycle bin, and put the item under "Needs your decision"\./)
+})
+
+test('regressed upgrade: the release is blocklisted every time, and the two-failure limit stops a loop', () => {
+  const b = regressed()
+  assert.match(b, /Mark the release that caused the regression as failed through the Sonarr or Radarr history \(`\/history\/failed`\)\. This blocklists it\. Do this every time/)
+  assert.match(b, /"A fix that failed two times" in "Hard limits" stops a loop/)
+  hardLimit('A fix that failed two times')
+})
+
+test('regressed upgrade: each reason maps to exactly one block action, in a fixed order', () => {
+  const b = regressed()
+  assert.match(b, /Do the one block action of the reason\. If the new file fails more than one check, use the first reason in this list/)
+  inOrder(b, ['**Not the title:**', '**Lost English subtitles:**', '**Lost audio in the original language, or lost English audio:**'], 'block actions')
+  assert.match(b, /These block actions are the only config writes of this fix\. "Policy and taste" in "Hard limits" limits them/)
+})
+
+test('regressed upgrade: not the title appends a term to the existing guard profile only, and never to a group list', () => {
+  const b = regressed()
+  // Updated for the guard-profile create: the term goes to the guard profile, existing or new, only after its tests pass.
+  assert.match(b, /\*\*Not the title:\*\* add an ignored term to the guard release profile of the item\. A guard release profile is a release profile that is tagged only for that series or movie/)
+  // Updated for the two-way test over the whole series: the term must match the bad name and no current file of the series or movie.
+  // Updated for round 3: the known-good names leave out the new import and add the import release name of the old file.
+  assert.match(b, /Before you save the term, test it against the bad release name: it must match\. Also test it against the known-good names: the release name of each current file of the series or movie other than the new import that is rolled back, plus the release name of the import event of the old file\. None of them can match\./)
+  // Updated for the routing rule: a known-good match saves nothing, blocklists only, and is reported, not asked.
+  assert.match(b, /If a known-good name matches, save no term\. The blocklist of step 5 is the only action: report it under "Left as is"\./)
+  assert.match(b, /If the tests pass, append the term to the existing guard release profile\./)
+  assert.match(b, /If the same item regresses again for not the title, put it under "Needs your decision"\./)
+  assert.match(b, /Never put the group on a group list: an identity failure never counts toward a group list/)
+})
+
+// The custom-format append is the only automatic group-list write. It needs two
+// releases (two download IDs) and a parse-API proof, because a saved condition
+// can still match nothing.
+test('regressed upgrade: lost English subtitles appends the group only after two releases, and the parse API must prove the block', () => {
+  const b = regressed()
+  assert.match(b, /\*\*Lost English subtitles:\*\* append the release group to the existing release-group condition of the custom format for releases with no English subtitles/)
+  // Updated for the threshold: only lost-English-subtitles regressions count toward the two download IDs.
+  assert.match(b, /Do this only when that group caused lost-English-subtitles regressions in two different releases \(two download IDs\), in this run or in the kept run folders\. Regressions for other reasons do not count\. If not, the blocklist of step 5 is the only action/)
+  // Updated for a missing custom format or condition: no edit, and the item is a proposal for the user.
+  // Updated for the routing rule: a missing custom format or condition is a setup gap (class (c)), not a per-item question.
+  assert.match(b, /If memory records no custom format for releases with no English subtitles, or that custom format has no release-group condition, the blocklist of step 5 is the only action, and the gap is a setup gap: route it as class \(c\)\./)
+  // Updated for the two-way proof: the bad name must match, the restored old file must not, and a failed proof rolls back.
+  assert.match(b, /After the edit, send two release names to the Sonarr or Radarr parse API\. The release name that caused the regression must match that custom format\. The release name of the restored old file must not match it\. If either check fails, write back the old condition value from the undo data\. Then the blocklist of step 5 is the only action, and the custom format is a setup gap: route it as class \(c\) one time for that custom format, not for each item\./)
+  assert.match(b, /a release matches a custom format only when it matches at least one condition of each condition type\. So a saved edit does not prove that the block works/)
+})
+
+test('regressed upgrade: lost audio is blocklist only, and a placeholder group never goes on a group list', () => {
+  const b = regressed()
+  assert.match(b, /\*\*Lost audio in the original language, or lost English audio:\*\* the blocklist of step 5 is the only action/)
+  // Updated for placeholder groups: a lost-English-subtitles regression from such a release gets the blocklist only, not a guard term.
+  assert.match(b, /A placeholder group name \(none, unknown, or a "no group" tag\) never goes on a group list\. For a lost-English-subtitles regression from such a release, the blocklist of step 5 is the only action/)
+  assert.doesNotMatch(b, /It takes the "Not the title" action/)
+})
+
+test('regressed upgrade: "Policy and taste" allows only appends to existing conditions and guard terms, with undo data', () => {
+  const p = hardLimit('Policy and taste.')
+  assert.match(p, /The one exception is the block actions in "Regressed upgrade" in "Queue fixes"/)
+  assert.match(p, /Append only to an existing custom-format condition, or to the ignored terms of an existing guard release profile/)
+  // Updated for the guard-profile create: the one create is named, and every other create stays forbidden.
+  assert.match(p, /The one create is a guard release profile with ignored terms only, and its new tag, as "Not the title" in "Regressed upgrade" says\. Never create a custom format or any other release profile\. Never change a score, or the profiles that score it/)
+  // Updated for the rollback noun: the undo data names what each kind of append writes back.
+  assert.match(p, /Record the old value as undo data: the old term list of a release profile, or the old condition value of a custom format\. Record the new value in memory and in the vault runbook/)
+})
+
+test('regressed upgrade: "Bad release groups" stays a proposal, except the lost-English-subtitles append', () => {
+  const b = queueFix('Bad release groups.')
+  assert.match(b, /propose it under "Needs your decision"/)
+  assert.match(b, /The one exception to the proposal is the lost-English-subtitles append in "Regressed upgrade", which the skill does by itself/)
+})
+
+test('regressed upgrade: undo data, the Step 6 check, and the two pitfalls', () => {
+  const u = subsection(section('Step 5'), 'Undo data')
+  // Updated for sidecars: the undo row records where each sidecar was in the recycle bin.
+  // Updated for the threshold count: the row also keeps the reason, the group, and the download ID, so a later run can count from kept run folders alone.
+  // Updated for round 3: the undo data names the `.audit-<run id>` path after the rename in step a, for the file and each sidecar.
+  assert.match(u, /\| `regressed-upgrade` restore \| Old path, the `\.audit-<run id>` path after the rename in step a, the `\.audit-<run id>` path of each sidecar after the rename in step a, the ffprobe of both files, the history record, the regression reason, the release group, and the download ID \|/)
+  assert.match(u, /\| Block-action append \| The release profile or custom format, and its old value: the old term list of a release profile, or the old condition value of a custom format \|/)
+  assert.match(u, /\| Guard profile create \| The ID of the new release profile, and its tag \|/)
+  const s6 = flat(section('Step 6'))
+  assert.match(s6, /13\. After a "Regressed upgrade" fix, make sure that each restored file is the episode file or movie file of the item that its history record names\. It passes the 25% runtime check, and it has the tracks that the new file did not have\. Its file owner and mode match the other files in its folder/)
+  const p = flat(section('Known pitfalls'))
+  assert.match(p, /A series guard release profile that matches only `Title \(Year\)` misses release names with the year after the episode number, or with dots \(`Title\.S01E02\.Year\.\.\.`\)\. Test each new term against real release names before you save it/)
+  assert.match(p, /In Sonarr and Radarr, a release matches a custom format only when it matches at least one condition of each condition type\. A saved edit to one condition does not prove a block\. Confirm it with the parse API/)
+})
+
+// --- Better copy of a movie or episode: the upgrade definition and identity ---
+//
+// An upgrade must dominate the current file: same or higher quality, no lost
+// track, and either higher quality or an added required track. An episode with a
+// file can prove its series by a unique title or by a runtime pattern. These
+// tests pin those rules and the "Not wanted" split. A pass proves only that the
+// text states them. It does not prove the Sonarr lookup or parse behavior.
+
+// Updated for the gate ruling: a lower quality that adds a track is a proven fail ("Not wanted"), and a higher quality needs a current file below the cutoff.
+test('better copy: an upgrade dominates the current file, respects the cutoff, and a lower quality that adds a track goes to "Not wanted"', () => {
+  const b = betterCopy()
+  assert.match(b, /It keeps each required track, and English audio if the current file has it/)
+  // Updated for ruling 7 as its owner clarified it: an added track counts at the same or a higher quality.
+  assert.match(b, /Its quality is higher and the current file is below the cutoff of the quality profile, or its quality is the same or higher and it adds a required track that the current file does not have, embedded or as a sidecar/)
+  assert.match(b, /A file of lower quality that adds a track is not an upgrade: "Not wanted" applies\./)
+  assert.doesNotMatch(b, /adds a track is not an upgrade\. It stays held/)
+})
+
+// Precedence: the app's own "not an upgrade" or "already imported" reason wins over any other block reason.
+test('better copy: a block reason of "not an upgrade" or "already imported" sends the item to "Not wanted", whatever the other reasons are', () => {
+  assert.match(betterCopy(), /If the block reasons include "not an upgrade" or "already imported", "Not wanted" applies, whatever the other reasons are/)
+})
+
+test('better copy: an episode passes "Import blocked, identity proven", and an identity block reason needs path A or path B', () => {
+  const b = betterCopy()
+  assert.match(b, /An episode must also pass the other checks of "Import blocked, identity proven"\. For a block reason that questions the identity \("matched by ID", "unexpected considering"\), one of these two paths proves the series instead/)
+  assert.match(b, /Path A, a unique title: the Sonarr series lookup on the series title in the parse result of the release name returns exactly one series, and it has the TVDB ID of this series\. Or the episode title or the air date in the file name agrees/)
+  assert.match(b, /On both paths, the parse result and the preview agree on one episode for each file, and each file passes the 25% metadata runtime check\./)
+  // Updated for the identity ruling: no path means "identity not proven": remove and block, keep the current file, report it as fixed.
+  assert.match(b, /If no path passes, the identity is not proven: "Import blocked, identity not proven" applies\. It removes and blocks the download \(`queue-removal`\), and the current file stays\. Report it under "Fixed" as "identity not proven; current file kept"\./)
+})
+
+test('better copy: path B needs at least 3 files, a tight runtime match, a wide spread, sound anchors, and no chaining', () => {
+  const b = betterCopy()
+  inOrder(b, ['Path B, a runtime pattern: all of these are true',
+    'The release holds at least 3 files for the series',
+    'The runtime of each file is within the tolerance of the file that is now on its episode. The tolerance is 1 min or 2% of that runtime, whichever is larger',
+    'The longest and the shortest of those current files differ by more than 3 times the largest tolerance',
+    'Each current file passes the 25% metadata runtime check itself',
+    'No current file came in through path B, so path B never builds on path B'], 'path B')
+  // The no-chaining check needs a record of the path of each earlier import.
+  assert.match(b, /The Manual Import record names the path/)
+  assert.match(subsection(section('Step 5'), 'Undo data'), /\| Manual Import \| Download ID, item IDs, mode, and for an episode with a file, the identity path \(A or B\) \|/)
+})
+
+test('better copy: Step 3 reads the episode file record and the series lookup', () => {
+  const s3 = flat(section('Step 3'))
+  assert.match(s3, /For each movie or episode with an import-blocked queue item that already has a file: its quality profile/)
+  assert.match(s3, /its movie file or episode file record \(quality\)/)
+  assert.match(s3, /For each such episode whose block reason questions the identity: the Sonarr series lookup on the series title in the parse result/)
+})
+
+// Invariant: blocklist only on a check proven to fail. The Sonarr or Radarr
+// "not an upgrade" reason keeps its old no-blocklist removal, and cannot-evaluate
+// is held.
+test('"Not wanted": the app\'s own reason is removed with no blocklist, a proven fail is removed and blocked, cannot-evaluate is held', () => {
+  const n = queueFix('Not wanted.')
+  assert.match(n, /If the block reason of Sonarr or Radarr says that the file is not an upgrade, or that the item already has this file, remove the queue row, and the download data that nothing seeds \(`not-wanted`\)\. Do not blocklist it/)
+  assert.match(n, /If another blocked download for an item that has a file is proven to fail the upgrade definition in "Better copy of a movie or episode", remove and block it \(`queue-removal`\)/)
+  // Updated for the gate ruling: a lower quality that adds a track is no longer held; it is a proven fail like any other.
+  assert.match(n, /remove and block it \(`queue-removal`\)\. Blocklist only on a check that is proven to fail\. If a check cannot be evaluated, the item stays held/)
+  assert.doesNotMatch(n, /A file of lower quality that adds a track stays held/)
+  const row = subsection(section('Step 4'), 'Queue and downloads').split('\n').find((l) => l.startsWith('| Not wanted |'))
+  assert.match(row, /Or a blocked download for an item that has a file is proven to fail the upgrade definition in "Better copy of a movie or episode"/)
+})
+
+// --- Resume points: a standing answer lifts only the classes its words name ----
+
+test('resume points: a standing answer lifts the Infuse stop only for the classes it names, and a playing session still blocks', () => {
+  const a = flat(act())
+  assert.match(a, /A standing answer removes this stop for the classes its words name/)
+  assert.match(a, /If a standing answer names upgrades, it removes this stop and the resume-point stop for upgrades only\. A current session that plays the file still stops the upgrade/)
+  // The old wording let one answer about lost progress lift renames, moves, and remuxes too.
+  assert.doesNotMatch(a, /A standing answer that accepts the loss of Infuse progress removes this stop/)
+})
+
+// --- Tester additions: cross-references and consistency of the upgrade rules --
+//
+// A pass proves only that the text is self-consistent: counts, step numbers, and
+// the reasons of Step 4 line up with the rules of Step 5. It does not prove any
+// Sonarr or Radarr behavior.
+
+// The intro of "Hard limits" names how many delete cases "The only copy" has.
+// When a case is added (as (c) was here), a stale count tells the agent that a
+// listed case is not an exception.
+test('Hard limits: the count of delete cases in the intro matches the lettered cases of "The only copy"', () => {
+  const words = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6 }
+  const m = flat(hardLimits()).match(/the (\w+) delete cases in "The only copy"/)
+  assert.ok(m, 'the intro of "Hard limits" does not count the delete cases of "The only copy"')
+  const cases = [...hardLimit('The only copy.').matchAll(/\(([a-z])\) `[a-z-]+`:/g)].map((x) => x[1])
+  assert.deepEqual(cases, 'abcdef'.slice(0, cases.length).split(''), `cases are not lettered a, b, c...: ${cases.join(',')}`)
+  assert.equal(words[m[1]], cases.length, `the intro says "${m[1]}", but "The only copy" has ${cases.length} cases`)
+})
+
+// "the blocklist of step 5" is a numeric cross-reference inside the bullet. A
+// new step or a reorder would point it at the wrong action with no other test
+// noticing.
+test('regressed upgrade: the steps are numbered 1..6, and each "step N" reference points at the mark-failed step', () => {
+  const raw = rawBullet(queueFixes(), 'Regressed upgrade.')
+  const steps = [...raw.matchAll(/^ +(\d+)\. (.*)$/gm)]
+  assert.deepEqual(steps.map((s) => Number(s[1])), [1, 2, 3, 4, 5, 6], 'the fix steps are not numbered 1..6')
+  const refs = [...flat(raw).matchAll(/\bstep (\d+)\b/g)].map((r) => Number(r[1]))
+  assert.ok(refs.length >= 2, `only ${refs.length} "step N" references found; the scan is not seeing the block actions`)
+  // Updated for round 3: with no grab record, step 5 says "still do step 6". That is the one reference to step 6.
+  assert.equal(refs.filter((n) => n === 6).length, 1, 'step 6 is referenced other than by the no-grab-record sentence')
+  assert.match(flat(raw), /skip this step only, and still do step 6\./)
+  assert.match(steps[5][2], /^Do the one block action of the reason/)
+  for (const n of refs.filter((n) => n !== 6)) {
+    assert.ok(steps[n - 1], `"step ${n}" names no step of the fix`)
+    assert.match(steps[n - 1][2], /^Mark the release that caused the regression as failed/, `"step ${n}" is not the mark-failed step`)
+  }
+})
+
+// Invariant: every check that Step 4 can fail a regressed upgrade on has exactly
+// one block action in Step 5. A check with no action leaves the agent with no
+// rule; an action with no check is dead text.
+test('regressed upgrade: each check of the Step 4 row has one block action in Step 5, and each action has a check', () => {
+  const row = subsection(section('Step 4'), 'Queue and downloads').split('\n').find((l) => l.startsWith('| Regressed upgrade |'))
+  assert.ok(row, 'no Regressed upgrade row in "Queue and downloads"')
+  const labels = [...rawBullet(queueFixes(), 'Regressed upgrade.').matchAll(/^ +- \*\*([^*]+):\*\*/gm)].map((m) => m[1].toLowerCase())
+  assert.equal(labels.length, 3, `block-action labels: ${labels.join(' | ')}`)
+  const checks = ['not the title', 'lost audio in the original language', 'lost english subtitles', 'lost english audio']
+  for (const c of checks) {
+    assert.ok(row.toLowerCase().includes(c), `the Step 4 row does not name the check "${c}"`)
+    assert.equal(labels.filter((l) => l.includes(c)).length, 1, `the check "${c}" maps to ${labels.filter((l) => l.includes(c)).length} block actions`)
+  }
+  for (const l of labels) assert.ok(checks.some((c) => l.includes(c)), `the block action "${l}" has no check in Step 4`)
+})
+
+// Markdown nests a list item by its indent. Under "6. " the children sit at 3
+// spaces, under "22. " at 4. A child at a width between the two renders by luck,
+// and the next edit that trusts it nests a bullet under the wrong parent.
+// Defect proof: f45668b re-indented one child of item 6 from 3 to 4 spaces.
+test('Step 3: each nested bullet is indented to the content of its numbered item', () => {
+  const bad = []
+  let width = null
+  for (const line of section('Step 3').split('\n')) {
+    const num = line.match(/^(\d+\. )/)
+    if (num) { width = num[1].length; continue }
+    const sub = line.match(/^( +)- /)
+    if (!sub || width === null) continue
+    const n = sub[1].length
+    if (n !== width && n < width + 2) bad.push(`${n} spaces, want ${width}: ${line.trim().slice(0, 70)}`)
+  }
+  assert.deepEqual(bad, [], 'these Step 3 bullets do not line up with their numbered item')
+})
+
+// "The target state" says English audio "never replaces a file that has the
+// required audio and subtitles". "Regressed upgrade" restores the old file when
+// the new file lost English audio, even when the new file has every required
+// track. The owner ruled that the restore is the one exception, so the target
+// state must name it while the restore keeps the lost-English-audio check.
+// Updated for the gate ruling: was a todo contract; the target state now names the exception.
+test('the target state names the "Regressed upgrade" restore as the one exception to "English audio never replaces a file"', () => {
+  const t = flat(section('The target state'))
+  assert.match(t, /It never replaces a file that has the required audio and subtitles, and the skill never gives up a required track to get it\. The one exception: a "Regressed upgrade" fix puts back an old file that had English audio\./)
+  assert.match(queueFix('Regressed upgrade.'), /lost English audio/)
+})
+
+// "The only copy" says "Delete a library video only in one of these cases". The
+// `regressed-upgrade` delete (new file of a regressed import) and the
+// `failed-replacement` delete delete a library video with no question, so each
+// must be a case there, and its row in the delete list must point at that case.
+// Updated for the gate ruling: was a todo contract; the two deletes are cases (d) and (e) now.
+test('every no-question delete of a library video is a case of "The only copy", and its delete-list row points at that case', () => {
+  const only = hardLimit('The only copy.')
+  assert.match(only, /Delete a library video only in one of these cases/)
+  assert.match(only, /\(d\) `regressed-upgrade`: the new file of a Regressed upgrade in "Queue fixes", deleted into the recycle bin while the old file comes back\./)
+  assert.match(only, /\(e\) `failed-replacement`: a replacement that failed Step 6, deleted into the recycle bin while the old file comes back\./)
+  const rows = subsection(act(), 'The deletes this skill can do').split('\n')
+  for (const [t, c] of [['regressed-upgrade', 'd'], ['failed-replacement', 'e']]) {
+    const row = rows.find((l) => l.startsWith(`| \`${t}\` |`))
+    assert.ok(row, `no \`${t}\` row in the delete list`)
+    assert.ok(row.split('|')[3].includes(`"The only copy" (${c})`), `the \`${t}\` row does not point at "The only copy" (${c})`)
+  }
+})
+
+// Fail closed: an Upgrade delete whose old file cannot be checked is reported as
+// "cannot evaluate", and no fix runs on a guess.
+test('regressed upgrade: with no readable old file in the recycle bin, the import is "cannot evaluate" under "Left as is", and no fix runs', () => {
+  const row = subsection(section('Step 4'), 'Queue and downloads').split('\n').find((l) => l.startsWith('| Regressed upgrade |'))
+  assert.ok(row, 'no Regressed upgrade row in "Queue and downloads"')
+  assert.match(row, /If the history shows an Upgrade delete but the old file is not in the recycle bin, no recycle bin is set, or the old file cannot be read, report the import as "cannot evaluate" under "Left as is", with the history record\. No fix runs\./)
+})
+
+// --- Tester additions, gate round 2: the reworked upgrade rules ----------------
+//
+// A pass proves only what the text states. It does not prove any Sonarr or
+// Radarr behavior (recycle-bin naming, `/history/failed` side effects).
+
+// Defect proof. "Better copy" lists "The resume-point rule passes" as one of the
+// checks of the upgrade definition, and "Not wanted" removes and blocks a
+// download that is "proven to fail the upgrade definition". A resume point, a
+// playing session, or the Infuse-over-SMB stop is the state of the viewer, not
+// of the release. As written, a user who is mid-episode gets a correct upgrade
+// blocklisted for good. Invariant: a viewer-state check never blocklists a
+// release. The maker can fix it either way: take the check out of the
+// definition (hold the import instead), or say in the rule that a failure of it
+// holds the item and never blocklists.
+test('better copy: a resume point or a playing session never blocklists the release', () => {
+  const raw = rawBullet(queueFixes(), 'Better copy of a movie or episode.')
+  const def = raw.split(/It is an upgrade when all of these are true:/)[1]?.split(/\n\s*\n/)[0] ?? ''
+  assert.ok(def.trim(), 'no upgrade definition list in "Better copy of a movie or episode"')
+  const viewerCheckInDefinition = /resume[- ]point|session plays|Infuse/i.test(def)
+  // A chunk is one list item or one paragraph, so the exemption may sit in the
+  // sentence after the check that it exempts.
+  const chunks = [...raw.split(/\n(?=\s*- )|\n\s*\n/), queueFix('Not wanted.')].map(flat)
+  const exempt = chunks.some((s) => /resume[- ]point|session plays/i.test(s) &&
+    /\bheld\b|stays held|Needs your decision|never blocklist|not blocklist|no blocklist|`blocklist=false`|later in the run/i.test(s))
+  assert.ok(!viewerCheckInDefinition || exempt,
+    'the resume-point check is part of the upgrade definition, and a proven fail of that definition is removed and blocked ' +
+    '("Not wanted"), so a resume point blocklists a good release; no sentence holds the item instead')
+})
+
+// Invariant: a rollback can only write back what the undo data recorded. The
+// custom-format rollback writes back "the old condition", but the undo row and
+// "Policy and taste" record "its old term list". A Sonarr or Radarr release-group
+// condition holds one regex, not a term list, so an agent that follows the undo
+// row records the wrong thing. The test takes the noun from the rollback
+// sentence, so either text can change to match the other.
+test('regressed upgrade: what the custom-format rollback writes back is what the undo data records', () => {
+  const rollback = regressed().match(/write back the old ([a-z -]+?) from the undo data/)
+  assert.ok(rollback, 'the custom-format rollback no longer writes back from the undo data')
+  const noun = rollback[1]
+  const row = subsection(section('Step 5'), 'Undo data').split('\n').find((l) => l.startsWith('| Block-action append |'))
+  assert.ok(row, 'no "Block-action append" row in "Undo data"')
+  assert.ok(row.includes(`old ${noun}`), `the rollback writes back "the old ${noun}", but the undo row records: ${row}`)
+  assert.ok(flat(hardLimit('Policy and taste.')).includes(`old ${noun}`), `"Policy and taste" does not record "the old ${noun}" as undo data`)
+})
+
+// Every quoted name in the "Regressed upgrade" fix and its Step 4 row must lead
+// somewhere: a heading, a bold rule title, or one of the literal values the
+// skill quotes on purpose. A renamed rule otherwise leaves a dead pointer.
+test('regressed upgrade: each quoted name in the fix and its Step 4 row resolves to a heading or a bold rule title', () => {
+  const anchors = new Set([
+    ...[...skill.matchAll(/^#{2,3} (.+)$/gm)].map((m) => m[1].trim()),
+    ...[...skill.matchAll(/^\s*- \*\*([^*]+)\*\*/gm)].map((m) => m[1].trim().replace(/[.:]$/, '')),
+  ])
+  const literals = new Set(['no group', 'cannot evaluate'])
+  const row = subsection(section('Step 4'), 'Queue and downloads').split('\n').find((l) => l.startsWith('| Regressed upgrade |'))
+  assert.ok(row, 'no Regressed upgrade row in "Queue and downloads"')
+  const refs = [...`${regressed()} ${row}`.matchAll(/"([^"]+)"/g)].map((m) => m[1])
+  assert.ok(refs.length >= 5, `only ${refs.length} quoted names found`)
+  const dangling = [...new Set(refs)].filter((r) => !anchors.has(r) && !literals.has(r))
+  assert.deepEqual(dangling, [], 'these quoted names resolve to no heading, bold rule, or known literal')
+})
+
+// Regression pin for ruling 7 plus f3dd7b4: the cutoff gate applies only to a
+// higher quality. A same-quality copy that adds a required track still counts
+// at or above the cutoff, and the cutoff never lets a lower quality in.
+test('better copy: the cutoff gates only a higher quality; a same-quality copy that adds a track is not cut off', () => {
+  const b = betterCopy()
+  const clause = b.match(/Its quality is higher and the current file is below the cutoff of the quality profile, or (.*?)\./)
+  assert.ok(clause, 'the higher-quality clause no longer names the cutoff')
+  // Updated for ruling 7 as its owner clarified it: the track branch reads "the same or higher", and the cutoff still gates only the quality branch.
+  assert.match(clause[1], /^its quality is the same or higher and it adds a required track/)
+  assert.doesNotMatch(clause[1], /cutoff/, 'the cutoff now gates the same-quality branch too')
+  assert.match(b, /Its quality is the same as or higher than the quality of the current file, in the order of the quality profile of the item/)
+})
+
+// Tester (gate round 2) contract, made real for the shared restore. Step b of the
+// restore deletes the new file into the recycle bin. When the naming format
+// leaves the quality out of the file name, the new and the old file have the
+// same name there. Step a renames the old file and its sidecars inside the
+// recycle bin first, so the delete cannot overwrite the only good copy.
+// Updated for the gate ruling: was a todo contract; the restore renames before any delete.
+test('restore: the old file and its sidecars get a unique name in the recycle bin before any delete', () => {
+  const r = flat(subsection(section('Step 5'), 'Restore from the recycle bin'))
+  inOrder(r, [
+    'a. Before any delete, rename the old file and each of its subtitle sidecars inside the recycle bin. Give each one a unique name with the suffix `.audit-<run id>`, and record those paths in the undo data.',
+    'b. Delete the new file through Sonarr or Radarr, with the delete tag of the caller.',
+    'c. Move the old file and each of its sidecars back to their old paths, without the suffix.',
+    'd. Rescan.',
+    'e. Take the item of each restored file from the item ID of its history record, never from the file name.'], 'the restore procedure')
+  assert.match(r, /The caller names the delete tag: `failed-replacement` or `regressed-upgrade`/)
+})
+
+// One procedure, three callers: a rollback that restates its own steps drifts.
+test('restore: the three rollbacks all run "Restore from the recycle bin", and none restates its steps', () => {
+  assert.match(betterCopy(), /If the new file fails Step 6, run "Restore from the recycle bin" with the delete tag `failed-replacement`\./)
+  assert.match(libraryFix('No audio in the original language.'), /If the replacement fails Step 6, run "Restore from the recycle bin" with the delete tag `failed-replacement`\./)
+  assert.match(regressed(), /Do steps a and b of "Restore from the recycle bin", with the delete tag `regressed-upgrade`/)
+  for (const [name, b] of [['Better copy', betterCopy()], ['No audio', libraryFix('No audio in the original language.')], ['Regressed upgrade', regressed()]]) {
+    assert.doesNotMatch(b, /move the old file back from the recycle bin/i, `${name} restates the restore`)
+  }
+  const u = subsection(section('Step 5'), 'Undo data')
+  // Updated for round 3: after a rollback, the undo data names the `.audit-<run id>` path after the rename in step a, for the file and each sidecar.
+  assert.match(u, /\| Replacement \| Recycle-bin path \(after a rollback, the `\.audit-<run id>` path after the rename in step a\), the paths of both files, and the recycle-bin path of each sidecar \(after a rollback, its `\.audit-<run id>` path after the rename in step a\) \|/)
+  const s3 = flat(section('Step 3'))
+  assert.doesNotMatch(s3, /any English subtitle sidecar next to it/)
+  assert.equal((s3.match(/plus every subtitle sidecar next to it/g) ?? []).length, 2, 'Step 3 items 6 and 22 do not both read every sidecar')
+})
+
+// Tester (gate round 2) contract, made real. `/history/failed` starts the app's
+// own search when `autoRedownloadFailed` is on. The skill counts that search as
+// its one search, and starts no search when the setting is off.
+// Updated for the gate ruling: was a todo contract; the step names the search and counts it.
+test('regressed upgrade: the search that marking the release failed starts is counted as the one search', () => {
+  const b = regressed()
+  assert.match(b, /When `autoRedownloadFailed` is on \(Step 3 item 18\), marking the release failed starts the app's own search\. Count it as the one search for the item in this run, and start no other\. When it is off, start no search\. The restored file is the item's file\./)
+  assert.ok(section('Step 3').includes('`autoRedownloadFailed`'), 'Step 3 does not read `autoRedownloadFailed`')
+})
+
+// Tester (gate round 2) contract, made real. A download that maps to an episode
+// with a file gets one outcome: a Better-copy path can prove it; if none does,
+// "identity not proven" removes and blocks it, and the current file stays.
+// Updated for the gate ruling: was a todo contract; "identity not proven" wins.
+test('identity: a download for an episode with a file is proven by a Better-copy path, or removed and blocked with the current file kept', () => {
+  const n = queueFix('Import blocked, identity not proven.')
+  assert.match(n, /A file that maps to an episode that already has a file counts as not proven, unless a path in "Better copy of a movie or episode" proves it, or the block reason is "not an upgrade" or "already imported"\./)
+  assert.match(n, /Otherwise, remove and block the item \(`queue-removal`\)/)
+  assert.match(n, /If Step 4 counted more than 3 identity failures for a series, make no removals for that series, and put it under "Needs your decision"/)
+  assert.match(betterCopy(), /If no path passes, the identity is not proven: "Import blocked, identity not proven" applies\./)
+  assert.doesNotMatch(betterCopy(), /If no path passes, put the item under "Needs your decision"/)
+})
+
+// --- Round 2: the routing rule and fail-closed checks --------------------------
+//
+// The owner's direction: the skill decides and fixes on its own, and asks only
+// about new situations. These tests pin the four routing classes, the fail-closed
+// rule of the queue fixes, and each reroute in the rules that this PR changes. A
+// pass proves only that the text states them.
+
+test('routing rule: four classes, with the deferral escalation after 3 kept run folders and the one-time setup-gap report', () => {
+  const a = flat(act())
+  assert.match(a, /\*\*The routing rule\.\*\* It applies to the queue and library items of the rules that name a class below, never to a stack-safety check\. Each other item goes under "Needs your decision"\./)
+  assert.match(a, /\*\*\(a\) Temporary input:\*\* an API read failed, a provider is at its limit, a session plays the item, a pack is still partial, or a file changed in the last 5 min\. Write nothing\. Record the item as deferred in the run folder, with its item ID and a reason code\. These are the only reason codes: `api-read-failed`, `bazarr-limit`, `bazarr-pending`, `session-playing`, `pack-partial`, `file-changing`, `resume-point`, `cannot-probe`\. Every class \(a\) deferral names one of them\. The next run tries it again\. If the same item is deferred for the same reason code in 3 kept run folders, put it under "Needs your decision"\./)
+  assert.match(a, /\*\*\(b\) Structurally absent input:\*\* take the action that the rule of the class names for that absence\. Report it under "Fixed" if the action wrote something, and under "Left as is" if not\./)
+  assert.match(a, /\*\*\(c\) Setup gap:\*\* for example, no recycle bin is set, memory records no custom format for releases with no English subtitles, that custom format has no release-group condition, or a custom format fails the parse check after an edit\. The first time, put it under "Needs your decision" with the recommended setup, and record "reported <date>" in memory\. After that, give only a one-line "Left as is"\./)
+  assert.match(a, /\*\*\(d\) Everything else:\*\* hard limits, account failures, stack-safety rows, the recurrence escalations, and situations that no rule covers stay under "Needs your decision"\./)
+})
+
+test('fail closed: a queue-fix check uses only values that Step 3 read, and an unread value or an empty set of names writes nothing', () => {
+  const q = flat(queueFixes().split(/^- /m)[0])
+  assert.match(q, /A check in a queue fix uses only values that Step 3 read\. A value that Step 3 did not read, or could not read, makes the check cannot evaluate\. So does a set of names that the check needs but that is empty\./)
+  assert.match(q, /A check that cannot be evaluated runs no write of its fix: no import, no delete, no blocklist, no config append\./)
+  // Updated for round 3: the routing sentence is limited to rules that name a class, and each class (a) input names its code.
+  assert.match(q, /In a rule of this section that names a class of the routing rule, route the item by the routing rule in "When to act and when to ask", and name the missing input: a failed read is class \(a\) with `api-read-failed`, a probe of a file that changed in the last 5 min is class \(a\) with `file-changing`, and a value that does not exist is class \(b\)\./)
+  assert.match(q, /In any other rule, a check that cannot be evaluated writes nothing, and the item keeps the outcome that rule names when its fix does not apply\./)
+})
+
+// The narrower result of one rule: an empty set of known-good names saves no
+// guard term, but the blocklist of the regression still runs.
+test('fail closed: an empty or unread set of release names saves no append, and the blocklist of step 5 still runs', () => {
+  const b = regressed()
+  assert.match(b, /If that set of names is empty or was not read, the test cannot be evaluated: save no term, and the blocklist of step 5 is the only action\./)
+  assert.match(b, /If Step 3 did not read the release name that caused the regression or the release name of the old file, the check below cannot be evaluated: save no append, and the blocklist of step 5 is the only action\./)
+  const s3 = flat(section('Step 3'))
+  // Updated for round 3: Step 3 reads the known-good names, which leave out the new import.
+  assert.match(s3, /For each such import: the known-good release names, from the import or grab history\. They are the release name of each current file of that series or movie other than the new import, plus the release name of the import event of the old file\. Also the release group, the download ID, and the grab event of the new import\./)
+  assert.match(s3, /The tags, and the tag details \(`tag\/detail`\) that list each item that uses each tag\./)
+})
+
+test('regressed upgrade: a session at the end of the run defers the item, and an unmonitored item goes to the user', () => {
+  const b = regressed()
+  assert.match(b, /If a session still plays the item at the end of the run, defer it under class \(a\) of the routing rule, with the reason code `session-playing`\./)
+  assert.match(b, /Then read the item again\. If the delete unmonitored it, put it under "Needs your decision", and leave it unmonitored\./)
+  assert.match(flat(section('Step 6')), /13\. After a "Regressed upgrade" fix,[^]*The item is still monitored, or it is under "Needs your decision"\./)
+})
+
+// A lost English subtitle that Bazarr can find is no regression: the restore
+// must not undo a better file for a gap that a search closes.
+test('regressed upgrade: lost English subtitles alone becomes a regression only after a Bazarr search finds none', () => {
+  const b = regressed()
+  // Updated for round 3: the provider limit is read before the search starts, and an unfinished search is a `bazarr-pending` deferral.
+  assert.match(b, /If lost English subtitles is the only failed check, it is not yet a regression\. First read the Bazarr provider state \(Step 3 item 10\)\. If Bazarr shows a provider at its limit, the check cannot be evaluated: defer the item under class \(a\), with the reason code `bazarr-limit`\. If not, start the Bazarr search for the new file, as in "Missing English subtitles" in "Library fixes"\./)
+  inOrder(b, ['First read the Bazarr provider state', 'with the reason code `bazarr-limit`', 'If not, start the Bazarr search'], 'lost English subtitles')
+  assert.match(b, /If the search finds an English subtitle, it is not a regression\. If the search has not finished at the end of the run, defer the item under class \(a\) with `bazarr-pending`\. Only a search that ends with no English subtitle makes it a lost-English-subtitles regression\./)
+  libraryFix('Missing English subtitles.')
+})
+
+test('regressed upgrade: with no grab record in the history, the restore stays, and the release is reported as not blocklisted', () => {
+  // Updated for round 3: only step 5 is skipped; the block action of step 6 still runs.
+  assert.match(regressed(), /If the history no longer holds the grab record of the release, `\/history\/failed` cannot run\. Then keep the restore, skip this step only, and still do step 6\. Report the item under "Fixed" with the note `release not blocklisted: no history record`\. If the same item regresses again, "A fix that failed two times" applies\./)
+})
+
+// The one create that "Policy and taste" allows: a guard profile on a tag that no
+// other item uses, so the ignored term can block only this series or movie.
+test('regressed upgrade: with no guard profile, the skill creates one on a new, unused tag, and an in-use tag is a setup gap', () => {
+  const b = regressed()
+  // Updated for round 3: the tag comes first and is proven unused; the profile is created with it, then read back.
+  assert.match(b, /If the item has no guard release profile, create one in this order\. \(1\) Create the tag `<series-or-movie-slug>-guard`\. \(2\) Prove from the tag details of Step 3 item 22 that no item uses it: no release profile, delay profile, indexer, download client, notification, or other item\. If the tag is in use, route it as class \(c\), and save nothing\./)
+  assert.match(b, /Add the tag to this item only\. Record the profile ID and the tag as undo data\./)
+  // The create runs only after the same tests as an append.
+  inOrder(b, ['Before you save the term, test it', 'If the tests pass, append the term', 'create one in this order'], 'not the title')
+})
+
+test('better copy: no recycle bin is a setup gap, and an unreadable codec is a `cannot-probe` deferral', () => {
+  const b = betterCopy()
+  assert.match(b, /An upgrade imports only when Sonarr or Radarr has a recycle bin set\. With none, route the item as class \(c\) of the routing rule\./)
+  assert.match(b, /A codec that the bundled ffprobe cannot read is a deferral with the reason code `cannot-probe`\./)
+  assert.doesNotMatch(subsection(section('Step 5'), 'Undo data'), /With no recycle bin, label it a \*\*record\*\*/)
+})
+
+test('regressed upgrade: the Step 4 cannot-evaluate case routes a missing recycle bin as a setup gap and a failed read as a deferral', () => {
+  const row = subsection(section('Step 4'), 'Queue and downloads').split('\n').find((l) => l.startsWith('| Regressed upgrade |'))
+  // Updated for round 3: the failed-read deferral names `api-read-failed`.
+  assert.match(row, /With no recycle bin set, also route the setup gap as class \(c\) of the routing rule\. If a read of the old file failed, defer the import under class \(a\) with `api-read-failed` instead\./)
+})
+
+// Negative pin. Updated for round 3: it scans the whole of each changed rule,
+// not one sentence pattern. Each sentence that names "Needs your decision" must
+// be on the allowlist below. A new route to the user, such as an appended "Then
+// put the item under ..." sentence, fails here until a review adds it.
+test('routing: in the changed rules, "Needs your decision" appears only in the allowed sentences', () => {
+  const row = subsection(section('Step 4'), 'Queue and downloads').split('\n').find((l) => l.startsWith('| Regressed upgrade |'))
+  const texts = {
+    'Queue fixes preamble': flat(queueFixes().split(/^- /m)[0]),
+    'Import blocked, identity not proven': queueFix('Import blocked, identity not proven.'),
+    'Better copy': betterCopy(),
+    'Regressed upgrade': regressed(),
+    'Not wanted': queueFix('Not wanted.'),
+    'Restore from the recycle bin': flat(subsection(section('Step 5'), 'Restore from the recycle bin')),
+    'Step 4 row': flat(row),
+    'class (a)': flat(act()).match(/\*\*\(a\) Temporary input:\*\*.*?(?=\*\*\(b\))/)?.[0] ?? '',
+  }
+  const ALLOWED = {
+    'identity failures over 3 per series': 'If Step 4 counted more than 3 identity failures for a series, make no removals for that series, and put it under "Needs your decision".',
+    'the manual-matching series': 'For a series that memory marks for manual matching, put the unmatched items under "Needs your decision", with no blocklist.',
+    'unmonitored after restore': 'If the delete unmonitored it, put it under "Needs your decision", and leave it unmonitored.',
+    'a restored file mapped to a different item': 'If the rescan maps a file to a different item, move it back to the recycle bin, and put the item under "Needs your decision".',
+    'a repeated not-the-title regression': 'If the same item regresses again for not the title, put it under "Needs your decision".',
+    'a repeat with no grab record': 'If a kept run folder already records a regressed-upgrade fix for the same item with no blocklist written, put the item under "Needs your decision".',
+    'a purged old file of a deferred item': 'If a kept run folder records the import as a class (a) deferral and the old file is no longer in the recycle bin, put it under "Needs your decision", and name the recycle-bin cleanup setting.',
+    'the Infuse class (d) route': 'If the Infuse-over-SMB stop applies and no standing answer names upgrades, route the item as class (d).',
+    'the class (a) 3-run escalation': 'If the same item is deferred for the same reason code in 3 kept run folders, put it under "Needs your decision".',
+  }
+  for (const [name, t] of Object.entries(texts)) assert.ok(t.length > 50, `no text for ${name}`)
+  const all = Object.values(texts).join(' ')
+  for (const [name, s] of Object.entries(ALLOWED)) assert.ok(all.includes(s), `the allowed sentence for ${name} is gone or changed`)
+  const allowed = new Set(Object.values(ALLOWED))
+  const bad = []
+  for (const [name, t] of Object.entries(texts)) {
+    for (const s of t.split(/(?<=\.)\s+/)) if (/Needs your decision/.test(s) && !allowed.has(s.trim())) bad.push(`${name}: ${s}`)
+  }
+  assert.deepEqual(bad, [], 'these sentences send an item to "Needs your decision" and are not on the allowlist')
+})
+
+// --- Round 3 tester pins: routing-rule wiring and the shared restore ---------
+//
+// The rework routes items by class and makes three rollbacks share one restore.
+// These pins guard the wiring between the parts: a class reference that names
+// no class, a routing reference that leaks into the stack-safety text, a reason
+// code that drifts (the 3-folder escalation matches on it), or a restore caller
+// with no recycle-bin gate. A pass proves only that the text states them.
+
+const ROUTING_CLASSES = ['a', 'b', 'c', 'd']
+
+test('routing: the routing rule defines exactly classes (a) to (d), and every class reference names one of them', () => {
+  const rule = flat(act()).match(/\*\*The routing rule\.\*\*.*?(?=### |$)/)?.[0] ?? ''
+  assert.ok(rule.length > 50, 'no routing rule text')
+  const defined = [...rule.matchAll(/\*\*\(([a-z])\) [^*]+:\*\*/g)].map((m) => m[1])
+  assert.deepEqual(defined, ROUTING_CLASSES, 'the routing rule does not define exactly (a), (b), (c), (d) in order')
+  const refs = [...skill.matchAll(/\bclass \(([a-z])\)/g)].map((m) => m[1])
+  assert.ok(refs.length >= 10, `only ${refs.length} class references; the routing wiring is gone`)
+  for (const r of refs) assert.ok(ROUTING_CLASSES.includes(r), `"class (${r})" names no class of the routing rule`)
+})
+
+// "never to a stack-safety check": the routing rule may not soften a stack
+// fault (VPN leak, tunnel, seeding, usenet-first) into a deferral or a one-line
+// "Left as is". Stack text that names a routing class breaks that boundary.
+test('routing: no stack-safety text names the routing rule or a routing class', () => {
+  const texts = {
+    'Stack health': subsection(section('Step 4'), 'Stack health'),
+    'Classify a service failure': subsection(section('Step 4'), 'Classify a service failure'),
+    'Stack fixes': stackFixes(),
+    'The client-fault rule': clientFaultRule(),
+  }
+  for (const [name, t] of Object.entries(texts)) {
+    assert.ok(t.length > 100, `no text for ${name}`)
+    assert.doesNotMatch(t, /routing rule|\bclass \([a-d]\)/, `${name} routes a stack-safety item by class`)
+  }
+  assert.match(flat(act()), /never to a stack-safety check/)
+})
+
+// The class (a) escalation matches deferrals across run folders by item ID and
+// reason code. A code that is spelled two ways, or used for two reasons, makes
+// the count wrong: the item never escalates, or escalates early.
+// Updated for round 3: the routing rule lists the only codes. Every code that a
+// deferral uses is on that list, and every listed code is used.
+const REASON_CODES = ['api-read-failed', 'bazarr-limit', 'bazarr-pending', 'session-playing', 'pack-partial', 'file-changing', 'resume-point', 'cannot-probe']
+test('routing: every reason code that a deferral uses is on the closed list, and every listed code is used', () => {
+  const a = flat(act()).match(/\*\*\(a\) Temporary input:\*\*.*?(?=\*\*\(b\))/)?.[0] ?? ''
+  const list = a.match(/These are the only reason codes: ([^.]*)\./)?.[1] ?? ''
+  assert.deepEqual((list.match(/`[^`]+`/g) ?? []).map((c) => c.slice(1, -1)), REASON_CODES, 'the closed list of reason codes changed')
+  assert.match(a, /Every class \(a\) deferral names one of them\./)
+  const used = new Set()
+  for (const s of flat(skill).split(/(?<=\.)\s+/)) {
+    if (s.startsWith('These are the only reason codes:') || !/class \(a\)|\bdefer|reason code/.test(s)) continue
+    for (const m of s.matchAll(/`([a-z]+(?:-[a-z]+)+)`/g)) used.add(m[1])
+    // Each sentence that defers an item names its code.
+    if (/\bdefers? (it|the (item|import|pack))\b|\bis deferred under class \(a\)/.test(s)) {
+      assert.ok(REASON_CODES.some((c) => s.includes(`\`${c}\``)), `a deferral names no reason code: ${s}`)
+    }
+  }
+  for (const c of used) assert.ok(REASON_CODES.includes(c), `reason code ${c} is not on the closed list`)
+  for (const c of REASON_CODES) assert.ok(used.has(c), `listed reason code ${c} is used by no deferral`)
+  // The escalation itself keys on the item and the code.
+  assert.match(flat(act()), /Record the item as deferred in the run folder, with its item ID and a reason code\./)
+})
+
+// The restore deletes the new file on the premise that the old file is safe in
+// the recycle bin. Every caller must therefore run only when a recycle bin is
+// set; a caller with no such gate would delete the only copy.
+test('restore: exactly three callers run "Restore from the recycle bin", and each is gated on a recycle bin', () => {
+  const callers = { 'Better copy': betterCopy(), 'No audio': libraryFix('No audio in the original language.'), 'Regressed upgrade': regressed() }
+  const outside = flat(skill.replace(subsection(section('Step 5'), 'Restore from the recycle bin'), ''))
+  const total = (outside.match(/"Restore from the recycle bin"/g) ?? []).length
+  const inCallers = Object.values(callers).reduce((n, t) => n + (t.match(/"Restore from the recycle bin"/g) ?? []).length, 0)
+  assert.equal(total, inCallers, 'a rule outside the three named callers runs the restore')
+  for (const [name, t] of Object.entries(callers)) assert.match(t, /"Restore from the recycle bin"/, `${name} no longer runs the restore`)
+  assert.match(callers['Better copy'], /An upgrade imports only when Sonarr or Radarr has a recycle bin set\./)
+  assert.match(callers['No audio'], /A `recycleBin` is set in Sonarr or Radarr\./)
+  const row = subsection(section('Step 4'), 'Queue and downloads').split('\n').find((l) => l.startsWith('| Regressed upgrade |'))
+  assert.match(row, /no recycle bin is set, or the old file cannot be read, report the import as "cannot evaluate"[^|]*No fix runs\./)
+  // The procedure names only the tags of these callers, and each tag is on the closed delete list.
+  const r = flat(subsection(section('Step 5'), 'Restore from the recycle bin'))
+  assert.match(r, /The caller names the delete tag: `failed-replacement` or `regressed-upgrade`\./)
+  const tags = subsection(act(), 'The deletes this skill can do').split('\n').map((l) => l.match(/^\| (`[^`]+`) \|/)?.[1]).filter(Boolean)
+  for (const tag of ['`failed-replacement`', '`regressed-upgrade`']) assert.ok(tags.includes(tag), `${tag} is not on the closed delete list`)
+})
+
+// Contract, closed in round 3. In Sonarr and Radarr a release profile with no
+// tag applies to every series or movie. If the create succeeds and the tag step
+// fails or runs later, the ignored term blocks releases library-wide. So the tag
+// is created and proven unused first, the profile is created with that tag in
+// the same call, and a profile read back with no tag is deleted at once.
+test('regressed upgrade: a created guard release profile is never saved without its tag', () => {
+  const b = regressed()
+  inOrder(b, [
+    '(1) Create the tag `<series-or-movie-slug>-guard`.',
+    '(2) Prove from the tag details of Step 3 item 22 that no item uses it',
+    'If the tag is in use, route it as class (c), and save nothing.',
+    '(3) Create the release profile with this ignored term only and with that tag, in the same create call.',
+    '(4) Read the profile back. If it has no tag, delete it at once, and route it as class (c).',
+  ], 'the guard-profile create')
+  assert.match(b, /Never save a release profile with no tag: an untagged release profile applies to every series or movie\./)
+  assert.doesNotMatch(b, /create one release profile with this ignored term only\. Tag it/)
+  // The read-back delete is a config undo of this fix, not a delete of user data, so the closed delete list names it as an exception.
+  assert.match(flat(subsection(act(), 'The deletes this skill can do')), /The guard release profile of "Regressed upgrade" is not on it either: the run deletes only a profile that it created in the same fix and that has no tag when read back, and that profile is no user data\./)
+})
+
+// Contract, closed in round 3. The Step 7 bullet names what the routing rule
+// sends to the user, so Step 7 and the routing rule give one outcome per item.
+test('report: the Step 7 "Needs your decision" list agrees with the routing rule', () => {
+  const s7 = flat(section('Step 7'))
+  const need = s7.match(/\*\*Needs your decision:\*\*[^*]*/)?.[0] ?? ''
+  assert.ok(need.length > 20, 'no "Needs your decision" bullet in Step 7')
+  assert.match(need, /the items that the routing rule sends there: class \(c\) the first time, class \(d\), and class \(a\) after its 3-run escalation\./)
+  assert.doesNotMatch(need, /fail a condition of the act rule/)
+})
+
+// Contract, closed in round 3. Infuse over SMB is a setup fact, not a temporary
+// input, so a deferral under it never clears by itself. An upgrade under the
+// Infuse stop is class (d), like the act rule says; only a resume point or a
+// session that can end is a class (a) deferral.
+test('better copy: an upgrade under the Infuse-over-SMB stop has one outcome, not a question and a deferral', () => {
+  assert.match(flat(act()), /If Infuse reads the library over SMB, put each rename, move, remux, and upgrade under "Needs your decision"/)
+  const b = betterCopy()
+  assert.match(b, /If the Infuse-over-SMB stop applies and no standing answer names upgrades, route the item as class \(d\)\. If a Jellyfin resume point or a playing session blocks it, defer it under class \(a\) with `resume-point`\. A failed read defers it with `api-read-failed`\./)
+  assert.doesNotMatch(b, /the resume-point rule must pass[^.]*\. If it does not, the item stays held: defer it under class \(a\)/)
+})
+
+// Contract, closed in round 3. A class (a) deferral is visible in each report
+// as a count by reason code, and memory keeps each deferred item ID with its
+// code, so the 3-folder escalation can match it.
+test('report: deferred items are visible in the report and carry a fixed reason code for each class (a) cause', () => {
+  const s7 = flat(section('Step 7'))
+  const lists = s7.match(/Then give (\w+) short lists:.*?(?=For each renamed)/)?.[0] ?? ''
+  inOrder(lists, ['**Left as is:** each low-impact fault, and the reason.', '- One line: `Deferred: <count>, by reason code`.'], 'the Step 7 lists')
+  assert.match(s7, /Record in memory and in the vault runbook: the date of this audit \(it sets the next default scope\), the deferred files, and each class \(a\) item ID with its reason code,/)
+  const a = flat(act()).match(/\*\*\(a\) Temporary input:\*\*.*?(?=\*\*\(b\))/)?.[0] ?? ''
+  assert.equal((a.match(/`[a-z-]+`/g) ?? []).length, REASON_CODES.length, 'class (a) does not list one fixed code for each cause')
+})
+
+// Contract, closed in round 3. The default scope is the files changed since the
+// last audit, so a deferred item falls out of the next run's scope unless Step
+// 2 adds it. Step 2 adds every class (a) item of the last kept run folder.
+test('scope: an item deferred under class (a) is in the scope of the next default run', () => {
+  assert.match(flat(section('Step 2')), /4\. Add the deferred files from the last audit, and every item that the last kept run folder records as a class \(a\) deferral, with its imports and queue rows, whatever its date\./)
+})
+
+// Contract, closed in round 3. With no grab record, only the blocklist of step 5
+// is skipped. The block action of step 6 still runs, and a second such fix for
+// the same item across kept run folders goes to the user, so it cannot loop.
+test('regressed upgrade: a regressed upgrade with no grab record cannot loop across runs', () => {
+  const s = regressed().match(/If the history no longer holds the grab record[^]*?(?=\d\. Do the one block action)/)?.[0] ?? ''
+  assert.ok(s.length > 20, 'no grab-record sentence')
+  assert.doesNotMatch(s, /skip this step and the next one/)
+  assert.match(s, /skip this step only, and still do step 6\./)
+  assert.match(s, /`release not blocklisted: no history record`/)
+  assert.match(s, /If a kept run folder already records a regressed-upgrade fix for the same item with no blocklist written, put the item under "Needs your decision"\./)
+})
+
+// Round 3: the known-good names leave out the new import that is rolled back
+// (it is the bad release) and add the import release name of the old file (it
+// is the good release, and it is no current file while the new one is).
+test('regressed upgrade: the known-good names exclude the new import and include the import release name of the old file', () => {
+  const b = regressed()
+  const s = b.match(/Also test it against the known-good names:[^.]*\./)?.[0] ?? ''
+  assert.match(s, /other than the new import that is rolled back/)
+  assert.match(s, /plus the release name of the import event of the old file/)
+  const s3 = flat(section('Step 3')).match(/For each such import: the known-good release names[^]*?grab event of the new import\./)?.[0] ?? ''
+  assert.match(s3, /other than the new import/)
+  assert.match(s3, /plus the release name of the import event of the old file/)
+})
+
+// Round 3: the routing sentence of the fail-closed preamble covers only the
+// rules that name a class. Any other rule keeps its own no-fix outcome.
+test('fail closed: the preamble routes by class only in the rules that name a class', () => {
+  const q = flat(queueFixes().split(/^- /m)[0])
+  assert.doesNotMatch(q, /Otherwise, route the item by the routing rule/)
+  const routing = q.split(/(?<=\.)\s+/).filter((s) => /route the item by the routing rule/.test(s))
+  assert.equal(routing.length, 1, 'the preamble routes by class in more than one sentence')
+  assert.match(routing[0], /^In a rule of this section that names a class of the routing rule, route the item by the routing rule/)
+})
+
+// Round 3: a pack that a run deferred as partial is not removed as "Not wanted"
+// before its held files are judged.
+test('not wanted: a queue row that is a `pack-partial` deferral is judged under "Better copy" first', () => {
+  assert.match(queueFix('Not wanted.'), /Not wanted does not remove a queue row that the last kept run folder records as a class \(a\) `pack-partial` deferral\. Judge its held files under "Better copy of a movie or episode" first\./)
+})
+
+// Round 3: a deferral cannot clear when the recycle bin purged the old file, so
+// that item goes to the user with the setting that purged it.
+test('regressed upgrade: a deferred import whose old file left the recycle bin goes to the user', () => {
+  const row = subsection(section('Step 4'), 'Queue and downloads').split('\n').find((l) => l.startsWith('| Regressed upgrade |'))
+  assert.match(row, /If a kept run folder records the import as a class \(a\) deferral and the old file is no longer in the recycle bin, put it under "Needs your decision", and name the recycle-bin cleanup setting\./)
+})
+
+// Round 3: undo data that names a recycle-bin path for a rollback names the
+// renamed `.audit-<run id>` path, because step a renames the file and each of
+// its sidecars before the new file goes to the recycle bin.
+test('undo data: each rollback row names the `.audit-<run id>` path after the rename in step a, for the file and each sidecar', () => {
+  const u = subsection(section('Step 5'), 'Undo data')
+  const SIDECAR = /(each sidecar \(after a rollback, its `\.audit-<run id>` path after the rename in step a\)|the `\.audit-<run id>` path of each sidecar after the rename in step a)/
+  for (const label of ['Replacement', '`upgraded` replacement', '`regressed-upgrade` restore']) {
+    const r = u.split('\n').find((l) => l.startsWith(`| ${label} |`)) ?? ''
+    assert.match(r, /the `\.audit-<run id>` path after the rename in step a/, `the ${label} row`)
+    assert.match(r, SIDECAR, `the ${label} row does not name the \`.audit-<run id>\` path of each sidecar`)
+  }
+  const restore = u.split('\n').find((l) => l.startsWith('| `regressed-upgrade` restore |')) ?? ''
+  assert.doesNotMatch(restore, /the recycle-bin path of each sidecar,/, 'the regressed-upgrade restore row names the sidecar path before the rename')
+  assert.match(flat(subsection(section('Step 5'), 'Restore from the recycle bin')), /a\. Before any delete, rename the old file and each of its subtitle sidecars inside the recycle bin\. Give each one a unique name with the suffix `\.audit-<run id>`/)
 })
