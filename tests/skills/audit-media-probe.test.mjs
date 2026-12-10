@@ -12,8 +12,9 @@
 // EHOSTUNREACH) as down, and a mix as flaky; it prints only host, port, class,
 // and median ms, never the greeting text, and flushes each line as soon as its
 // endpoint is done; bad arguments, non-ASCII port digits included, exit 2 with
-// no output; the 2 min total limit is the default, a run that hits it reports
-// unprobed, and neither a slow name lookup nor several silent addresses hold a
+// no output, and so do more than 10 endpoints; the total limit is 30 s of try
+// time for each endpoint, so a blocked exit gives every endpoint down; a run
+// that hits the limit reports unprobed, and neither a slow name lookup nor several silent addresses hold a
 // try past its limit; IPv4 addresses come first, and each address gets a share
 // of the try, so a silent first address does not make a greeting one down. The
 // lookup cases replace only getaddrinfo. The stubs are local TLS servers with a test CA. A
@@ -192,8 +193,10 @@ out = mod.probe(eps, total_limit=float(total), try_timeout=float(per_try), conte
 print(json.dumps({
     "results": [[h, p, c, m] for h, p, c, m in out],
     "elapsed": time.monotonic() - start,
-    "TOTAL_LIMIT_S": mod.TOTAL_LIMIT_S,
+    "limits": [mod.total_limit_for(n) for n in (1, 5, 10)],
     "TRIES": mod.TRIES,
+    "TRY_TIMEOUT_S": mod.TRY_TIMEOUT_S,
+    "MAX_ENDPOINTS": mod.MAX_ENDPOINTS,
     "default_total": inspect.signature(mod.probe).parameters["total_limit"].default,
 }))
 `
@@ -348,19 +351,63 @@ test('a server that never finishes the TLS handshake times out, and is down', as
   assert.deepEqual(out.results, [['localhost', port, 'down', null]])
 })
 
-test('the total limit is 2 min by default, and an endpoint that it cuts off is unprobed', async () => {
+test('the total limit is 30 s for each endpoint by default, and an endpoint that it cuts off is unprobed', async () => {
   const { port } = await startStub('hang')
   // 3 tries of 0.5 s fit in the 1.7 s limit. The second endpoint gets only the
   // 0.2 s that is left, so the limit, not the endpoint, ends its first try.
   const out = harness([`localhost:${port}`, `localhost:${port}`], 1.7, 0.5)
-  assert.equal(out.TOTAL_LIMIT_S, 120)
-  assert.equal(out.default_total, 120)
+  assert.deepEqual(out.limits, [30, 150, 300])
+  assert.equal(out.default_total, null, 'probe() takes the limit from the endpoint count when no limit is given')
   assert.equal(out.TRIES, 3)
+  assert.equal(out.TRY_TIMEOUT_S, 10)
+  assert.equal(out.MAX_ENDPOINTS, 10)
   assert.deepEqual(out.results, [['localhost', port, 'down', null], ['localhost', port, 'unprobed', null]])
   assert.ok(out.elapsed < 1.7 + 0.5, `the run took ${out.elapsed} s, past the total limit`)
   const up = await startStub('200')
   const none = harness([`localhost:${up.port}`], 0, 0.5)
   assert.deepEqual(none.results, [['localhost', up.port, 'unprobed', null]])
+})
+
+// The scale model of a blocked exit: tries of 0.1 s, and 0.3 s of total limit
+// for each endpoint, as 10 s and 30 s in a real run. Each try overruns its
+// timeout by a few ms; the limit must not take that from the last endpoint.
+for (const mode of ['silent', 'hang']) {
+  test(`a blocked exit gives every endpoint down: 5 ${mode} endpoints, at the default limit for 5`, async () => {
+    const ports = []
+    for (let i = 0; i < 5; i++) ports.push((await startStub(mode)).port)
+    for (let run = 0; run < 3; run++) {
+      const out = harness(ports.map((p) => `localhost:${p}`), 0.3 * 5, 0.1)
+      assert.deepEqual(out.results.map((r) => r[2]), ['down', 'down', 'down', 'down', 'down'], `run ${run}`)
+    }
+  })
+}
+
+test('a blocked exit gives every endpoint down at the 10-endpoint maximum', async () => {
+  const ports = []
+  for (let i = 0; i < 10; i++) ports.push((await startStub('hang')).port)
+  const out = harness(ports.map((p) => `localhost:${p}`), 0.3 * 10, 0.1)
+  assert.deepEqual(out.results.map((r) => r[2]), Array(10).fill('down'))
+  assert.ok(out.elapsed < 0.3 * 10 + 1, `the run took ${out.elapsed.toFixed(2)} s`)
+})
+
+test('11 endpoints exit 2 with no output, and the usage text gives the maximum; 10 endpoints run', async () => {
+  const refused = freePort()
+  const r = await runProbe(Array(11).fill(`localhost:${refused}`))
+  assert.equal(r.status, 2)
+  assert.equal(r.stdout, '')
+  assert.match(r.stderr, /1 to 10 endpoints/)
+  const ok = await runProbe(Array(10).fill(`localhost:${refused}`))
+  assert.equal(ok.status, 0, ok.stderr)
+  assert.equal(ok.stdout.trim().split('\n').length, 10)
+})
+
+// A try that the limit leaves short but that fails at once (a refused port)
+// was not cut short: it counts.
+test('a refused port in a try that the limit shortened still counts, so it is down', async () => {
+  const { port } = await startStub('hang')
+  const refused = freePort()
+  const out = harness([`localhost:${port}`, `localhost:${refused}`], 0.35, 0.1)
+  assert.deepEqual(out.results.map((r) => r[2]), ['down', 'down'])
 })
 
 test('bad arguments exit 2 with no output (cannot evaluate)', async () => {
@@ -666,16 +713,145 @@ test('a silent IPv4 address and an IPv6 address with no route (ENETUNREACH) give
   assert.equal(v6('ENETUNREACH'), 'down')
 })
 
-// A container with no IPv6 source address fails an IPv6 connect at once with
-// EADDRNOTAVAIL. connect() raises the last error, so the class of a blocked
-// IPv4 exit turns on the IPv6 error: down with ENETUNREACH, flaky here. The
-// fix (keep the first fail-class error, or class EADDRNOTAVAIL as no route) is
-// the maker's choice.
+// Was a proposed contract: connect() raised the last error, so the IPv6 error
+// hid the IPv4 timeout. A fail-class error on any address now wins.
 for (const name of ['EADDRNOTAVAIL', 'EAFNOSUPPORT']) {
-  test(`PROPOSED CONTRACT: a silent IPv4 address and an IPv6 address that fails with ${name} give down, not flaky`, { todo: true }, () => {
+  test(`a silent IPv4 address and an IPv6 address that fails with ${name} give down, not flaky`, () => {
     assert.equal(v6(name), 'down')
   })
 }
+
+// The probe makes its sockets inside the try of each address. The first socket
+// cannot be made (the named error); the next address greets. The loop must go
+// on. With only an unusable address, the error is "other", so the endpoint is
+// not down (the same as before for a lone unusable family).
+const MAKE = String.raw`
+import errno, importlib.util, json, os, socket, ssl, sys
+path, ca, port, mode = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
+real_socket = socket.socket
+calls = {"n": 0}
+def make(*a, **k):
+    calls["n"] += 1
+    if mode == "all" or calls["n"] % 2 == 1:
+        raise OSError(errno.EAFNOSUPPORT, os.strerror(errno.EAFNOSUPPORT))
+    return real_socket(*a, **k)
+def fake_gai(host, p, *rest, **kw):
+    return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("localhost", port))] * 2
+socket.getaddrinfo = fake_gai
+m = importlib.util.spec_from_file_location("probe", path)
+mod = importlib.util.module_from_spec(m)
+m.loader.exec_module(mod)
+mod.socket.socket = make
+ctx = ssl.create_default_context(cafile=ca)
+out = mod.probe([("localhost", port)], total_limit=30, try_timeout=2, context=ctx)
+print(json.dumps([c for _, _, c, _ in out]))
+`
+
+test('a socket that cannot be made is one failed address: the loop goes on to the next address', async () => {
+  const { port } = await startStub('200')
+  writeFileSync(join(dir, 'make.py'), MAKE)
+  for (const [mode, want] of [['first', 'up'], ['all', 'flaky']]) {
+    const r = spawnSync('python3', ['-I', '-B', join(dir, 'make.py'), probeFile, join(dir, 'ca.pem'), String(port), mode], { encoding: 'utf8' })
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(JSON.parse(r.stdout), [want], mode)
+  }
+})
+
+// Adversarial pins: ways that a reachable endpoint could come out down.
+test('with several silent addresses before one that greets, each address gets a share, and the endpoint is up', async () => {
+  // 3 silent addresses of 4 get 0.25 s each of a 1 s try; TLS and the greeting
+  // fit in what is left.
+  const { port } = await startStub('200')
+  const out = resolver({ addrs: ['hole', 'hole', 'hole', port], total: 30, per_try: 1 })
+  assert.equal(out.results[0][2], 'up')
+})
+
+test('with 9 silent addresses before the one that greets, the last address still gets its share, and the endpoint is up', async () => {
+  // The bound: the last address gets the try divided by the address count
+  // (0.2 s here, 1 s in a real 10-address run) for the connect, TLS, and the greeting.
+  const { port } = await startStub('200')
+  const out = resolver({ addrs: [...Array(9).fill('hole'), port], total: 30, per_try: 2 })
+  assert.equal(out.results[0][2], 'up')
+})
+
+// A lookup that hangs for one host must not take time from the next endpoint.
+const SLOWHOST = String.raw`
+import importlib.util, json, socket, ssl, sys, time
+path, ca, port = sys.argv[1], sys.argv[2], int(sys.argv[3])
+real = socket.getaddrinfo
+def fake_gai(host, p, *rest, **kw):
+    if host == "slow":
+        time.sleep(20)
+    return real("localhost", p, *rest, **kw)
+socket.getaddrinfo = fake_gai
+m = importlib.util.spec_from_file_location("probe", path)
+mod = importlib.util.module_from_spec(m)
+m.loader.exec_module(mod)
+start = time.monotonic()
+out = mod.probe([("slow", port), ("localhost", port)], total_limit=30, try_timeout=0.3, context=ssl.create_default_context(cafile=ca))
+print(json.dumps({"classes": [c for _, _, c, _ in out], "elapsed": time.monotonic() - start}))
+`
+
+test('a hung lookup of one host leaves the lookups of the next endpoint free, so it is up', async () => {
+  const { port } = await startStub('200')
+  writeFileSync(join(dir, 'slowhost.py'), SLOWHOST)
+  const r = spawnSync('python3', ['-I', '-B', join(dir, 'slowhost.py'), probeFile, join(dir, 'ca.pem'), String(port)], { encoding: 'utf8', timeout: 15000 })
+  assert.equal(r.status, 0, r.stderr)
+  const out = JSON.parse(r.stdout)
+  assert.deepEqual(out.classes, ['down', 'up'])
+  assert.ok(out.elapsed < 0.3 * 3 + 1, `the run took ${out.elapsed.toFixed(2)} s`)
+})
+
+// The TLS handshake has one deadline for the whole handshake, not one for each
+// read: a server that sends its handshake one byte at a time still ends each try
+// at its limit. The proxy drips the bytes of a greeting stub.
+const DRIP = String.raw`
+import importlib.util, json, socket, ssl, sys, threading, time
+path, ca, sp = sys.argv[1], sys.argv[2], int(sys.argv[3])
+px = socket.create_server(("localhost", 0)); pp = px.getsockname()[1]
+def pipe(a, b, gap):
+    try:
+        while True:
+            d = a.recv(4096)
+            if not d:
+                break
+            for i in range(len(d)):
+                b.sendall(d[i:i + 1] if gap else d[i:])
+                if not gap:
+                    break
+                time.sleep(gap)
+    except OSError:
+        pass
+def serve():
+    while True:
+        c, _ = px.accept()
+        u = socket.create_connection(("localhost", sp))
+        threading.Thread(target=pipe, args=(c, u, 0), daemon=True).start()
+        threading.Thread(target=pipe, args=(u, c, 0.02), daemon=True).start()
+threading.Thread(target=serve, daemon=True).start()
+m = importlib.util.spec_from_file_location("probe", path)
+mod = importlib.util.module_from_spec(m)
+m.loader.exec_module(mod)
+start = time.monotonic()
+out = mod.probe([("localhost", pp)], total_limit=30, try_timeout=0.5, context=ssl.create_default_context(cafile=ca))
+print(json.dumps({"classes": [c for _, _, c, _ in out], "elapsed": time.monotonic() - start}))
+`
+
+test('a TLS handshake sent one byte at a time ends each try at its limit', async () => {
+  const { port } = await startStub('200')
+  writeFileSync(join(dir, 'drip.py'), DRIP)
+  const r = spawnSync('python3', ['-I', '-B', join(dir, 'drip.py'), probeFile, join(dir, 'ca.pem'), String(port)], { encoding: 'utf8', timeout: 30000 })
+  assert.equal(r.status, 0, r.stderr)
+  const out = JSON.parse(r.stdout)
+  assert.deepEqual(out.classes, ['down'])
+  assert.ok(out.elapsed < 0.5 * 3 + 0.5, `3 tries of 0.5 s took ${out.elapsed.toFixed(2)} s`)
+})
+
+test('a slow lookup that finishes inside the try leaves time to connect, and the endpoint is up', async () => {
+  const { port } = await startStub('200')
+  const out = resolver({ addrs: [port], dns_delay: 0.3, total: 30, per_try: 1 })
+  assert.equal(out.results[0][2], 'up')
+})
 
 test('the probe runs leave no __pycache__ folder in the skill folder', () => {
   assert.ok(!existsSync(new URL('../../dot_claude/skills/audit-media/__pycache__', import.meta.url)))

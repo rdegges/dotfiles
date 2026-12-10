@@ -1539,27 +1539,28 @@ test('Usenet recovery: when it runs, cannot evaluate, the probe contract, the cl
   assert.match(u, /The result is cannot evaluate when the Gluetun-side check did not pass in this run, when SABnzbd is a dependent whose route is not Safe, or when "Tunnel or route fault" applies\./)
   assert.ok(u.includes('Run `docker exec -i <sabnzbd container> python3 -I - <endpoints> < <skill folder>/nntp_greeting_probe.py`. Copy nothing into the container or onto the host.'), 'the probe command is not the stdin form')
   assert.ok(existsSync(new URL('../../dot_claude/skills/audit-media/nntp_greeting_probe.py', import.meta.url)), 'the probe file is not in the skill folder')
-  assert.match(u, /Probe the live endpoint of each failing server \(one with a `servererror` or a current server warning\) and each listed endpoint\./)
+  assert.match(u, /Run one probe command for each failing server \(one with a `servererror` or a current server warning\)\. Pass that server's live endpoint first, then the endpoints on its own list, without the live one if it is listed\./)
+  assert.match(u, /The probe takes at most 10 endpoints\. With more, it cannot run\./)
   assert.match(u, /The probe opens TLS with a certificate and host-name check\. It reads only the greeting, sends `QUIT`, and never signs in\./)
   assert.match(u, /A probe that cannot run gives cannot evaluate\./)
-  assert.match(u, /Give each endpoint as `<host>:<port>`, separated by spaces\. Run the command with a tool timeout of at least 180 s\. The probe prints the line of each endpoint as soon as that endpoint is done\. If the command times out, each endpoint with no line is unprobed\./)
+  assert.match(u, /Give each endpoint as `<host>:<port>`, separated by spaces\. The probe takes at most 10 endpoints\. With more, it cannot run\. Run the command with a tool timeout of at least 30 s × the endpoint count \+ 60 s\. The probe prints the line of each endpoint as soon as that endpoint is done\. If the command times out, each endpoint with no line is unprobed\./)
   const classes = rawBullet(stackFixes(), 'Usenet recovery.').match(/^ {4}- (up|busy|down|flaky|unprobed): .+$/gm).map((l) => l.trim())
   assert.deepEqual(classes, [
     '- up: a 200 or 201 greeting in each of 3 tries.',
     '- busy: a 400 or 502 greeting in each try.',
-    '- down: each try fails with DNS, refused, timeout, or a certificate error.',
+    '- down: each try fails with DNS, refused, no route, timeout, or a certificate error.',
     '- flaky: any other mix.',
-    '- unprobed: the 2 min total limit ran out.',
+    '- unprobed: the total limit ran out.',
   ])
   assert.match(u, /At probe time, through the tunnel, the endpoint answered with a valid certificate for its name\. It does not prove a login, that articles are there, or speed\./)
   // The decision is an ordered list: the first case that applies wins.
   const raw = rawBullet(stackFixes(), 'Usenet recovery.')
-  assert.match(u, /\*\*The decision\.\*\* Use the first case that applies, in this order:/)
+  assert.match(u, /\*\*The decision\.\*\* Decide for each failing server on its own, with its own live endpoint and its own list\. Use the first case that applies, in this order:/)
   const cases = raw.split('**The decision.**')[1].split('**Asked once.**')[0].match(/^ {4}\d+\. .+$/gm).map((l) => l.trim())
   assert.deepEqual(cases, [
     '1. The list is not empty, and the live endpoint is not on it: this is a new class, asked once.',
-    '2. There is no endpoint list, or the list is empty: report the class of the live endpoint only. Never say "every listed endpoint is down", and never start the two-audit item of Step 7.',
-    '3. The live endpoint is unprobed: the result is cannot evaluate.',
+    '2. The live endpoint is unprobed: the result is cannot evaluate.',
+    '3. There is no endpoint list, or the list is empty: report the class of the live endpoint only. Never say "every listed endpoint is down", and never start the two-audit item of Step 7.',
     '4. The live endpoint is up, busy, or flaky: the classes of "Classify a service failure" apply.',
     '5. The live endpoint is down, and another listed endpoint is up: report "switch available".',
     '6. The live endpoint is down, and no listed endpoint is up, but at least one listed endpoint is not down: report "no switch available", with each class. The 2-audit count of Outage applies.',
@@ -1616,8 +1617,13 @@ test('the Step 7 record holds the class of each probed endpoint and whether ever
   assert.match(flat(section('Step 7')), /Also record in memory and in the vault runbook: the class of each probed endpoint, and whether the list was not empty and every listed endpoint was down\./)
 })
 
-test('two audits with every listed endpoint down give one decision item that cannot tell an outage from a blocked exit', () => {
+// The two-audit sentence sits in the Stack health list of Step 7, and it sends
+// one item to "Needs your decision".
+test('two audits with every listed endpoint down: the Stack health list sends one item to "Needs your decision" that cannot tell an outage from a blocked exit', () => {
   const s7 = flat(section('Step 7'))
+  const health = s7.split('**Stack health:**')[1].split('**Fixed:**')[0]
+  assert.ok(health.includes('When the list was not empty and every listed endpoint was down, in this audit and in the last one, give one item under "Needs your decision".'),
+    'the two-audit sentence is not in the Stack health list')
   assert.match(s7, /When the list was not empty and every listed endpoint was down, in this audit and in the last one, give one item under "Needs your decision"\. The audit never probes outside the tunnel, so the evidence cannot tell a provider outage from a blocked VPN exit\. Recommend a region change, which stays a hard limit\./)
   inOrder(s7, ['**Stack health:**', 'When the list was not empty and every listed endpoint was down', '**Fixed:**'], 'Step 7')
   assert.match(hardLimit('VPN provider, region, and kill switch.'), /A change of VPN region/)

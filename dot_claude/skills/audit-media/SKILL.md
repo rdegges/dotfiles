@@ -465,18 +465,18 @@ Each check passes on Safe and is cannot evaluate on Unproven. If a value that th
   5. If a check is still a fault after the last recheck, put it first in the report, with what the watchdog log and state files show. Each open marker stays open. The next audit checks again.
 - **Usenet recovery.** Use this bullet when the Usenet servers row is a fault classed Outage, Local, or Unknown. It holds only the probe and the decision.
   - **Cannot evaluate, no write.** The result is cannot evaluate when the Gluetun-side check did not pass in this run, when SABnzbd is a dependent whose route is not Safe, or when "Tunnel or route fault" applies.
-  - **The probe.** Run `docker exec -i <sabnzbd container> python3 -I - <endpoints> < <skill folder>/nntp_greeting_probe.py`. Copy nothing into the container or onto the host. Give each endpoint as `<host>:<port>`, separated by spaces. Run the command with a tool timeout of at least 180 s. The probe prints the line of each endpoint as soon as that endpoint is done. If the command times out, each endpoint with no line is unprobed. Probe the live endpoint of each failing server (one with a `servererror` or a current server warning) and each listed endpoint. The probe opens TLS with a certificate and host-name check. It reads only the greeting, sends `QUIT`, and never signs in. It prints only the host, the port, the class, and the median time in ms, and never the greeting text. A probe that cannot run gives cannot evaluate.
+  - **The probe.** Run `docker exec -i <sabnzbd container> python3 -I - <endpoints> < <skill folder>/nntp_greeting_probe.py`. Copy nothing into the container or onto the host. Run one probe command for each failing server (one with a `servererror` or a current server warning). Pass that server's live endpoint first, then the endpoints on its own list, without the live one if it is listed. Give each endpoint as `<host>:<port>`, separated by spaces. The probe takes at most 10 endpoints. With more, it cannot run. Run the command with a tool timeout of at least 30 s × the endpoint count + 60 s. The probe prints the line of each endpoint as soon as that endpoint is done. If the command times out, each endpoint with no line is unprobed. The probe opens TLS with a certificate and host-name check. It reads only the greeting, sends `QUIT`, and never signs in. It prints only the host, the port, the class, and the median time in ms, and never the greeting text. A probe that cannot run gives cannot evaluate.
   - **The classes.** Each endpoint gets one class:
     - up: a 200 or 201 greeting in each of 3 tries.
     - busy: a 400 or 502 greeting in each try.
-    - down: each try fails with DNS, refused, timeout, or a certificate error.
+    - down: each try fails with DNS, refused, no route, timeout, or a certificate error.
     - flaky: any other mix.
-    - unprobed: the 2 min total limit ran out.
+    - unprobed: the total limit ran out.
   - **What a pass proves.** At probe time, through the tunnel, the endpoint answered with a valid certificate for its name. It does not prove a login, that articles are there, or speed.
-  - **The decision.** Use the first case that applies, in this order:
+  - **The decision.** Decide for each failing server on its own, with its own live endpoint and its own list. Use the first case that applies, in this order:
     1. The list is not empty, and the live endpoint is not on it: this is a new class, asked once.
-    2. There is no endpoint list, or the list is empty: report the class of the live endpoint only. Never say "every listed endpoint is down", and never start the two-audit item of Step 7.
-    3. The live endpoint is unprobed: the result is cannot evaluate.
+    2. The live endpoint is unprobed: the result is cannot evaluate.
+    3. There is no endpoint list, or the list is empty: report the class of the live endpoint only. Never say "every listed endpoint is down", and never start the two-audit item of Step 7.
     4. The live endpoint is up, busy, or flaky: the classes of "Classify a service failure" apply.
     5. The live endpoint is down, and another listed endpoint is up: report "switch available".
     6. The live endpoint is down, and no listed endpoint is up, but at least one listed endpoint is not down: report "no switch available", with each class. The 2-audit count of Outage applies.
