@@ -630,9 +630,9 @@ A stuck or stalled state does not prove that a release is dead. Fix the client t
 | Jellyfin match apply | Old provider IDs |
 | Seerr reset | The record |
 | Orphans, broken sidecars, empty-folder files | The files themselves |
-| Replacement | Recycle-bin path (after a rollback, the `.audit-<run id>` path after the rename in step a), the paths of both files, and the recycle-bin path of each sidecar |
-| `upgraded` replacement | Old path, size, quality, a short ffprobe summary, the recycle-bin path (after a rollback, the `.audit-<run id>` path after the rename in step a), and the recycle-bin path of each sidecar |
-| `regressed-upgrade` restore | Old path, the `.audit-<run id>` path after the rename in step a, the recycle-bin path of each sidecar, the ffprobe of both files, the history record, the regression reason, the release group, and the download ID |
+| Replacement | Recycle-bin path (after a rollback, the `.audit-<run id>` path after the rename in step a), the paths of both files, and the recycle-bin path of each sidecar (after a rollback, its `.audit-<run id>` path after the rename in step a) |
+| `upgraded` replacement | Old path, size, quality, a short ffprobe summary, the recycle-bin path (after a rollback, the `.audit-<run id>` path after the rename in step a), and the recycle-bin path of each sidecar (after a rollback, its `.audit-<run id>` path after the rename in step a) |
+| `regressed-upgrade` restore | Old path, the `.audit-<run id>` path after the rename in step a, the `.audit-<run id>` path of each sidecar after the rename in step a, the ffprobe of both files, the history record, the regression reason, the release group, and the download ID |
 | Block-action append | The release profile or custom format, and its old value: the old term list of a release profile, or the old condition value of a custom format |
 | Guard profile create | The ID of the new release profile, and its tag |
 | Queue removal | Title, indexer, download ID, reason. Label it a **record**, not undo data. |

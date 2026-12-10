@@ -1046,8 +1046,8 @@ test('undo data: the record for each class, queue removals labeled a record, and
   assert.doesNotMatch(u, /Compose or `\.env` edit/)
   assert.match(u, /\| `rule-b` delete \| Path, size, and the evidence\. Label it a \*\*record\*\*, not undo data\. \|/)
   // Updated for the shared restore: a replacement records the recycle-bin path of each sidecar too.
-  // Updated for round 3: after a rollback, the undo data names the `.audit-<run id>` path after the rename in step a.
-  assert.match(u, /\| Replacement \| Recycle-bin path \(after a rollback, the `\.audit-<run id>` path after the rename in step a\), the paths of both files, and the recycle-bin path of each sidecar \|/)
+  // Updated for round 3: after a rollback, the undo data names the `.audit-<run id>` path after the rename in step a, for the file and each sidecar.
+  assert.match(u, /\| Replacement \| Recycle-bin path \(after a rollback, the `\.audit-<run id>` path after the rename in step a\), the paths of both files, and the recycle-bin path of each sidecar \(after a rollback, its `\.audit-<run id>` path after the rename in step a\) \|/)
   assert.match(u, /\| Queue removal \|[^\n]*Label it a \*\*record\*\*, not undo data\./)
 })
 
@@ -3475,8 +3475,8 @@ test('better copy: "Import blocked, identity proven" still imports only into mov
 test('better copy: the undo row, the Step 6 check, and the report line all name `upgraded`', () => {
   const u = subsection(section('Step 5'), 'Undo data')
   // Updated for the recycle-bin requirement and sidecars: the row records the recycle-bin path of the file and of each sidecar.
-  // Updated for round 3: after a rollback, the undo data names the `.audit-<run id>` path after the rename in step a.
-  assert.match(u, /\| `upgraded` replacement \| Old path, size, quality, a short ffprobe summary, the recycle-bin path \(after a rollback, the `\.audit-<run id>` path after the rename in step a\), and the recycle-bin path of each sidecar \|/)
+  // Updated for round 3: after a rollback, the undo data names the `.audit-<run id>` path after the rename in step a, for the file and each sidecar.
+  assert.match(u, /\| `upgraded` replacement \| Old path, size, quality, a short ffprobe summary, the recycle-bin path \(after a rollback, the `\.audit-<run id>` path after the rename in step a\), and the recycle-bin path of each sidecar \(after a rollback, its `\.audit-<run id>` path after the rename in step a\) \|/)
   // Updated for cases (d) and (e): Step 6 checks that the restored old file is back.
   assert.match(flat(section('Step 6')), /After an "only copy" delete, make sure that \(a\) the replacement passed, \(b\) a search started, or \(c\) the `upgraded` file passed\. For \(d\) and \(e\), make sure that the restored old file is back at its old path and is the file of the item that its record names\./)
   assert.match(flat(section('Step 7')), /For each renamed, moved, or upgraded item, say that its played status can reset/)
@@ -3654,8 +3654,8 @@ test('regressed upgrade: undo data, the Step 6 check, and the two pitfalls', () 
   const u = subsection(section('Step 5'), 'Undo data')
   // Updated for sidecars: the undo row records where each sidecar was in the recycle bin.
   // Updated for the threshold count: the row also keeps the reason, the group, and the download ID, so a later run can count from kept run folders alone.
-  // Updated for round 3: the undo data names the `.audit-<run id>` path after the rename in step a.
-  assert.match(u, /\| `regressed-upgrade` restore \| Old path, the `\.audit-<run id>` path after the rename in step a, the recycle-bin path of each sidecar, the ffprobe of both files, the history record, the regression reason, the release group, and the download ID \|/)
+  // Updated for round 3: the undo data names the `.audit-<run id>` path after the rename in step a, for the file and each sidecar.
+  assert.match(u, /\| `regressed-upgrade` restore \| Old path, the `\.audit-<run id>` path after the rename in step a, the `\.audit-<run id>` path of each sidecar after the rename in step a, the ffprobe of both files, the history record, the regression reason, the release group, and the download ID \|/)
   assert.match(u, /\| Block-action append \| The release profile or custom format, and its old value: the old term list of a release profile, or the old condition value of a custom format \|/)
   assert.match(u, /\| Guard profile create \| The ID of the new release profile, and its tag \|/)
   const s6 = flat(section('Step 6'))
@@ -3951,8 +3951,8 @@ test('restore: the three rollbacks all run "Restore from the recycle bin", and n
     assert.doesNotMatch(b, /move the old file back from the recycle bin/i, `${name} restates the restore`)
   }
   const u = subsection(section('Step 5'), 'Undo data')
-  // Updated for round 3: after a rollback, the undo data names the `.audit-<run id>` path after the rename in step a.
-  assert.match(u, /\| Replacement \| Recycle-bin path \(after a rollback, the `\.audit-<run id>` path after the rename in step a\), the paths of both files, and the recycle-bin path of each sidecar \|/)
+  // Updated for round 3: after a rollback, the undo data names the `.audit-<run id>` path after the rename in step a, for the file and each sidecar.
+  assert.match(u, /\| Replacement \| Recycle-bin path \(after a rollback, the `\.audit-<run id>` path after the rename in step a\), the paths of both files, and the recycle-bin path of each sidecar \(after a rollback, its `\.audit-<run id>` path after the rename in step a\) \|/)
   const s3 = flat(section('Step 3'))
   assert.doesNotMatch(s3, /any English subtitle sidecar next to it/)
   assert.equal((s3.match(/plus every subtitle sidecar next to it/g) ?? []).length, 2, 'Step 3 items 6 and 22 do not both read every sidecar')
@@ -4296,13 +4296,17 @@ test('regressed upgrade: a deferred import whose old file left the recycle bin g
 })
 
 // Round 3: undo data that names a recycle-bin path for a rollback names the
-// renamed `.audit-<run id>` path, because step a renames the file before the
-// new file goes to the recycle bin.
-test('undo data: each rollback row names the `.audit-<run id>` path after the rename in step a', () => {
+// renamed `.audit-<run id>` path, because step a renames the file and each of
+// its sidecars before the new file goes to the recycle bin.
+test('undo data: each rollback row names the `.audit-<run id>` path after the rename in step a, for the file and each sidecar', () => {
   const u = subsection(section('Step 5'), 'Undo data')
+  const SIDECAR = /(each sidecar \(after a rollback, its `\.audit-<run id>` path after the rename in step a\)|the `\.audit-<run id>` path of each sidecar after the rename in step a)/
   for (const label of ['Replacement', '`upgraded` replacement', '`regressed-upgrade` restore']) {
     const r = u.split('\n').find((l) => l.startsWith(`| ${label} |`)) ?? ''
     assert.match(r, /the `\.audit-<run id>` path after the rename in step a/, `the ${label} row`)
+    assert.match(r, SIDECAR, `the ${label} row does not name the \`.audit-<run id>\` path of each sidecar`)
   }
+  const restore = u.split('\n').find((l) => l.startsWith('| `regressed-upgrade` restore |')) ?? ''
+  assert.doesNotMatch(restore, /the recycle-bin path of each sidecar,/, 'the regressed-upgrade restore row names the sidecar path before the rename')
   assert.match(flat(subsection(section('Step 5'), 'Restore from the recycle bin')), /a\. Before any delete, rename the old file and each of its subtitle sidecars inside the recycle bin\. Give each one a unique name with the suffix `\.audit-<run id>`/)
 })
