@@ -57,10 +57,12 @@ function makeCerts() {
 }
 
 // One TLS NNTP stub. Modes: a comma list of greeting codes (one per connection,
-// the last one repeats), `silent` (TLS, then no greeting), or `hang` (TCP accept,
-// no TLS). Each TLS connection appends the bytes it received to the record file.
+// the last one repeats), `silent` (TLS, then no greeting), `hang` (TCP accept,
+// no TLS), `plain` (a greeting with no TLS), `close` (TLS, then close), `junk`
+// (TLS, then a line that is not an NNTP greeting), or `drip` (a 200 greeting
+// sent one byte at a time). Each TLS connection appends the bytes it received to the record file.
 const STUB = String.raw`
-import json, socket, ssl, sys, threading
+import json, socket, ssl, sys, threading, time
 cert, key, mode, record = sys.argv[1:5]
 srv = socket.create_server(("localhost", 0))
 print(srv.getsockname()[1], flush=True)
@@ -70,6 +72,22 @@ lock = threading.Lock()
 
 def handle(conn, n):
     conn.settimeout(30)
+    if mode == "plain":
+        # A plain-text NNTP port: a greeting with no TLS.
+        got = b""
+        try:
+            conn.sendall(b"200 stub-greeting-marker ready\r\n")
+            while True:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    break
+                got += chunk
+        except OSError:
+            pass
+        conn.close()
+        with lock, open(record, "a") as f:
+            f.write(json.dumps({"n": n, "got": got.decode("latin-1")}) + "\n")
+        return
     if mode == "hang":
         try:
             while conn.recv(4096):
@@ -81,7 +99,15 @@ def handle(conn, n):
     got = b""
     try:
         tls = ctx.wrap_socket(conn, server_side=True)
-        if mode != "silent":
+        if mode == "close":
+            tls.close()
+        elif mode == "junk":
+            tls.sendall(b"stub-greeting-marker hello\r\n")
+        elif mode == "drip":
+            for b in b"200 stub-greeting-marker ready\r\n":
+                tls.sendall(bytes([b]))
+                time.sleep(0.005)
+        elif mode != "silent":
             codes = mode.split(",")
             tls.sendall(codes[min(n, len(codes) - 1)].encode() + b" stub-greeting-marker ready\r\n")
         while True:
@@ -181,6 +207,59 @@ function freePort() {
   return Number(r.stdout.trim())
 }
 
+// Import the probe with a stand-in resolver: `localhost:1` resolves to the
+// listed addresses, in order. `hole` is a local listener whose accept queue is
+// full, so a connect to it hangs as a dropped SYN does. An optional delay makes
+// each lookup slow, as a resolver that waits on a dead DNS server does. The
+// sockets, TLS, and stubs stay real; only name resolution is replaced.
+const RESOLVER = String.raw`
+import importlib.util, json, socket, ssl, sys, time
+path, ca, spec_json = sys.argv[1:4]
+spec = json.loads(spec_json)
+holes = []
+def hole():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    s.listen(0)
+    port = s.getsockname()[1]
+    for _ in range(3):
+        c = socket.socket()
+        c.setblocking(False)
+        try:
+            c.connect(("127.0.0.1", port))
+        except BlockingIOError:
+            pass
+        holes.append(c)
+    holes.append(s)
+    return port
+addrs = []
+for a in spec["addrs"]:
+    port = hole() if a == "hole" else a
+    addrs.append((socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port)))
+time.sleep(0.2)
+real = socket.getaddrinfo
+def fake(host, port, *rest, **kw):
+    if host == "localhost" and port == 1:
+        time.sleep(spec.get("dns_delay", 0))
+        return addrs
+    return real(host, port, *rest, **kw)
+socket.getaddrinfo = fake
+m = importlib.util.spec_from_file_location("probe", path)
+mod = importlib.util.module_from_spec(m)
+m.loader.exec_module(mod)
+ctx = ssl.create_default_context(cafile=ca)
+start = time.monotonic()
+out = mod.probe([("localhost", 1)], total_limit=spec["total"], try_timeout=spec["per_try"], context=ctx)
+print(json.dumps({"results": [[h, p, c, ms] for h, p, c, ms in out], "elapsed": time.monotonic() - start}))
+`
+
+function resolver(spec) {
+  const r = spawnSync('python3', ['-I', '-B', join(dir, 'resolver.py'), probeFile, join(dir, 'ca.pem'), JSON.stringify(spec)],
+    { encoding: 'utf8' })
+  assert.equal(r.status, 0, r.stderr)
+  return JSON.parse(r.stdout)
+}
+
 before(() => {
   // Fail, never skip: without these tools the probe is untested.
   assert.ok(have('python3'), 'python3 is not installed')
@@ -188,6 +267,7 @@ before(() => {
   dir = mkdtempSync(join(tmpdir(), 'nntp-probe-'))
   writeFileSync(join(dir, 'stub.py'), STUB)
   writeFileSync(join(dir, 'harness.py'), HARNESS)
+  writeFileSync(join(dir, 'resolver.py'), RESOLVER)
   makeCerts()
 })
 
@@ -285,6 +365,136 @@ test('bad arguments exit 2 with no output (cannot evaluate)', async () => {
     assert.equal(r.stdout, '')
   }
 })
+
+// --- Added by the tester: endpoint lists, partial reads, and outcomes that are
+// not a greeting. A pass proves the CLI keeps argument order and prints nothing
+// else, that a greeting split over many TLS records is still read, and that a
+// try with no greeting never gets a QUIT and never leaks the server's text.
+
+test('several endpoints give one line each, in argument order, with an empty stderr', async () => {
+  const up = await startStub('200')
+  const busy = await startStub('502')
+  const refused = freePort()
+  const r = await runProbe([`localhost:${up.port}`, `localhost:${refused}`, 'no-such-host.invalid:563', `localhost:${busy.port}`])
+  assert.equal(r.status, 0, r.stderr)
+  assert.equal(r.stderr, '')
+  const lines = r.stdout.trim().split('\n')
+  assert.equal(lines.length, 4)
+  assert.deepEqual(lines.map((l) => l.split(' ').slice(0, 3).join(' ')), [
+    `localhost ${up.port} up`, `localhost ${refused} down`, 'no-such-host.invalid 563 down', `localhost ${busy.port} busy`,
+  ])
+})
+
+test('an endpoint listed twice is probed twice, and gets two lines', async () => {
+  const { port, record } = await startStub('200')
+  const r = await runProbe([`localhost:${port}`, `localhost:${port}`])
+  assert.equal(r.status, 0, r.stderr)
+  assert.deepEqual(r.stdout.trim().split('\n').map((l) => l.split(' ')[2]), ['up', 'up'])
+  assert.equal((await records(record, 6)).length, 6)
+})
+
+test('a greeting that arrives one byte at a time is read whole, and is up', async () => {
+  const { port, record } = await startStub('drip')
+  const r = await runProbe([`localhost:${port}`])
+  assert.equal(r.status, 0, r.stderr)
+  assert.match(r.stdout.trim(), new RegExp(`^localhost ${port} up \\d+$`))
+  for (const rec of await records(record, 3)) assert.equal(rec.got, 'QUIT\r\n')
+})
+
+test('the median time is a whole number of ms', async () => {
+  const { port } = await startStub('200')
+  const r = await runProbe([`localhost:${port}`])
+  const ms = Number(r.stdout.trim().split(' ')[3])
+  assert.ok(Number.isInteger(ms) && ms >= 0 && ms < 10000, `median ${ms}`)
+})
+
+for (const [mode, what] of [['close', 'a server that closes after TLS'], ['junk', 'a server whose first line is not a greeting']]) {
+  test(`${what}: no QUIT is sent, and no server text or error text is printed`, async () => {
+    const { port, record } = await startStub(mode)
+    const r = await runProbe([`localhost:${port}`])
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(r.stderr, '')
+    assert.match(r.stdout.trim(), new RegExp(`^localhost ${port} (down|flaky) -$`))
+    assert.doesNotMatch(r.stdout, /stub-greeting-marker|hello/)
+    for (const rec of await records(record, 3)) assert.equal(rec.got, '')
+  })
+}
+
+test('a plain-text port (no TLS) never gets QUIT in clear text, and its greeting is never printed', async () => {
+  const { port, record } = await startStub('plain')
+  const r = await runProbe([`localhost:${port}`])
+  assert.equal(r.status, 0, r.stderr)
+  assert.equal(r.stderr, '')
+  assert.match(r.stdout.trim(), new RegExp(`^localhost ${port} (down|flaky) -$`), 'a 200 greeting without TLS is not up')
+  assert.doesNotMatch(r.stdout, /stub-greeting-marker/)
+  for (const rec of await records(record, 3)) assert.doesNotMatch(rec.got, /QUIT/)
+})
+
+test('a 4xx or 5xx greeting outside 400 and 502 still gets exactly QUIT, and is never up or busy', async () => {
+  const { port, record } = await startStub('480')
+  const r = await runProbe([`localhost:${port}`])
+  assert.equal(r.status, 0, r.stderr)
+  assert.notEqual(r.stdout.trim().split(' ')[2], 'up')
+  assert.notEqual(r.stdout.trim().split(' ')[2], 'busy')
+  for (const rec of await records(record, 3)) assert.equal(rec.got, 'QUIT\r\n')
+})
+
+test('a mix of a greeting and a failed try is flaky, with the median of the greeting tries', async () => {
+  // The first connection gets a 200; the rest get a line that is not a greeting.
+  const { port } = await startStub('200,junk')
+  const r = await runProbe([`localhost:${port}`])
+  assert.equal(r.status, 0, r.stderr)
+  assert.match(r.stdout.trim(), new RegExp(`^localhost ${port} flaky \\d+$`))
+})
+
+// Defect proof: the docstring says "Exit 2 means that the probe could not run
+// (bad arguments)". str.isdigit() accepts digits that int() refuses, so the
+// probe crashes with a traceback (exit 1) instead.
+test('a port made of a Unicode digit that int() refuses exits 2 with no output, not a traceback', async () => {
+  const r = await runProbe(['localhost:²'])
+  assert.equal(r.stdout, '')
+  assert.doesNotMatch(r.stderr, /Traceback/)
+  assert.equal(r.status, 2)
+})
+
+// Defect proof: the total limit (TOTAL_LIMIT_S) bounds the run, as the default
+// limit test above asserts. socket.create_connection gives each resolved
+// address the whole per-try timeout, so a name with several addresses that
+// drop the SYN runs for N times the timeout, past the total limit.
+test('the total limit holds when a name resolves to several addresses that never answer', () => {
+  const out = resolver({ addrs: ['hole', 'hole', 'hole'], total: 1.5, per_try: 1 })
+  assert.ok(out.elapsed < 1.5 + 1, `the run took ${out.elapsed.toFixed(2)} s, past the 1.5 s total limit plus one try`)
+})
+
+// Defect proof: the name lookup runs outside every time limit. A resolver that
+// waits (glibc waits 5 s per server and try by default) holds the run past the
+// total limit.
+test('the total limit holds when the name lookup is slow', () => {
+  const out = resolver({ addrs: ['hole'], dns_delay: 3, total: 1, per_try: 0.5 })
+  assert.ok(out.elapsed < 1 + 0.5, `the run took ${out.elapsed.toFixed(2)} s, past the 1 s total limit plus one try`)
+})
+
+// The same root cause, seen as a wrong class: an address that drops the SYN
+// (an AAAA record through a tunnel that drops IPv6, say) uses up the whole try,
+// so the next address, which answers, gets 1 ms for TLS. The endpoint is
+// reported down although it greets on each try.
+test('PROPOSED CONTRACT: an endpoint whose first address never answers and whose second address greets is not down', { todo: true }, async () => {
+  const { port } = await startStub('200')
+  const out = resolver({ addrs: ['hole', port], total: 30, per_try: 1 })
+  assert.notEqual(out.results[0][2], 'down')
+})
+
+// "flaky: any other mix." Three identical results that are not a greeting (a
+// plain-text port, a server that closes, a steady 480) are not a mix, but the
+// probe classes them flaky, and "The decision" then treats the live endpoint
+// as a service failure, not as an endpoint that is wrong or refused.
+for (const mode of ['plain', 'close', '480']) {
+  test(`PROPOSED CONTRACT: the same non-greeting outcome in each try (${mode}) is not flaky`, { todo: true }, async () => {
+    const { port } = await startStub(mode)
+    const r = await runProbe([`localhost:${port}`])
+    assert.notEqual(r.stdout.trim().split(' ')[2], 'flaky')
+  })
+}
 
 test('the probe runs leave no __pycache__ folder in the skill folder', () => {
   assert.ok(!existsSync(new URL('../../dot_claude/skills/audit-media/__pycache__', import.meta.url)))

@@ -1557,6 +1557,20 @@ test('Usenet recovery: when it runs, cannot evaluate, the probe contract, the cl
   assert.doesNotMatch(u, /mode=|setPreferences|docker (start|restart|stop|rm)|compose|\bup -d\b|PUT|test_server/)
 })
 
+// Added by the tester. "The decision" has a branch for a live endpoint that is
+// up, busy, flaky, or down, but none for one that is unprobed (the 2 min limit
+// ran out), and none for a live endpoint that is down while the others are
+// busy, flaky, or unprobed. With no endpoint list (the domain rule cannot be
+// met, so the run builds none), "Every listed endpoint is down" is true of an
+// empty list, and two such audits would recommend a region change on no
+// evidence. These are design choices for the maker, so they do not fail.
+test('PROPOSED CONTRACT: "The decision" covers an unprobed live endpoint, a down live endpoint with no up alternative, and the case with no endpoint list', { todo: true }, () => {
+  const decision = flat(rawBullet(stackFixes(), 'Usenet recovery.')).split('**The decision.**')[1].split('**Asked once.**')[0]
+  assert.match(decision, /live endpoint is unprobed/)
+  assert.match(decision, /no other listed endpoint is up|no listed endpoint is up/)
+  assert.match(decision, /no (endpoint )?list/)
+})
+
 test('asked once: one "Needs your decision" item, a memory record of class, date, and ask, then one "Left as is" line', () => {
   assert.match(usenetRecovery(), /\*\*Asked once\.\*\* The item goes under "Needs your decision" one time\. Memory records its class, its date, and its ask\. Each later run gives it one "Left as is" line, as in "Port mismatch"\./)
   assert.match(flat(section('Step 1')), /The asked-once items: each class, with its date and its ask\./)
