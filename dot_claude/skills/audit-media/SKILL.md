@@ -468,8 +468,8 @@ Each check passes on Safe and is cannot evaluate on Unproven. If a value that th
   - **The probe.** Run `docker exec -i <sabnzbd container> python3 -I - <endpoints> < <skill folder>/nntp_greeting_probe.py`. Copy nothing into the container or onto the host. Run one probe command for each failing server (one with a `servererror` or a current server warning). Pass that server's live endpoint first, then the endpoints on its own list, without the live one if it is listed. Give each endpoint as `<host>:<port>`, separated by spaces. The probe takes at most 10 endpoints. With more, it cannot run. Run the command with a tool timeout of at least 30 s × the endpoint count + 60 s. The probe prints the line of each endpoint as soon as that endpoint is done. If the command times out, each endpoint with no line is unprobed. The probe opens TLS with a certificate and host-name check. It reads only the greeting, sends `QUIT`, and never signs in. It prints only the host, the port, the class, and the median time in ms, and never the greeting text. A probe that cannot run gives cannot evaluate.
   - **The classes.** Each endpoint gets one class:
     - up: a 200 or 201 greeting in each of 3 tries.
-    - busy: a 400 or 502 greeting in each try.
-    - down: each try fails with DNS, refused, no route, timeout, or a certificate error.
+    - busy: a 400 greeting, or a 502 greeting that names a connection limit, in each try.
+    - down: each try fails with DNS, refused, no route, timeout, a certificate error, or a 502 greeting that does not name a connection limit.
     - flaky: any other mix.
     - unprobed: the command timed out before the probe printed a line for the endpoint.
   - **What a pass proves.** At probe time, through the tunnel, the endpoint answered with a valid certificate for its name. It does not prove a login, that articles are there, or speed.

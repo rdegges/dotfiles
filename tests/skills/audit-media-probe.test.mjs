@@ -6,10 +6,11 @@
 // What a pass proves: run as the skill runs it (`python3 -I -` with the script
 // on stdin), the probe opens TLS with a certificate and host-name check, reads
 // only the greeting, sends exactly `QUIT\r\n`, and sends nothing before the
-// greeting; it classes 200 and 201 as up, 400 and 502 as busy, a refused port,
-// a failed name lookup, a timeout, a silent server, a wrong-name certificate,
-// a self-signed certificate, and a connect with no route (ENETUNREACH,
-// EHOSTUNREACH) as down, and a mix as flaky; it prints only host, port, class,
+// greeting; it classes 200 and 201 as up, 400 and a 502 that names a
+// connection limit as busy, a refused port, a failed name lookup, a timeout, a
+// silent server, a wrong-name certificate, a self-signed certificate, a connect
+// with no route (ENETUNREACH, EHOSTUNREACH), and a 502 that names no connection
+// limit as down, and a mix as flaky; it prints only host, port, class,
 // and median ms, never the greeting text, and flushes each line as soon as its
 // endpoint is done; bad arguments, non-ASCII port digits included, exit 2 with
 // no output, and so do more than 10 endpoints; the total limit is 30 s of try
@@ -65,8 +66,10 @@ function makeCerts() {
 // One TLS NNTP stub. Modes: a comma list of greeting codes (one per connection,
 // the last one repeats), `silent` (TLS, then no greeting), `hang` (TCP accept,
 // no TLS), `plain` (a greeting with no TLS), `close` (TLS, then close), `junk`
-// (TLS, then a line that is not an NNTP greeting), or `drip` (a 200 greeting
-// sent one byte at a time). Each TLS connection appends the bytes it received to the record file.
+// (TLS, then a line that is not an NNTP greeting), `drip` (a 200 greeting
+// sent one byte at a time), or a JSON list of whole greeting lines (one per
+// connection, the last one repeats; `silent` sends no greeting). Each TLS
+// connection appends the bytes it received to the record file.
 const STUB = String.raw`
 import json, socket, ssl, sys, threading, time
 cert, key, mode, record = sys.argv[1:5]
@@ -113,6 +116,11 @@ def handle(conn, n):
             for b in b"200 stub-greeting-marker ready\r\n":
                 tls.sendall(bytes([b]))
                 time.sleep(0.005)
+        elif mode.startswith("["):
+            lines = json.loads(mode)
+            line = lines[min(n, len(lines) - 1)]
+            if line != "silent":
+                tls.sendall(line.encode() + b"\r\n")
         elif mode != "silent":
             codes = mode.split(",")
             tls.sendall(codes[min(n, len(codes) - 1)].encode() + b" stub-greeting-marker ready\r\n")
@@ -284,7 +292,7 @@ after(() => {
   if (dir) rmSync(dir, { recursive: true, force: true })
 })
 
-for (const [code, cls] of [['200', 'up'], ['201', 'up'], ['400', 'busy'], ['502', 'busy']]) {
+for (const [code, cls] of [['200', 'up'], ['201', 'up'], ['400', 'busy']]) {
   test(`a ${code} greeting in each try is ${cls}; the stub gets exactly QUIT, and the greeting text is never printed`, async () => {
     const { port, record } = await startStub(code)
     const r = await runProbe([`localhost:${port}`])
@@ -300,6 +308,45 @@ for (const [code, cls] of [['200', 'up'], ['201', 'up'], ['400', 'busy'], ['502'
     for (const rec of recs) assert.equal(rec.got, 'QUIT\r\n')
   })
 }
+
+// A 502 is busy only when its first line names a connection limit. Any other
+// 502 (an IP ban, an account block, no text at all) is down.
+const GREETINGS_502 = [
+  ['502 Too many connections', 'busy'],
+  ['502 too many simultaneous connections', 'busy'],
+  ['502 Connection limit reached', 'busy'],
+  ['502 Maximum number of connections exceeded', 'busy'],
+  ['502 max connections reached', 'busy'],
+  ['502', 'down'],
+  ['502 Service permanently unavailable', 'down'],
+  ['502 Access denied', 'down'],
+  ['502 Your IP is blocked', 'down'],
+  ['502 too many failed logins, IP banned', 'down'],
+]
+
+// The greeting text after the code, which must never reach the output.
+const greetingText = (line) => line.slice(4)
+
+for (const [greeting, cls] of GREETINGS_502) {
+  test(`a "${greeting}" greeting in each try is ${cls}; the stub gets exactly QUIT, and the greeting text is never printed`, async () => {
+    const { port, record } = await startStub(JSON.stringify([greeting]))
+    const r = await runProbe([`localhost:${port}`])
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(r.stderr, '')
+    assert.match(r.stdout.trim(), new RegExp(`^localhost ${port} ${cls} \\d+$`))
+    const text = greetingText(greeting)
+    if (text) assert.ok(!(r.stdout + r.stderr).toLowerCase().includes(text.toLowerCase()), 'the greeting text is printed')
+    const recs = await records(record, 3)
+    assert.equal(recs.length, 3, 'the probe makes 3 tries')
+    for (const rec of recs) assert.equal(rec.got, 'QUIT\r\n')
+  })
+}
+
+test('a timeout and two plain 502 greetings are down, not flaky', async () => {
+  const { port } = await startStub(JSON.stringify(['silent', '502', '502']))
+  const out = harness([`localhost:${port}`], 30, 0.5)
+  assert.equal(out.results[0][2], 'down')
+})
 
 test('a mix of greetings is flaky', async () => {
   const { port, record } = await startStub('200,502,200')
@@ -425,7 +472,7 @@ test('bad arguments exit 2 with no output (cannot evaluate)', async () => {
 
 test('several endpoints give one line each, in argument order, with an empty stderr', async () => {
   const up = await startStub('200')
-  const busy = await startStub('502')
+  const busy = await startStub('400')
   const refused = freePort()
   const r = await runProbe([`localhost:${up.port}`, `localhost:${refused}`, 'no-such-host.invalid:563', `localhost:${busy.port}`])
   assert.equal(r.status, 0, r.stderr)
