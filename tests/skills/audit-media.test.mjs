@@ -1476,7 +1476,7 @@ const CURRENT = 'current server warning'
 test('"current server warning" is defined once, and the row, the client-fault rule, Outage, and the bullets use it', () => {
   const defs = flat(skill).match(/A current server warning is [^.]*\./g) ?? []
   assert.equal(defs.length, 1, `"current server warning" has ${defs.length} definitions`)
-  assert.equal(defs[0], 'A current server warning is a `mode=warnings` entry that names a server host and whose `time` is later than the host clock time that the last audit recorded.')
+  assert.equal(defs[0], 'A current server warning is a `mode=warnings` entry that names a server host and whose `time` is later than the host clock time of the `mode=warnings` read of the last audit.')
   assert.match(flat(stackHealth()), /With no recorded time, use the scope window\./)
   assert.ok(section('Step 3').includes('`text` and `time`'), 'Step 3 does not keep the `time` of each warning')
   const r = stackHealthRows()['Usenet servers']
@@ -1507,8 +1507,10 @@ test('the Gluetun control server: only `GET /v1/publicip/ip`, the key only in `X
   assert.match(s3, /If memory records the control server, read `GET \/v1\/publicip\/ip` from inside a dependent \(`curl`, 10 s limit\)\./)
   assert.match(s3, /Call no other route of the control server\./)
   const s1 = flat(section('Step 1'))
-  assert.match(s1, /how to reach the Gluetun control server from inside a dependent, and where the key of its read-only role is\. Read the key at run time\. Send it only in the `X-API-Key` header\. Never print it, and never put it in a URL\./)
+  assert.match(s1, /how to reach the Gluetun control server from inside a dependent, and where the key of its read-only role is\. Read the key at run time\. Send it only in the `X-API-Key` header\. Pass the header to `curl -H @-` on stdin, or read the key inside the container\. Never put the key in the argv of a command, and never expand it inline in the transcript\. Never print it, and never put it in a URL\./)
   assert.equal(skill.match(/X-API-Key/g).length, 1, 'the key header is named in more than one place')
+  // The key never goes into argv: no `-H 'X-API-Key: ...'` and no `$KEY` style expansion next to the header.
+  assert.doesNotMatch(skill, /-H ['"]?X-API-Key/)
 })
 
 test('printed fields are allow-listed: the exit location, the server list, and the server status', () => {
@@ -1540,6 +1542,7 @@ test('Usenet recovery: when it runs, cannot evaluate, the probe contract, the cl
   assert.match(u, /Probe the live endpoint of each failing server \(one with a `servererror` or a current server warning\) and each listed endpoint\./)
   assert.match(u, /The probe opens TLS with a certificate and host-name check\. It reads only the greeting, sends `QUIT`, and never signs in\./)
   assert.match(u, /A probe that cannot run gives cannot evaluate\./)
+  assert.match(u, /Give each endpoint as `<host>:<port>`, separated by spaces\. Run the command with a tool timeout of at least 180 s\. The probe prints the line of each endpoint as soon as that endpoint is done\. If the command times out, each endpoint with no line is unprobed\./)
   const classes = rawBullet(stackFixes(), 'Usenet recovery.').match(/^ {4}- (up|busy|down|flaky|unprobed): .+$/gm).map((l) => l.trim())
   assert.deepEqual(classes, [
     '- up: a 200 or 201 greeting in each of 3 tries.',
@@ -1549,22 +1552,28 @@ test('Usenet recovery: when it runs, cannot evaluate, the probe contract, the cl
     '- unprobed: the 2 min total limit ran out.',
   ])
   assert.match(u, /At probe time, through the tunnel, the endpoint answered with a valid certificate for its name\. It does not prove a login, that articles are there, or speed\./)
-  for (const d of ['The live endpoint is up, busy, or flaky: the classes of "Classify a service failure" apply.',
-    'The live endpoint is down, and another listed endpoint is up: report "switch available".',
-    'Every listed endpoint is down: report it with the exit location.',
-    'The live endpoint is not on the list: this is a new class, asked once.']) assert.ok(u.includes(d), `no decision: ${d}`)
+  // The decision is an ordered list: the first case that applies wins.
+  const raw = rawBullet(stackFixes(), 'Usenet recovery.')
+  assert.match(u, /\*\*The decision\.\*\* Use the first case that applies, in this order:/)
+  const cases = raw.split('**The decision.**')[1].split('**Asked once.**')[0].match(/^ {4}\d+\. .+$/gm).map((l) => l.trim())
+  assert.deepEqual(cases, [
+    '1. The list is not empty, and the live endpoint is not on it: this is a new class, asked once.',
+    '2. There is no endpoint list, or the list is empty: report the class of the live endpoint only. Never say "every listed endpoint is down", and never start the two-audit item of Step 7.',
+    '3. The live endpoint is unprobed: the result is cannot evaluate.',
+    '4. The live endpoint is up, busy, or flaky: the classes of "Classify a service failure" apply.',
+    '5. The live endpoint is down, and another listed endpoint is up: report "switch available".',
+    '6. The live endpoint is down, and no listed endpoint is up, but at least one listed endpoint is not down: report "no switch available", with each class. The 2-audit count of Outage applies.',
+    '7. Every endpoint on the list is down: report it with the exit location.',
+  ])
   // Read-only: no write of any kind, and no SABnzbd server test.
   assert.doesNotMatch(u, /mode=|setPreferences|docker (start|restart|stop|rm)|compose|\bup -d\b|PUT|test_server/)
 })
 
-// Added by the tester. "The decision" has a branch for a live endpoint that is
-// up, busy, flaky, or down, but none for one that is unprobed (the 2 min limit
-// ran out), and none for a live endpoint that is down while the others are
-// busy, flaky, or unprobed. With no endpoint list (the domain rule cannot be
-// met, so the run builds none), "Every listed endpoint is down" is true of an
-// empty list, and two such audits would recommend a region change on no
-// evidence. These are design choices for the maker, so they do not fail.
-test('PROPOSED CONTRACT: "The decision" covers an unprobed live endpoint, a down live endpoint with no up alternative, and the case with no endpoint list', { todo: true }, () => {
+// Added by the tester as a proposed contract; now a pin. "The decision" has a
+// case for an unprobed live endpoint, for a down live endpoint with no up
+// alternative, and for no endpoint list, so that an empty list never reads as
+// "every listed endpoint is down".
+test('"The decision" covers an unprobed live endpoint, a down live endpoint with no up alternative, and the case with no endpoint list', () => {
   const decision = flat(rawBullet(stackFixes(), 'Usenet recovery.')).split('**The decision.**')[1].split('**Asked once.**')[0]
   assert.match(decision, /live endpoint is unprobed/)
   assert.match(decision, /no other listed endpoint is up|no listed endpoint is up/)
@@ -1593,15 +1602,24 @@ test('the endpoint list is optional, built under the domain rule, and never aske
   }
 })
 
-test('the end time of an audit comes from the host clock, and is recorded in the run folder', () => {
-  assert.match(flat(section('Step 7')), /Record the host clock time of the audit end \(`date \+%s` on the host\) in the run folder, never the Mac clock\./)
-  assert.match(flat(stackHealth()), /later than the host clock time that the last audit recorded/)
+test('the time of the warnings read comes from the host clock, and is recorded in the run folder', () => {
+  // The warnings read, not the audit end: a warning that comes after the read
+  // and before the end of the audit still counts in the next audit.
+  assert.ok(flat(section('Step 3')).includes("(`mode=warnings`: each warning's `text` and `time`; right before this read, read the host clock with `date +%s` on the host)"),
+    'Step 3 does not read the host clock right before the warnings read')
+  assert.match(flat(section('Step 7')), /Record the host clock time of the Step 3 `mode=warnings` read \(`date \+%s` on the host\) in the run folder, never the Mac clock\./)
+  assert.match(flat(stackHealth()), /later than the host clock time of the `mode=warnings` read of the last audit/)
+  assert.doesNotMatch(skill, /audit end/)
+})
+
+test('the Step 7 record holds the class of each probed endpoint and whether every listed endpoint was down', () => {
+  assert.match(flat(section('Step 7')), /Also record in memory and in the vault runbook: the class of each probed endpoint, and whether the list was not empty and every listed endpoint was down\./)
 })
 
 test('two audits with every listed endpoint down give one decision item that cannot tell an outage from a blocked exit', () => {
   const s7 = flat(section('Step 7'))
-  assert.match(s7, /When every listed endpoint was down in this audit and in the last one, give one item for it\. The audit never probes outside the tunnel, so the evidence cannot tell a provider outage from a blocked VPN exit\. Recommend a region change, which stays a hard limit\./)
-  inOrder(s7, ['**Needs your decision:**', 'When every listed endpoint was down', '**Left as is:**'], 'Step 7')
+  assert.match(s7, /When the list was not empty and every listed endpoint was down, in this audit and in the last one, give one item under "Needs your decision"\. The audit never probes outside the tunnel, so the evidence cannot tell a provider outage from a blocked VPN exit\. Recommend a region change, which stays a hard limit\./)
+  inOrder(s7, ['**Stack health:**', 'When the list was not empty and every listed endpoint was down', '**Fixed:**'], 'Step 7')
   assert.match(hardLimit('VPN provider, region, and kill switch.'), /A change of VPN region/)
   assert.match(flat(section('Known pitfalls')), /A connect timeout shows in `mode=warnings` or `serverwarning`, not in `servererror`\. SABnzbd keeps old warnings until a restart\./)
 })

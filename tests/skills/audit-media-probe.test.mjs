@@ -8,10 +8,15 @@
 // only the greeting, sends exactly `QUIT\r\n`, and sends nothing before the
 // greeting; it classes 200 and 201 as up, 400 and 502 as busy, a refused port,
 // a failed name lookup, a timeout, a silent server, a wrong-name certificate,
-// and a self-signed certificate as down, and a mix as flaky; it prints only
-// host, port, class, and median ms, never the greeting text; bad arguments exit
-// 2 with no output; and the 2 min total limit is the default, and a run that
-// hits it reports unprobed. The stubs are local TLS servers with a test CA. A
+// a self-signed certificate, and a connect with no route (ENETUNREACH,
+// EHOSTUNREACH) as down, and a mix as flaky; it prints only host, port, class,
+// and median ms, never the greeting text, and flushes each line as soon as its
+// endpoint is done; bad arguments, non-ASCII port digits included, exit 2 with
+// no output; the 2 min total limit is the default, a run that hits it reports
+// unprobed, and neither a slow name lookup nor several silent addresses hold a
+// try past its limit; IPv4 addresses come first, and each address gets a share
+// of the try, so a silent first address does not make a greeting one down. The
+// lookup cases replace only getaddrinfo. The stubs are local TLS servers with a test CA. A
 // pass says nothing about a real usenet provider, the tunnel, or the Python in
 // the SABnzbd container. These tests fail, never skip, when python3 or openssl
 // is missing.
@@ -447,38 +452,35 @@ test('a mix of a greeting and a failed try is flaky, with the median of the gree
   assert.match(r.stdout.trim(), new RegExp(`^localhost ${port} flaky \\d+$`))
 })
 
-// Defect proof: the docstring says "Exit 2 means that the probe could not run
-// (bad arguments)". str.isdigit() accepts digits that int() refuses, so the
-// probe crashes with a traceback (exit 1) instead.
+// Was a defect proof: str.isdigit() accepts digits that int() refuses. The
+// port must be 1 to 5 ASCII digits, so other digits are bad arguments (exit 2).
 test('a port made of a Unicode digit that int() refuses exits 2 with no output, not a traceback', async () => {
-  const r = await runProbe(['localhost:²'])
-  assert.equal(r.stdout, '')
-  assert.doesNotMatch(r.stderr, /Traceback/)
-  assert.equal(r.status, 2)
+  for (const port of ['²', '١٢٣']) {
+    const r = await runProbe([`localhost:${port}`])
+    assert.equal(r.stdout, '')
+    assert.doesNotMatch(r.stderr, /Traceback/)
+    assert.equal(r.status, 2, `port ${port}`)
+  }
 })
 
-// Defect proof: the total limit (TOTAL_LIMIT_S) bounds the run, as the default
-// limit test above asserts. socket.create_connection gives each resolved
-// address the whole per-try timeout, so a name with several addresses that
-// drop the SYN runs for N times the timeout, past the total limit.
+// Was a defect proof: socket.create_connection gave each resolved address the
+// whole per-try timeout. Each address now gets an equal share of what is left
+// of the try, and no try runs past the total deadline.
 test('the total limit holds when a name resolves to several addresses that never answer', () => {
   const out = resolver({ addrs: ['hole', 'hole', 'hole'], total: 1.5, per_try: 1 })
   assert.ok(out.elapsed < 1.5 + 1, `the run took ${out.elapsed.toFixed(2)} s, past the 1.5 s total limit plus one try`)
 })
 
-// Defect proof: the name lookup runs outside every time limit. A resolver that
-// waits (glibc waits 5 s per server and try by default) holds the run past the
-// total limit.
+// Was a defect proof: the name lookup ran outside every time limit. It now
+// runs in a daemon thread, joined with the time left in the try.
 test('the total limit holds when the name lookup is slow', () => {
   const out = resolver({ addrs: ['hole'], dns_delay: 3, total: 1, per_try: 0.5 })
   assert.ok(out.elapsed < 1 + 0.5, `the run took ${out.elapsed.toFixed(2)} s, past the 1 s total limit plus one try`)
 })
 
-// The same root cause, seen as a wrong class: an address that drops the SYN
-// (an AAAA record through a tunnel that drops IPv6, say) uses up the whole try,
-// so the next address, which answers, gets 1 ms for TLS. The endpoint is
-// reported down although it greets on each try.
-test('PROPOSED CONTRACT: an endpoint whose first address never answers and whose second address greets is not down', { todo: true }, async () => {
+// Was a proposed contract: an address that drops the SYN used up the whole
+// try, so the next address, which answers, got 1 ms for TLS.
+test('an endpoint whose first address never answers and whose second address greets is not down', async () => {
   const { port } = await startStub('200')
   const out = resolver({ addrs: ['hole', port], total: 30, per_try: 1 })
   assert.notEqual(out.results[0][2], 'down')
@@ -495,6 +497,88 @@ for (const mode of ['plain', 'close', '480']) {
     assert.notEqual(r.stdout.trim().split(' ')[2], 'flaky')
   })
 }
+
+test('a slow lookup with time left in the total limit is a failed try, so the endpoint is down, not unprobed', () => {
+  const out = resolver({ addrs: ['hole'], dns_delay: 3, total: 30, per_try: 0.3 })
+  assert.deepEqual(out.results, [['localhost', 1, 'down', null]])
+  assert.ok(out.elapsed < 3 * 0.3 + 0.5, `the run took ${out.elapsed.toFixed(2)} s; each lookup must stop at the try limit`)
+})
+
+test('a slow lookup that the total limit cuts off is unprobed', () => {
+  const out = resolver({ addrs: ['hole'], dns_delay: 3, total: 0.4, per_try: 1 })
+  assert.deepEqual(out.results, [['localhost', 1, 'unprobed', null]])
+})
+
+// The resolver lists IPv6 first; the probe must try IPv4 first. Only the order
+// is read here: these addresses are never connected to.
+const ORDER = String.raw`
+import importlib.util, json, socket, sys
+path = sys.argv[1]
+real = socket.getaddrinfo
+def fake(host, port, *rest, **kw):
+    return [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("v6-a", port, 0, 0)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("v4-a", port)),
+            (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("v6-b", port, 0, 0)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("v4-b", port))]
+socket.getaddrinfo = fake
+m = importlib.util.spec_from_file_location("probe", path)
+mod = importlib.util.module_from_spec(m)
+m.loader.exec_module(mod)
+print(json.dumps([a[4][0] for a in mod.resolve("example.invalid", 563, 5)]))
+`
+
+test('the probe tries the IPv4 addresses first, in resolver order within each family', () => {
+  writeFileSync(join(dir, 'order.py'), ORDER)
+  const r = spawnSync('python3', ['-I', '-B', join(dir, 'order.py'), probeFile], { encoding: 'utf8' })
+  assert.equal(r.status, 0, r.stderr)
+  assert.deepEqual(JSON.parse(r.stdout), ['v4-a', 'v4-b', 'v6-a', 'v6-b'])
+})
+
+// A connect that the network refuses with no route is the blocked-exit signal,
+// so it is a failed try. Any other local error stays "other" (the control).
+const UNREACH = String.raw`
+import errno, importlib.util, json, os, socket, ssl, sys
+path, ca, name = sys.argv[1:4]
+code = getattr(errno, name)
+def fake_connect(self, address):
+    raise OSError(code, os.strerror(code))
+socket.socket.connect = fake_connect
+m = importlib.util.spec_from_file_location("probe", path)
+mod = importlib.util.module_from_spec(m)
+m.loader.exec_module(mod)
+ctx = ssl.create_default_context(cafile=ca)
+out = mod.probe([("localhost", 563)], total_limit=30, try_timeout=1, context=ctx)
+print(json.dumps([[h, p, c, ms] for h, p, c, ms in out]))
+`
+
+for (const [name, cls] of [['ENETUNREACH', 'down'], ['EHOSTUNREACH', 'down'], ['EACCES', 'flaky']]) {
+  test(`a connect that fails with ${name} gives ${cls}`, () => {
+    writeFileSync(join(dir, 'unreach.py'), UNREACH)
+    const r = spawnSync('python3', ['-I', '-B', join(dir, 'unreach.py'), probeFile, join(dir, 'ca.pem'), name], { encoding: 'utf8' })
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(JSON.parse(r.stdout), [['localhost', 563, cls, null]])
+  })
+}
+
+test('each line is printed as soon as its endpoint is done, so a run that is cut short keeps it', async () => {
+  const up = await startStub('200')
+  const hang = await startStub('hang')
+  const child = spawn('python3', ['-I', '-', `localhost:${up.port}`, `localhost:${hang.port}`], {
+    env: { ...process.env, SSL_CERT_FILE: join(dir, 'ca.pem') }, stdio: ['pipe', 'pipe', 'pipe'],
+  })
+  child.stdin.end(readFileSync(probeFile))
+  // The hanging endpoint takes 3 tries of 10 s. Kill the probe after the first line.
+  const first = await new Promise((resolve, reject) => {
+    let out = ''
+    const timer = setTimeout(() => reject(new Error(`no line within 10 s; stdout so far: ${out}`)), 10000)
+    child.stdout.on('data', (d) => {
+      out += d
+      if (out.includes('\n')) { clearTimeout(timer); resolve(out) }
+    })
+  })
+  child.kill('SIGKILL')
+  assert.match(first, new RegExp(`^localhost ${up.port} up \\d+\\n$`))
+})
 
 test('the probe runs leave no __pycache__ folder in the skill folder', () => {
   assert.ok(!existsSync(new URL('../../dot_claude/skills/audit-media/__pycache__', import.meta.url)))
