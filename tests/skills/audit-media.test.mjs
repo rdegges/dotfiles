@@ -4072,3 +4072,159 @@ test('routing: no changed rule sends a cannot-evaluate input to "Needs your deci
   assert.deepEqual(bad, [], 'these sentences send a cannot-evaluate input to "Needs your decision"')
   assert.ok(texts['routing rule'].includes(ESCALATION), 'the class (a) escalation is gone')
 })
+
+// --- Round 3 tester pins: routing-rule wiring and the shared restore ---------
+//
+// The rework routes items by class and makes three rollbacks share one restore.
+// These pins guard the wiring between the parts: a class reference that names
+// no class, a routing reference that leaks into the stack-safety text, a reason
+// code that drifts (the 3-folder escalation matches on it), or a restore caller
+// with no recycle-bin gate. A pass proves only that the text states them.
+
+const ROUTING_CLASSES = ['a', 'b', 'c', 'd']
+
+test('routing: the routing rule defines exactly classes (a) to (d), and every class reference names one of them', () => {
+  const rule = flat(act()).match(/\*\*The routing rule\.\*\*.*?(?=### |$)/)?.[0] ?? ''
+  assert.ok(rule.length > 50, 'no routing rule text')
+  const defined = [...rule.matchAll(/\*\*\(([a-z])\) [^*]+:\*\*/g)].map((m) => m[1])
+  assert.deepEqual(defined, ROUTING_CLASSES, 'the routing rule does not define exactly (a), (b), (c), (d) in order')
+  const refs = [...skill.matchAll(/\bclass \(([a-z])\)/g)].map((m) => m[1])
+  assert.ok(refs.length >= 10, `only ${refs.length} class references; the routing wiring is gone`)
+  for (const r of refs) assert.ok(ROUTING_CLASSES.includes(r), `"class (${r})" names no class of the routing rule`)
+})
+
+// "never to a stack-safety check": the routing rule may not soften a stack
+// fault (VPN leak, tunnel, seeding, usenet-first) into a deferral or a one-line
+// "Left as is". Stack text that names a routing class breaks that boundary.
+test('routing: no stack-safety text names the routing rule or a routing class', () => {
+  const texts = {
+    'Stack health': subsection(section('Step 4'), 'Stack health'),
+    'Classify a service failure': subsection(section('Step 4'), 'Classify a service failure'),
+    'Stack fixes': stackFixes(),
+    'The client-fault rule': clientFaultRule(),
+  }
+  for (const [name, t] of Object.entries(texts)) {
+    assert.ok(t.length > 100, `no text for ${name}`)
+    assert.doesNotMatch(t, /routing rule|\bclass \([a-d]\)/, `${name} routes a stack-safety item by class`)
+  }
+  assert.match(flat(act()), /never to a stack-safety check/)
+})
+
+// The class (a) escalation matches deferrals across run folders by item ID and
+// reason code. A code that is spelled two ways, or used for two reasons, makes
+// the count wrong: the item never escalates, or escalates early.
+test('routing: each named class (a) reason code is defined once, in a class (a) deferral', () => {
+  const codes = [...skill.matchAll(/reason code `([^`]+)`/g)].map((m) => m[1])
+  assert.deepEqual([...codes].sort(), ['bazarr-limit', 'cannot-probe', 'resume-point', 'session-playing'])
+  assert.equal(new Set(codes).size, codes.length, 'a reason code is defined at two places')
+  for (const code of codes) {
+    const sentence = flat(skill).split(/(?<=\.)\s+/).filter((s) => s.includes(`reason code \`${code}\``))
+    assert.equal(sentence.length, 1, `reason code ${code} is not in exactly one sentence`)
+    assert.match(sentence[0], /class \(a\)|deferral/, `reason code ${code} is not a class (a) deferral`)
+  }
+  // The escalation itself keys on the item and the code.
+  assert.match(flat(act()), /Record the item as deferred in the run folder, with its item ID and a reason code\./)
+})
+
+// The restore deletes the new file on the premise that the old file is safe in
+// the recycle bin. Every caller must therefore run only when a recycle bin is
+// set; a caller with no such gate would delete the only copy.
+test('restore: exactly three callers run "Restore from the recycle bin", and each is gated on a recycle bin', () => {
+  const callers = { 'Better copy': betterCopy(), 'No audio': libraryFix('No audio in the original language.'), 'Regressed upgrade': regressed() }
+  const outside = flat(skill.replace(subsection(section('Step 5'), 'Restore from the recycle bin'), ''))
+  const total = (outside.match(/"Restore from the recycle bin"/g) ?? []).length
+  const inCallers = Object.values(callers).reduce((n, t) => n + (t.match(/"Restore from the recycle bin"/g) ?? []).length, 0)
+  assert.equal(total, inCallers, 'a rule outside the three named callers runs the restore')
+  for (const [name, t] of Object.entries(callers)) assert.match(t, /"Restore from the recycle bin"/, `${name} no longer runs the restore`)
+  assert.match(callers['Better copy'], /An upgrade imports only when Sonarr or Radarr has a recycle bin set\./)
+  assert.match(callers['No audio'], /A `recycleBin` is set in Sonarr or Radarr\./)
+  const row = subsection(section('Step 4'), 'Queue and downloads').split('\n').find((l) => l.startsWith('| Regressed upgrade |'))
+  assert.match(row, /no recycle bin is set, or the old file cannot be read, report the import as "cannot evaluate"[^|]*No fix runs\./)
+  // The procedure names only the tags of these callers, and each tag is on the closed delete list.
+  const r = flat(subsection(section('Step 5'), 'Restore from the recycle bin'))
+  assert.match(r, /The caller names the delete tag: `failed-replacement` or `regressed-upgrade`\./)
+  const tags = subsection(act(), 'The deletes this skill can do').split('\n').map((l) => l.match(/^\| (`[^`]+`) \|/)?.[1]).filter(Boolean)
+  for (const tag of ['`failed-replacement`', '`regressed-upgrade`']) assert.ok(tags.includes(tag), `${tag} is not on the closed delete list`)
+})
+
+// PROPOSED CONTRACT. "Not the title" creates a guard release profile, then tags
+// it ("create one release profile with this ignored term only. Tag it with a new
+// tag ..."). In Sonarr and Radarr a release profile with no tag applies to every
+// series or movie. If the create succeeds and the tag step fails or runs later,
+// the ignored term blocks releases library-wide, and the known-good test only
+// covered the names of this one item. A possible contract: the tag is created
+// and proven unused first, and the profile is created with that tag in the same
+// call; it is never saved untagged.
+test('PROPOSED CONTRACT: a created guard release profile is never saved without its tag', { todo: true }, () => {
+  assert.match(regressed(), /(same call|never (saved|left|exists) (untagged|without (its|a|the) tag)|create[^.]*with (its|the|that) tag)/)
+})
+
+// PROPOSED CONTRACT. Step 7 still defines "Needs your decision" as "the
+// hard-limit items, and the items that fail a condition of the act rule". The
+// act rule now routes a failed condition by the routing rule, so most such items
+// go to a deferral, "Fixed", or "Left as is". The two texts give different
+// outcomes for one item. A possible contract: the Step 7 bullet points at the
+// routing rule (classes (c) first report and (d)) instead of the act rule.
+test('PROPOSED CONTRACT: the Step 7 "Needs your decision" list agrees with the routing rule', { todo: true }, () => {
+  const s7 = flat(section('Step 7'))
+  const need = s7.match(/\*\*Needs your decision:\*\*[^*]*/)?.[0] ?? ''
+  assert.ok(need.length > 20, 'no "Needs your decision" bullet in Step 7')
+  assert.match(need, /routing rule/)
+})
+
+// PROPOSED CONTRACT. "Resume points" says: if Infuse reads the library over SMB,
+// put each upgrade under "Needs your decision". "Better copy" says: if the
+// resume-point rule does not pass, defer under class (a) with `resume-point`,
+// and the item reaches the user only after 3 kept run folders. Infuse over SMB is
+// a setup fact, not a temporary input, so the deferral can never clear by itself.
+// A possible contract: one outcome for an upgrade under the Infuse stop.
+test('PROPOSED CONTRACT: an upgrade under the Infuse-over-SMB stop has one outcome, not a question and a deferral', { todo: true }, () => {
+  const asks = /If Infuse reads the library over SMB, put each rename, move, remux, and upgrade under "Needs your decision"/.test(flat(act()))
+  const defers = /the resume-point rule must pass[^.]*\. If it does not, the item stays held: defer it under class \(a\)/.test(betterCopy())
+  assert.ok(!(asks && defers), 'the Infuse stop sends an upgrade to the user, and "Better copy" defers the same upgrade under class (a)')
+})
+
+// PROPOSED CONTRACT. A class (a) deferral is recorded only in the run folder,
+// and Step 7 has four lists with no place for deferred items, so a deferral is
+// silent until its third run. Only four reason codes are named; a generic
+// deferral (an API read failed, a pack still partial, a file changed in the last
+// 5 min) has no fixed code, so "the same reason code in 3 kept run folders" can
+// fail to match and the item never escalates. A possible contract: the report
+// gives a one-line count of deferred items with their codes, and the routing
+// rule names the code for each class (a) cause.
+test('PROPOSED CONTRACT: deferred items are visible in the report and carry a fixed reason code for each class (a) cause', { todo: true }, () => {
+  const lists = flat(section('Step 7')).match(/Then give (\w+) short lists:.*?(?=For each renamed)/)?.[0] ?? ''
+  assert.match(lists, /deferr/i, 'the report lists have no place for deferred items')
+  const a = flat(act()).match(/\*\*\(a\) Temporary input:\*\*.*?(?=\*\*\(b\))/)?.[0] ?? ''
+  assert.ok((a.match(/`[a-z-]+`/g) ?? []).length >= 5, 'class (a) names no fixed code for each of its five causes')
+})
+
+// PROPOSED CONTRACT. The default scope is the files changed since the last
+// audit, and Step 3 item 22 reads only imports in scope. A regressed upgrade or
+// a better copy deferred under class (a) falls out of the next run's scope. Step
+// 2 item 4 adds "the deferred files from the last audit", which Step 7 records in
+// memory; the routing rule records deferrals in the run folder. "The next run
+// tries it again" needs the two to be one list. A possible contract: Step 2 adds
+// every class (a) item of the last run folder to the scope.
+test('PROPOSED CONTRACT: an item deferred under class (a) is in the scope of the next default run', { todo: true }, () => {
+  const s2 = flat(section('Step 2'))
+  assert.match(s2, /(deferred (items|files)[^.]*run folder|class \(a\))/, 'Step 2 adds only the deferred files that memory records, not the class (a) deferrals of the run folder')
+})
+
+// PROPOSED CONTRACT. With no grab record, the regressed-upgrade fix skips step 5
+// (blocklist) and step 6 (block action). Step 6 needs only the release name,
+// which Step 3 item 22 reads, so the guard term could still be saved. The
+// escalation for a second not-the-title regression lives inside the skipped
+// step 6, and "A fix that failed two times" counts within one run only. So the
+// same release can be grabbed again after the restore (the restored file is the
+// lower quality), and each later run restores it again with no bound. A
+// possible contract: the block action of step 6 still runs without a grab
+// record, or a second regression of the same release across kept run folders
+// goes to "Needs your decision".
+test('PROPOSED CONTRACT: a regressed upgrade with no grab record cannot loop across runs', { todo: true }, () => {
+  const s = regressed().match(/If the history no longer holds the grab record[^]*?(?=\d\. Do the one block action)/)?.[0] ?? ''
+  assert.ok(s.length > 20, 'no grab-record sentence')
+  const skipsBlock = /skip this step and the next one/.test(s)
+  const bounded = /kept run folders|Needs your decision/.test(s)
+  assert.ok(!skipsBlock || bounded, 'with no grab record, both the blocklist and the block action are skipped, and no cross-run bound applies')
+})
