@@ -1550,7 +1550,7 @@ test('Usenet recovery: when it runs, cannot evaluate, the probe contract, the cl
     '- busy: a 400 or 502 greeting in each try.',
     '- down: each try fails with DNS, refused, no route, timeout, or a certificate error.',
     '- flaky: any other mix.',
-    '- unprobed: the total limit ran out.',
+    '- unprobed: the command timed out before the probe printed a line for the endpoint.',
   ])
   assert.match(u, /At probe time, through the tunnel, the endpoint answered with a valid certificate for its name\. It does not prove a login, that articles are there, or speed\./)
   // The decision is an ordered list: the first case that applies wins.

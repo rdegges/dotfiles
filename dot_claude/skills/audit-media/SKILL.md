@@ -471,7 +471,7 @@ Each check passes on Safe and is cannot evaluate on Unproven. If a value that th
     - busy: a 400 or 502 greeting in each try.
     - down: each try fails with DNS, refused, no route, timeout, or a certificate error.
     - flaky: any other mix.
-    - unprobed: the total limit ran out.
+    - unprobed: the command timed out before the probe printed a line for the endpoint.
   - **What a pass proves.** At probe time, through the tunnel, the endpoint answered with a valid certificate for its name. It does not prove a login, that articles are there, or speed.
   - **The decision.** Decide for each failing server on its own, with its own live endpoint and its own list. Use the first case that applies, in this order:
     1. The list is not empty, and the live endpoint is not on it: this is a new class, asked once.
