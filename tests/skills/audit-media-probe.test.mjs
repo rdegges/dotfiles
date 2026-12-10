@@ -856,3 +856,139 @@ test('a slow lookup that finishes inside the try leaves time to connect, and the
 test('the probe runs leave no __pycache__ folder in the skill folder', () => {
   assert.ok(!existsSync(new URL('../../dot_claude/skills/audit-media/__pycache__', import.meta.url)))
 })
+
+// --- Added by the tester, round 3: the blocked-exit budget as a design
+// invariant, not a timing sample. A pass proves that with the default limit
+// probe() gives every endpoint 3 tries of the full try timeout, whatever each
+// try costs (an overrun included), so no endpoint can be unprobed by the
+// probe's own limit; that main() wires that default (a scale model with the
+// try timeout cut to 0.1 s in the source) and prints down for 10 silent
+// endpoints; and that a fail-class address error wins over another error in
+// either order. Only try_once and the clock are replaced in the budget case.
+
+const BUDGET = String.raw`
+import importlib.util, json, random, sys, types
+path = sys.argv[1]
+m = importlib.util.spec_from_file_location("probe", path)
+mod = importlib.util.module_from_spec(m)
+m.loader.exec_module(mod)
+T = mod.TRY_TIMEOUT_S
+clock = {"t": 1000.0}
+mod.time = types.SimpleNamespace(monotonic=lambda: clock["t"])
+rng = random.Random(119)
+# What one try can cost: nothing, a hair, the whole budget, an overrun.
+draws = [lambda: 0.0, lambda: 1e-9, lambda: T - 1e-9, lambda: T, lambda: T + 1e-9,
+         lambda: T + rng.uniform(0, 5), lambda: rng.uniform(0, T)]
+bad = []
+runs = 0
+for n in range(1, mod.MAX_ENDPOINTS + 1):
+    for seed in range(200):
+        runs += 1
+        calls = []
+        def fake_try(host, port, budget, deadline, context):
+            calls.append((budget, deadline - clock["t"]))
+            clock["t"] += rng.choice(draws)()
+            return ("fail", None, None)
+        mod.try_once = fake_try
+        eps = [("h%d.example" % i, 563) for i in range(n)]
+        out = mod.probe(eps, context=object())
+        classes = [c for _, _, c, _ in out]
+        if classes != ["down"] * n or len(calls) != mod.TRIES * n \
+                or any(b != T or abs(d - T) > 1e-6 for b, d in calls):
+            bad.append({"n": n, "seed": seed, "classes": classes, "tries": len(calls),
+                        "budgets": sorted({b for b, _ in calls})})
+print(json.dumps({"runs": runs, "bad": bad[:3], "bad_count": len(bad)}))
+`
+
+test('with the default limit, every try of every endpoint gets the full try timeout, whatever earlier tries cost, so a blocked exit is all down', () => {
+  writeFileSync(join(dir, 'budget.py'), BUDGET)
+  const r = spawnSync('python3', ['-I', '-B', join(dir, 'budget.py'), probeFile], { encoding: 'utf8', timeout: 60000 })
+  assert.equal(r.status, 0, r.stderr)
+  const out = JSON.parse(r.stdout)
+  assert.equal(out.runs, 2000)
+  assert.deepEqual(out.bad, [], `${out.bad_count} of ${out.runs} runs cut a try short or left an endpoint unprobed`)
+})
+
+test('main() with no limit argument, at a 0.1 s try timeout: 10 silent endpoints all print down', async () => {
+  const src = readFileSync(probeFile, 'utf8')
+  const hits = src.match(/^TRY_TIMEOUT_S = 10\.0$/gm) ?? []
+  assert.equal(hits.length, 1, 'the scale model needs exactly one TRY_TIMEOUT_S = 10.0 line')
+  const scaled = join(dir, 'probe-scaled.py')
+  writeFileSync(scaled, src.replace(/^TRY_TIMEOUT_S = 10\.0$/m, 'TRY_TIMEOUT_S = 0.1'))
+  const ports = []
+  for (let i = 0; i < 10; i++) ports.push((await startStub('hang')).port)
+  for (let run = 0; run < 3; run++) {
+    const start = Date.now()
+    const r = await new Promise((resolve) => {
+      const child = spawn('python3', ['-I', '-', ...ports.map((p) => `localhost:${p}`)], {
+        env: { ...process.env, SSL_CERT_FILE: join(dir, 'ca.pem') }, stdio: ['pipe', 'pipe', 'pipe'],
+      })
+      let stdout = ''
+      let stderr = ''
+      child.stdout.on('data', (d) => { stdout += d })
+      child.stderr.on('data', (d) => { stderr += d })
+      child.on('close', (status) => resolve({ status, stdout, stderr }))
+      child.stdin.end(readFileSync(scaled))
+    })
+    const wall = (Date.now() - start) / 1000
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(r.stderr, '')
+    assert.deepEqual(r.stdout.trim().split('\n'), ports.map((p) => `localhost ${p} down -`), `run ${run}`)
+    assert.ok(wall < 0.1 * 3 * 10 + 2, `run ${run} took ${wall.toFixed(2)} s`)
+  }
+})
+
+// Two IPv4 addresses whose connects fail at once with the named errors, in
+// order. A fail-class error (refused, no route) on either address makes the
+// try a fail; two other errors stay "other".
+const ORDERED = String.raw`
+import errno, importlib.util, json, os, socket, sys
+path, names = sys.argv[1], sys.argv[2].split(",")
+codes = iter([getattr(errno, n) for n in names] * 3)
+def fake_gai(host, port, *rest, **kw):
+    return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.0.2.%d" % i, port)) for i in (1, 2)]
+socket.getaddrinfo = fake_gai
+def fake_connect(self, address):
+    c = next(codes)
+    raise OSError(c, os.strerror(c))
+socket.socket.connect = fake_connect
+m = importlib.util.spec_from_file_location("probe", path)
+mod = importlib.util.module_from_spec(m)
+m.loader.exec_module(mod)
+out = mod.probe([("news.example", 563)], context=object())
+print(json.dumps([c for _, _, c, _ in out]))
+`
+
+for (const [names, cls] of [
+  ['EACCES,ECONNREFUSED', 'down'], ['ECONNREFUSED,EACCES', 'down'],
+  ['EADDRNOTAVAIL,EHOSTUNREACH', 'down'], ['EHOSTUNREACH,EADDRNOTAVAIL', 'down'],
+  ['EACCES,EADDRNOTAVAIL', 'flaky'],
+]) {
+  test(`two addresses that fail with ${names.replace(',', ' then ')} give ${cls}`, () => {
+    writeFileSync(join(dir, 'ordered.py'), ORDERED)
+    const r = spawnSync('python3', ['-I', '-B', join(dir, 'ordered.py'), probeFile, names], { encoding: 'utf8', timeout: 30000 })
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(JSON.parse(r.stdout), [cls])
+  })
+}
+
+// A local trust-store fault (no CA certificate loaded, as in a container with
+// no CA bundle) fails every certificate check, so every endpoint reads down,
+// and "The decision" then reports every listed endpoint down with the exit
+// location: a local fault that looks like an outage or a blocked exit.
+test('PROPOSED CONTRACT: with no CA certificate loaded, the probe cannot evaluate (exit 2), and never prints down', { todo: true }, async () => {
+  const { port } = await startStub('200')
+  writeFileSync(join(dir, 'empty-ca.pem'), '')
+  const r = await new Promise((resolve) => {
+    const child = spawn('python3', ['-I', '-', `localhost:${port}`], {
+      env: { ...process.env, SSL_CERT_FILE: join(dir, 'empty-ca.pem'), SSL_CERT_DIR: join(dir, 'no-such-dir') },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    let stdout = ''
+    child.stdout.on('data', (d) => { stdout += d })
+    child.on('close', (status) => resolve({ status, stdout }))
+    child.stdin.end(readFileSync(probeFile))
+  })
+  assert.doesNotMatch(r.stdout, / down /)
+  assert.equal(r.status, 2)
+})
