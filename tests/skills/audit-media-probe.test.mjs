@@ -580,6 +580,103 @@ test('each line is printed as soon as its endpoint is done, so a run that is cut
   assert.match(first, new RegExp(`^localhost ${up.port} up \\d+\\n$`))
 })
 
+// --- Added by the tester, round 2: the time limits seen from outside the
+// probe, the one-line-per-endpoint output, and an address list whose IPv6
+// part cannot be used. A pass proves that a hung lookup does not keep the
+// process alive, that a cut-short last try is unprobed, and that an
+// unreachable IPv6 route after a silent IPv4 address still reads as down.
+
+test('a lookup that hangs does not keep the process alive after the run', () => {
+  // Each lookup waits 20 s. The total limit is 1 s, so the run must end, and
+  // the process must exit, long before the first lookup returns.
+  const start = Date.now()
+  const r = spawnSync('python3', ['-I', '-B', join(dir, 'resolver.py'), probeFile, join(dir, 'ca.pem'),
+    JSON.stringify({ addrs: ['hole'], dns_delay: 20, total: 1, per_try: 0.5 })], { encoding: 'utf8', timeout: 15000 })
+  const wall = (Date.now() - start) / 1000
+  assert.equal(r.status, 0, r.stderr || `killed after ${wall} s`)
+  assert.deepEqual(JSON.parse(r.stdout).results, [['localhost', 1, 'unprobed', null]])
+  assert.ok(wall < 5, `the process exited after ${wall.toFixed(2)} s; a lookup thread held it open`)
+})
+
+test('a third try that the total limit cuts short makes the endpoint unprobed, not down', async () => {
+  // Two tries of 0.5 s fit in the 1.2 s limit. The third gets only what is
+  // left, so the limit, not the endpoint, ends it.
+  const { port } = await startStub('hang')
+  const out = harness([`localhost:${port}`], 1.2, 0.5)
+  assert.deepEqual(out.results, [['localhost', port, 'unprobed', null]])
+})
+
+// Defect proof: the docstring promises one line per endpoint. HOST_RE ends in
+// `$`, which also matches before a final newline, so a host that ends in "\n"
+// passes the check, and its line splits in two.
+test('each endpoint gives exactly one output line, even when its host ends in a newline', async () => {
+  const refused = freePort()
+  const r = await runProbe([`localhost\n:${refused}`])
+  if (r.status === 2) {
+    assert.equal(r.stdout, '')
+  } else {
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(r.stdout.split('\n').filter(Boolean).length, 1, `1 endpoint gave ${JSON.stringify(r.stdout)}`)
+  }
+})
+
+// The resolver gives an IPv4 address that drops the SYN, then an IPv6 address
+// whose connect fails at once with the named error. The IPv4 timeout is the
+// signal; the IPv6 error comes last and is the one that connect() raises.
+const V6 = String.raw`
+import errno, importlib.util, json, os, socket, ssl, sys, time
+path, ca, name = sys.argv[1:4]
+code = getattr(errno, name)
+s = socket.socket(); s.bind(("127.0.0.1", 0)); s.listen(0); hp = s.getsockname()[1]
+hold = []
+for _ in range(3):
+    c = socket.socket(); c.setblocking(False)
+    try:
+        c.connect(("127.0.0.1", hp))
+    except BlockingIOError:
+        pass
+    hold.append(c)
+time.sleep(0.2)
+def fake_gai(host, port, *rest, **kw):
+    return [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("2001:db8::1", port, 0, 0)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", hp))]
+socket.getaddrinfo = fake_gai
+real_connect = socket.socket.connect
+def fake_connect(self, address):
+    if self.family == socket.AF_INET6:
+        raise OSError(code, os.strerror(code))
+    return real_connect(self, address)
+socket.socket.connect = fake_connect
+m = importlib.util.spec_from_file_location("probe", path)
+mod = importlib.util.module_from_spec(m)
+m.loader.exec_module(mod)
+ctx = ssl.create_default_context(cafile=ca)
+out = mod.probe([("news.example", 563)], total_limit=30, try_timeout=0.6, context=ctx)
+print(json.dumps([[h, p, c, ms] for h, p, c, ms in out]))
+`
+
+function v6(name) {
+  writeFileSync(join(dir, 'v6.py'), V6)
+  const r = spawnSync('python3', ['-I', '-B', join(dir, 'v6.py'), probeFile, join(dir, 'ca.pem'), name], { encoding: 'utf8' })
+  assert.equal(r.status, 0, r.stderr)
+  return JSON.parse(r.stdout)[0][2]
+}
+
+test('a silent IPv4 address and an IPv6 address with no route (ENETUNREACH) give down', () => {
+  assert.equal(v6('ENETUNREACH'), 'down')
+})
+
+// A container with no IPv6 source address fails an IPv6 connect at once with
+// EADDRNOTAVAIL. connect() raises the last error, so the class of a blocked
+// IPv4 exit turns on the IPv6 error: down with ENETUNREACH, flaky here. The
+// fix (keep the first fail-class error, or class EADDRNOTAVAIL as no route) is
+// the maker's choice.
+for (const name of ['EADDRNOTAVAIL', 'EAFNOSUPPORT']) {
+  test(`PROPOSED CONTRACT: a silent IPv4 address and an IPv6 address that fails with ${name} give down, not flaky`, { todo: true }, () => {
+    assert.equal(v6(name), 'down')
+  })
+}
+
 test('the probe runs leave no __pycache__ folder in the skill folder', () => {
   assert.ok(!existsSync(new URL('../../dot_claude/skills/audit-media/__pycache__', import.meta.url)))
 })
