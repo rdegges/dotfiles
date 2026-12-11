@@ -2,6 +2,10 @@
 {{- $role := includeTemplate ".chezmoitemplates/machine-role" . -}}
 #!/bin/bash
 set -eu
+if [[ -e $HOME/.cron/ansible-managed ]]; then
+    printf '%s\n' 'Ansible manages this Mac. See rdegges/homelab before applying dotfiles.' >&2
+    exit 1
+fi
 domain="gui/$(id -u)"
 label=com.rdegges.lock-at-login
 plist="$HOME/Library/LaunchAgents/$label.plist"

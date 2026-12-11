@@ -70,6 +70,16 @@ function fixture(t, data, bash) {
   return { home, run, script, useShell, calls: () => readFileSync(join(home, 'calls'), 'utf8') }
 }
 
+testShells('a handoff to Ansible stops apply before any login changes', (t, bash) => {
+  const { home, run } = fixture(t, { role: 'services' }, bash)
+  mkdirSync(join(home, '.cron'), { recursive: true })
+  writeFileSync(join(home, '.cron/ansible-managed'), '')
+  const result = run()
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /Ansible manages this Mac/)
+  assert.equal(existsSync(join(home, '.cron/lock-at-login.sh')), false)
+})
+
 testShells('the first unexpected launchctl print status fails even if a retry would succeed', (t, bash) => {
   const { home, run, calls } = fixture(t, { role: 'services' }, bash)
   writeFileSync(join(home, 'loaded'), '')

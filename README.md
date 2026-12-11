@@ -3,7 +3,13 @@
 My personal dotfiles, managed by [chezmoi](https://www.chezmoi.io).
 
 
-## Dedicated Mac minis
+## Dedicated Mac minis (migration and rollback only)
+
+Use [homelab](https://github.com/rdegges/homelab) for the dedicated Macs.
+Keep the existing services profile active until the console handoff on mac-services.
+After the handoff, the session hook stops a normal apply when it finds
+`~/.cron/ansible-managed`. Keep the old checkout for rollback.
+The instructions below describe the previous setup.
 
 Use a fresh account or reinstall macOS to change a Mac's role. A role change leaves old apps, jobs and credentials on disk. The hostname grants no privileges. An absent role selects legacy. Legacy keeps the personal, work and homelab package choices.
 
