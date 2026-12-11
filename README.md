@@ -3,7 +3,13 @@
 My personal dotfiles, managed by [chezmoi](https://www.chezmoi.io).
 
 
-## Dedicated Mac minis
+## Dedicated Mac minis (migration and rollback only)
+
+Use [homelab](https://github.com/rdegges/homelab) for the dedicated Macs.
+Keep the existing services profile active until the console handoff on mac-services.
+After the handoff, the session hook stops a normal apply when it finds
+`~/.cron/ansible-managed`. Keep the old checkout for rollback.
+The instructions below describe the previous setup.
 
 Use a fresh account or reinstall macOS to change a Mac's role. A role change leaves old apps, jobs and credentials on disk. The hostname grants no privileges. An absent role selects legacy. Legacy keeps the personal, work and homelab package choices.
 
@@ -12,7 +18,7 @@ Use a fresh account or reinstall macOS to change a Mac's role. A role change lea
 1. Work at the KVM console. Keep automatic login off. Put the agent on its intended isolated VLAN. Leave Screen Sharing and Remote Management off on the agent.
 2. Install the Command Line Tools, Homebrew, Git, chezmoi and Oh My Zsh. Homebrew's installer requests administrator authorization. Use `brew install git chezmoi` after Homebrew is on PATH.
 3. On services, run `sysadminctl -screenLock immediate -password -` in the GUI account. Enter the account password at the prompt. Run `defaults -currentHost write com.apple.screensaver idleTime -int 300`. If system sleep is enabled, run `sudo pmset -a sleep 0`.
-4. Before loading the services snapshot job, connect to `smb://volcanic-nas/private` and `smb://volcanic-nas/video` in Finder. Save the credentials in Keychain and add both shares to Login Items. Restore the Personal vault's existing Git history from the NAS archive into `~/Vault/Personal`. Check `git -C ~/Vault/Personal rev-list --count HEAD` against the archived 56 commits. Check a full old commit ID from the archive with `git -C ~/Vault/Personal show --no-patch <known-old-commit>`. Install Obsidian now with `brew install --cask obsidian`. The services bundle includes Obsidian, but the vault must finish its first sync before the apply loads the snapshot job. Enroll that directory in Obsidian Sync and let sync finish. Leave automatic login off until the lock checks below pass.
+4. Before loading the services snapshot job, connect to `smb://volcanic-nas/private` and `smb://volcanic-nas/video` in Finder. Save the credentials in Keychain and add both shares to Login Items. Follow the [mac-services runbook](https://github.com/rdegges/homelab#mac-services) to restore the Git history and enroll Obsidian Headless. Verify that a recent edit appears in `~/Vault/Personal`. Leave automatic login off until the lock checks below pass.
 5. On agent, run `sysadminctl -screenLock off -password -`, `defaults -currentHost write com.apple.screensaver idleTime -int 0`, and `sudo pmset -a displaysleep 0 sleep 0`. Check `sysadminctl -screenLock status`, `defaults -currentHost read com.apple.screensaver idleTime`, `pmset -g`, and `pmset -g custom`.
 
 ### First reviewed checkout
@@ -105,8 +111,8 @@ A passing pre-pull check means the checkout was clean, on `main` tracking `origi
 
 | Services | Agent |
 |---|---|
-| Activate Downie 4 and Permute 4. The services bundle includes Obsidian. | Homebrew installs ChatGPT, Claude, DeepSeek Harness and Obsidian. Check that `/Applications/Herdr.app` exists. |
-| Install Transloader, ControllerForHomeKit and AdGuard for Safari from the Mac App Store. Configure iCloud, HomeKit, Tailscale and required app Login Items. | Obtain Apple's signed Xcode `.xip` on a trusted Mac. Transfer it directly, expand it and place Xcode in Applications. Keep the NAS disconnected. |
+| Activate Downie 4 and Permute 4. | Homebrew installs ChatGPT, Claude, DeepSeek Harness and Obsidian. Check that `/Applications/Herdr.app` exists. |
+| Install Transloader and Controller for HomeKit from the Mac App Store. Configure iCloud, HomeKit, Tailscale and required app Login Items. | Obtain Apple's signed Xcode `.xip` on a trusted Mac. Transfer it directly, expand it and place Xcode in Applications. Keep the NAS disconnected. |
 | The Tailscale cask installs a privileged package. Approve it at the console. | Docker Desktop can request administrator authorization for links in `/usr/local` and optional privileged helpers. |
 | Open a new interactive shell to see red `.FAILED` markers. Read the corresponding log in `~/.cron/logs`. For a failed unattended bundle, rerun `chezmoi apply` at the console. A successful retry clears the job marker. | Run `sudo xcode-select --switch /Applications/Xcode.app/Contents/Developer` and `sudo xcodebuild -runFirstLaunch`. If Xcode requests license acceptance, read it and run `sudo xcodebuild -license` interactively. Check `xcodebuild -version` and start a simulator. |
 | The watchdog reports failures through markers. There is no mail enrollment. | Sign in to Claude and Codex locally. Set up Computer Use and its macOS permissions. Set up Obsidian Sync for the Personal vault. |
