@@ -27,9 +27,18 @@ MAX_GREETING = 512
 # Used with fullmatch: `$` would also match before a final newline.
 HOST_RE = re.compile(r"(?=.{1,253}\Z)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*")
 
-# A route that the network refuses is the blocked-exit signal, so it counts
-# with DNS, refused, and timeout.
+# A route that the network refuses is a blocked-exit signal, so it counts
+# with DNS, refused, and timeout. A 502 greeting that names no connection
+# limit is one too: classify() counts it as down.
 UNREACHABLE = (errno.ENETUNREACH, errno.EHOSTUNREACH)
+
+# A 502 greeting whose first line matches this is a connection limit (busy).
+# Only the match leaves try_once, never the greeting text.
+LIMIT_RE = re.compile(
+    rb"too many (?:\w+ )?connections|connection limit|max(?:imum)?(?: number of)? connections"
+    rb"|connections? (?:limit )?(?:reached|exceeded)",
+    re.IGNORECASE,
+)
 
 
 # Float slack when a budget is compared with the try timeout.
@@ -130,7 +139,10 @@ def read_greeting(conn, end):
 
 
 def try_once(host, port, budget, deadline, context):
-    """One try: ("greeting", code, ms), or ("fail"|"other", None, None)."""
+    """One try: ("greeting", code, ms, limit), or ("fail"|"other", None, None, None).
+
+    limit is True only for a 502 greeting whose first line names a connection limit.
+    """
     start = time.monotonic()
     # deadline: the end of the budget that probe() gave this try. The try
     # never runs past it.
@@ -139,9 +151,9 @@ def try_once(host, port, budget, deadline, context):
         addrs = resolve(host, port, end - start)
         if addrs is None:
             # probe() decides if the total limit cut this try short.
-            return "fail", None, None
+            return "fail", None, None, None
         if not addrs:
-            return "other", None, None
+            return "other", None, None, None
         with connect(addrs, end) as raw:
             # TLS and the greeting share what is left of this try.
             left = end - time.monotonic()
@@ -153,32 +165,48 @@ def try_once(host, port, budget, deadline, context):
                 ms = (time.monotonic() - start) * 1000
                 m = re.match(rb"^(\d{3})(?:[ \r\n-]|$)", data)
                 if not m:
-                    return "other", None, None
+                    return "other", None, None, None
+                code = int(m.group(1))
+                limit = code == 502 and LIMIT_RE.search(data.split(b"\n", 1)[0][3:]) is not None
                 try:
                     conn.sendall(b"QUIT\r\n")
                 except OSError:
                     pass
-                return "greeting", int(m.group(1)), ms
+                return "greeting", code, ms, limit
     except ssl.SSLCertVerificationError:
-        return "fail", None, None
+        return "fail", None, None, None
     except (socket.gaierror, ConnectionRefusedError, socket.timeout, TimeoutError):
-        return "fail", None, None
+        return "fail", None, None, None
     except OSError as e:
         if e.errno in UNREACHABLE:
-            return "fail", None, None
-        return "other", None, None
+            return "fail", None, None, None
+        return "other", None, None, None
     except ValueError:
-        return "other", None, None
+        return "other", None, None, None
+
+
+def signal(result):
+    """The class that one try points to."""
+    kind, code = result[0], result[1]
+    if kind == "fail":
+        return "down"
+    if kind != "greeting":
+        return "flaky"
+    if code in (200, 201):
+        return "up"
+    if code == 400 or (code == 502 and result[3]):
+        return "busy"
+    if code == 502:
+        return "down"
+    return "flaky"
 
 
 def classify(results):
-    codes = [code for kind, code, _ in results if kind == "greeting"]
-    if len(results) == TRIES and len(codes) == TRIES and all(c in (200, 201) for c in codes):
-        return "up"
-    if len(results) == TRIES and len(codes) == TRIES and all(c in (400, 502) for c in codes):
-        return "busy"
-    if len(results) == TRIES and all(kind == "fail" for kind, _, _ in results):
-        return "down"
+    # A fail and a 502 that names no limit are the same signal, so a mix of
+    # them is down, not flaky.
+    signals = {signal(r) for r in results}
+    if len(results) == TRIES and len(signals) == 1:
+        return signals.pop()
     return "flaky"
 
 
@@ -211,7 +239,7 @@ def probe(endpoints, total_limit=None, try_timeout=TRY_TIMEOUT_S, context=None, 
         if unprobed:
             line = (host, port, "unprobed", None)
         else:
-            times = [ms for kind, _, ms in results if kind == "greeting"]
+            times = [r[2] for r in results if r[0] == "greeting"]
             median = round(statistics.median(times)) if times else None
             line = (host, port, classify(results), median)
         out.append(line)

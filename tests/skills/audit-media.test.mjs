@@ -1547,8 +1547,8 @@ test('Usenet recovery: when it runs, cannot evaluate, the probe contract, the cl
   const classes = rawBullet(stackFixes(), 'Usenet recovery.').match(/^ {4}- (up|busy|down|flaky|unprobed): .+$/gm).map((l) => l.trim())
   assert.deepEqual(classes, [
     '- up: a 200 or 201 greeting in each of 3 tries.',
-    '- busy: a 400 or 502 greeting in each try.',
-    '- down: each try fails with DNS, refused, no route, timeout, or a certificate error.',
+    '- busy: a 400 greeting, or a 502 greeting that names a connection limit, in each try.',
+    '- down: each try fails with DNS, refused, no route, timeout, a certificate error, or a 502 greeting that does not name a connection limit.',
     '- flaky: any other mix.',
     '- unprobed: the command timed out before the probe printed a line for the endpoint.',
   ])
