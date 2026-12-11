@@ -10,7 +10,10 @@
 // connection limit as busy, a refused port, a failed name lookup, a timeout, a
 // silent server, a wrong-name certificate, a self-signed certificate, a connect
 // with no route (ENETUNREACH, EHOSTUNREACH), and a 502 that names no connection
-// limit as down, and a mix as flaky; it prints only host, port, class,
+// limit as down, and a mix as flaky; only the first line of a 502 counts, case
+// and a hyphen after the code do not matter, a 400 is busy whatever its text,
+// and a try set is one class only when every try gives that class (a 400 and a
+// limit 502 agree; a plain 502 agrees with a failed try); it prints only host, port, class,
 // and median ms, never the greeting text, and flushes each line as soon as its
 // endpoint is done; bad arguments, non-ASCII port digits included, exit 2 with
 // no output, and so do more than 10 endpoints; the total limit is 30 s of try
@@ -347,6 +350,116 @@ test('a timeout and two plain 502 greetings are down, not flaky', async () => {
   const out = harness([`localhost:${port}`], 30, 0.5)
   assert.equal(out.results[0][2], 'down')
 })
+
+// Only the first line of a 502 decides busy or down, the code may end with a
+// hyphen, case does not matter, and non-ASCII text neither breaks the probe
+// nor reaches the output. A 400 stays busy whatever its text says.
+const GREETINGS_EDGE = [
+  ['502 Access denied\r\nToo many connections', 'down', ['access denied', 'too many connections']],
+  ['502-Too many connections', 'busy', ['too many connections']],
+  ['502 TOO MANY CONNECTIONS', 'busy', ['too many connections']],
+  ['502 Connections exceeded', 'busy', ['connections exceeded']],
+  ['502 Too many connections from your IP', 'busy', ['from your ip']],
+  ['502 Maximum simultaneous connections reached', 'busy', ['simultaneous']],
+  ['502 ⚠ too many connections', 'busy', ['too many connections']],
+  ['502 Zu viele Verbindungen für Ihr Konto', 'down', ['verbindungen', 'für']],
+  ['400 Your IP is blocked', 'busy', ['blocked']],
+]
+
+for (const [greeting, cls, secrets] of GREETINGS_EDGE) {
+  test(`a ${JSON.stringify(greeting)} greeting in each try is ${cls}, and no part of its text is printed`, async () => {
+    const { port, record } = await startStub(JSON.stringify([greeting]))
+    const r = await runProbe([`localhost:${port}`])
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(r.stderr, '')
+    assert.match(r.stdout.trim(), new RegExp(`^localhost ${port} ${cls} \\d+$`))
+    for (const s of secrets) assert.ok(!r.stdout.toLowerCase().includes(s), `the greeting text "${s}" is printed`)
+    const recs = await records(record, 3)
+    assert.equal(recs.length, 3, 'the probe makes 3 tries')
+    for (const rec of recs) assert.equal(rec.got, 'QUIT\r\n')
+  })
+}
+
+// Mixes over real stubs: the class comes from the signal of each try, so a
+// 400 and a limit 502 agree (busy), and a plain 502 disagrees with both.
+const MIXES = [
+  [['400', '502 Too many connections', '400'], 'busy'],
+  [['200', '201', '200'], 'up'],
+  [['400', '502', '400'], 'flaky'],
+  [['502 Too many connections', '502', '502'], 'flaky'],
+  [['502', '200', '502'], 'flaky'],
+  [['502', '502', 'silent'], 'down'],
+]
+
+for (const [lines, cls] of MIXES) {
+  test(`greetings ${JSON.stringify(lines)} over the 3 tries are ${cls}`, async () => {
+    const { port } = await startStub(JSON.stringify(lines))
+    const out = harness([`localhost:${port}`], 30, 0.5)
+    assert.equal(out.results[0][2], cls)
+    // A class that rests on at least one greeting has a median time.
+    assert.equal(typeof out.results[0][3], 'number')
+  })
+}
+
+// classify() and signal() on their own, over every pair of try signals, so
+// the set rule is pinned without stub timing.
+const CLASSIFY = String.raw`
+import importlib.util, itertools, json, sys
+spec = importlib.util.spec_from_file_location("probe", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+tries = {
+    "fail": ("fail", None, None, None),
+    "other": ("other", None, None, None),
+    "200": ("greeting", 200, 1.0, False),
+    "201": ("greeting", 201, 1.0, False),
+    "400": ("greeting", 400, 1.0, False),
+    "502limit": ("greeting", 502, 1.0, True),
+    "502": ("greeting", 502, 1.0, False),
+    "480": ("greeting", 480, 1.0, False),
+    "480limit": ("greeting", 480, 1.0, True),
+}
+out = {"signal": {k: mod.signal(v) for k, v in tries.items()}, "pairs": {}, "short": {}}
+for a, b in itertools.product(tries, repeat=2):
+    out["pairs"][a + "," + b] = mod.classify([tries[a], tries[b], tries[b]])
+for k, v in tries.items():
+    out["short"][k] = mod.classify([v] * (mod.TRIES - 1))
+print(json.dumps(out))
+`
+
+test('classify: three tries with one signal take that signal, any two signals are flaky, and fewer than 3 tries are flaky', () => {
+  const script = join(dir, 'classify.py')
+  writeFileSync(script, CLASSIFY)
+  const r = spawnSync('python3', ['-I', '-B', script, probeFile], { encoding: 'utf8' })
+  assert.equal(r.status, 0, r.stderr)
+  const out = JSON.parse(r.stdout)
+  assert.deepEqual(out.signal, {
+    fail: 'down', other: 'flaky', 200: 'up', 201: 'up', 400: 'busy',
+    '502limit': 'busy', 502: 'down', 480: 'flaky', '480limit': 'flaky',
+  })
+  for (const [pair, cls] of Object.entries(out.pairs)) {
+    const [a, b] = pair.split(',').map((k) => out.signal[k])
+    assert.equal(cls, a === b ? a : 'flaky', `classify of ${pair}`)
+  }
+  for (const [k, cls] of Object.entries(out.short)) assert.equal(cls, 'flaky', `2 tries of ${k}`)
+})
+
+// PROPOSED CONTRACT: the skill says a 502 "that names a connection limit" is
+// busy. These greetings name one in words that LIMIT_RE does not take, so the
+// probe classes them down (a blocked exit). Whether to widen the pattern is a
+// design call for the maker.
+for (const greeting of [
+  '502 Too many concurrent user connections',
+  '502 Maximum simultaneous connections',
+  '502 Too many  connections',
+  '502 Connection count exceeded',
+]) {
+  test(`PROPOSED CONTRACT: a ${JSON.stringify(greeting)} greeting names a connection limit, so it is busy`, { todo: true }, async () => {
+    const { port } = await startStub(JSON.stringify([greeting]))
+    const r = await runProbe([`localhost:${port}`])
+    assert.match(r.stdout.trim(), new RegExp(`^localhost ${port} busy \\d+$`))
+  })
+}
 
 test('a mix of greetings is flaky', async () => {
   const { port, record } = await startStub('200,502,200')
