@@ -154,6 +154,7 @@
     "macos shell: agnt without a GUI session fails closed with a marker"
   ],
   "tests/cron/lock-at-login.test.mjs": [
+    "macos bash: a handoff to Ansible stops apply before any login changes",
     "macos bash: the first unexpected launchctl print status fails even if a retry would succeed",
     "macos bash: the installed Aqua job runs once at login; an unchanged apply does not sleep the desktop",
     "macos bash: legacy login probe: on",
