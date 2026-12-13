@@ -98,7 +98,8 @@ for (const data of [{ work: false }, { work: true }]) {
     const bad = ['"x"y', 'Bad', '-lead', 'a b', '../x', 'x\r', 'x@evil', '', '{{ .chezmoi.os }}', 'x",\n"y']
     const text = renderWith(SETTINGS, data, ['second', ...bad].join('\n'))
     const settings = JSON.parse(text)
-    assert.deepEqual(rstackIds(settings), ['second@rstack', 'write-like-me@rstack'])
+    // Once the file is read it is the whole set: no write-like-me seed.
+    assert.deepEqual(rstackIds(settings), ['second@rstack'])
     assert.equal(Object.keys(settings.enabledPlugins).filter((id) => !/^[a-z0-9-]+@[a-z0-9-]+$/.test(id)).length, 0)
   })
 
@@ -151,17 +152,18 @@ for (const [kind, make] of [
 test('list lines with unicode, padding or control characters are dropped', () => {
   const bad = ['café', 'ｓecond', 'second ', ' second', 'second\t', ' second', 'sec​ond', 'second\u0000', 'ß']
   const settings = JSON.parse(renderWith(SETTINGS, {}, ['third', ...bad].join('\n')))
-  assert.deepEqual(rstackIds(settings), ['third@rstack', 'write-like-me@rstack'])
+  assert.deepEqual(rstackIds(settings), ['third@rstack'])
 })
 
 // The template reads at most 64 KiB; one byte more renders only write-like-me.
+// A file it reads is the whole set (second and the long f line), with no seed.
 for (const [size, want] of [[65536, true], [65537, false]]) {
   test(`a ${size}-byte list file ${want ? 'is read' : 'is ignored'}`, () => {
     const text = 'second\n' + 'f'.repeat(size - 8) + '\n'
     assert.equal(Buffer.byteLength(text), size)
     const ids = rstackIds(JSON.parse(renderWith(SETTINGS, {}, text)))
     assert.equal(ids.includes('second@rstack'), want, ids.join(' ').slice(0, 200))
-    assert.equal(ids.length, want ? 3 : 1)
+    assert.equal(ids.length, want ? 2 : 1)
   })
 }
 

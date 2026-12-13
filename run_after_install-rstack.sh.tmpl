@@ -116,7 +116,7 @@ for name in $names; do
     setting=$(jq -r --arg id "$id" '.enabledPlugins[$id] | tostring' "$SETTINGS" 2>&1) ||
         fail "cannot read $SETTINGS" "$setting"
     if [ "$setting" = null ]; then
-        if printf '%s\n' "$published" | grep -qxF "$name"; then
+        if grep -qxF "$name" <<<"$published"; then
             fail "$id is in $LIST but $SETTINGS does not enable it; run chezmoi apply"
         fi
         pending="$pending $name"

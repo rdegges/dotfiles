@@ -789,7 +789,10 @@ never get it.
 - **What is installed.** `dot_claude/settings.json.tmpl` declares the `rstack`
   marketplace at its `main` branch (with `autoUpdate`) and enables its
   plugins. Every plugin that rstack's `marketplace.json` lists is installed
-  and enabled, not only `write-like-me`.
+  and enabled, not only `write-like-me`. Until the hook has written
+  `~/.cron/rstack-plugins.txt`, or while that file cannot be read, the
+  template enables only `write-like-me`. After that, it enables exactly the
+  names in the file.
 - **Each run.** `run_after_install-rstack.sh.tmpl` runs after each apply, so
   the hourly `chezmoi update` job runs it too. A run does these steps:
   1. It registers the marketplace if it is not registered. Then it makes sure
