@@ -64,7 +64,7 @@
 #     launchd starts it again.
 #
 # --permission-mode is explicit and must equal permissions.defaultMode in
-# dot_claude/settings.json.tmpl (tests/cron/claude-remote-control.test.mjs checks
+# dot_claude/settings.json (tests/cron/claude-remote-control.test.mjs checks
 # this). Without the flag, the Claude Code 2.1.322 server starts its sessions
 # with --settings {"permissions":{"defaultMode":"auto"}}, which wins over the
 # user settings, so they would not inherit bypass mode. launchd does not source

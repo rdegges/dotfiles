@@ -1,16 +1,23 @@
 {{- /* rstack (github.com/rdegges/rstack) is my personal skill registry. Only
      legacy, non-homelab Macs get it; run_after_install-rstack.sh.tmpl uses the
      same gate. That hook writes the plugin names it read from the registry to
-     ~/.cron/rstack-plugins.txt. Each line is checked against a strict name
-     pattern here, so registry text never reaches this JSON unchecked. */ -}}
+     ~/.cron/rstack-plugins.txt (mode 0644). Each line is checked against a
+     strict name pattern here, so registry text never reaches this JSON
+     unchecked; the hook reports any name it does not accept. The file is read
+     only when it is a small regular file that everyone can read (stat has no
+     owner field), so a directory, a FIFO or an unreadable file renders only
+     write-like-me and never stops the apply. */ -}}
 {{- $role := includeTemplate ".chezmoitemplates/machine-role" . -}}
 {{- $rstack := and (eq .chezmoi.os "darwin") (eq $role "legacy") (not (index . "homelab")) -}}
 {{- $names := list "write-like-me" -}}
 {{- $listFile := joinPath .chezmoi.homeDir ".cron/rstack-plugins.txt" -}}
-{{- if and $rstack (stat $listFile) -}}
-{{-   range splitList "\n" (include $listFile) -}}
-{{-     if regexMatch "^[a-z0-9][a-z0-9-]*$" . -}}
-{{-       $names = append $names . -}}
+{{- if $rstack -}}
+{{-   $info := stat $listFile -}}
+{{-   if and $info (eq $info.type "file") (ge (mod $info.perm 8) 4) (le $info.size 65536) -}}
+{{-     range splitList "\n" (include $listFile) -}}
+{{-       if regexMatch "^[a-z0-9][a-z0-9-]*$" . -}}
+{{-         $names = append $names . -}}
+{{-       end -}}
 {{-     end -}}
 {{-   end -}}
 {{- end -}}
@@ -38,7 +45,7 @@
   },
   "extraKnownMarketplaces": {
 {{- if $rstack }}
-    "rstack": {"source": {"source": "github", "repo": "rdegges/rstack"}, "autoUpdate": true},
+    "rstack": {"source": {"source": "github", "repo": "rdegges/rstack", "ref": "main"}, "autoUpdate": true},
 {{- end }}
     "claude-plugins-official": {
       "source": {
