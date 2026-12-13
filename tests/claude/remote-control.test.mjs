@@ -27,6 +27,7 @@
 // policy that can lock Remote Control off on the work Mac, or about the
 // desktop app or IDE hosts.
 
+import { render } from '../roles/render.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs'
@@ -36,9 +37,8 @@ import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 const SOURCE = new URL('../../', import.meta.url).pathname
-const SETTINGS_PATH = join(SOURCE, 'dot_claude/settings.json')
 const VAULT_PROFILE = join(SOURCE, 'dot_claude/vault-agent-settings.json')
-const SETTINGS = JSON.parse(readFileSync(SETTINGS_PATH, 'utf8'))
+const SETTINGS = JSON.parse(render('dot_claude/settings.json.tmpl'))
 const VAULT = JSON.parse(readFileSync(VAULT_PROFILE, 'utf8'))
 const KEY = 'remoteControlAtStartup'
 const MOUNTED = '[REPL:mount] REPL mounted'

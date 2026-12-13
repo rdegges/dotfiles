@@ -9,6 +9,9 @@
   "tests/claude/parallel-mcp.test.mjs": [
     "macos bash: fresh machine: adds to claude at user scope and to opencode globally from $HOME, exit 0"
   ],
+  "tests/claude/rstack-marketplace.test.mjs": [
+    "macos bash: stub CLI: registers, waits one apply for a new plugin, re-enables, and a failed fetch or update writes the marker and exits 0"
+  ],
   "tests/claude/workos-mcp.test.mjs": [
     "macos bash: not registered: adds the server at user scope with the exact arguments, exit 0"
   ],
@@ -151,6 +154,7 @@
     "macos shell: agnt without a GUI session fails closed with a marker"
   ],
   "tests/cron/lock-at-login.test.mjs": [
+    "macos bash: a handoff to Ansible stops apply before any login changes",
     "macos bash: the first unexpected launchctl print status fails even if a retry would succeed",
     "macos bash: the installed Aqua job runs once at login; an unchanged apply does not sleep the desktop",
     "macos bash: legacy login probe: on",
