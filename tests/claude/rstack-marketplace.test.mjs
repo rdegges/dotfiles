@@ -110,6 +110,13 @@ for (const data of [{ work: false }, { work: true }]) {
     assert.deepEqual(legacy, homelab)
   })
 
+  // Byte-level, not only deep-equal: key order and formatting outside the
+  // rstack lines are the same as on every other machine.
+  test(`${name}: minus the rstack lines, the render text equals the homelab render text`, () => {
+    const legacy = renderWith(SETTINGS, data, 'second\n').split('\n').filter((l) => !/rstack/.test(l)).join('\n')
+    assert.equal(legacy, renderWith(SETTINGS, { ...data, homelab: true }))
+  })
+
   test(`${name}: the hook renders a bash script that parses`, () => {
     const hook = renderWith(HOOK, data)
     assert.ok(hook.startsWith('#!/bin/bash\n'), JSON.stringify(hook.slice(0, 40)))
@@ -138,6 +145,23 @@ for (const [kind, make] of [
     assert.ifError(r.error)
     assert.equal(r.status, 0, r.stderr)
     assert.deepEqual(rstackIds(JSON.parse(r.stdout)), ['write-like-me@rstack'])
+  })
+}
+
+test('list lines with unicode, padding or control characters are dropped', () => {
+  const bad = ['café', 'ｓecond', 'second ', ' second', 'second\t', ' second', 'sec​ond', 'second\u0000', 'ß']
+  const settings = JSON.parse(renderWith(SETTINGS, {}, ['third', ...bad].join('\n')))
+  assert.deepEqual(rstackIds(settings), ['third@rstack', 'write-like-me@rstack'])
+})
+
+// The template reads at most 64 KiB; one byte more renders only write-like-me.
+for (const [size, want] of [[65536, true], [65537, false]]) {
+  test(`a ${size}-byte list file ${want ? 'is read' : 'is ignored'}`, () => {
+    const text = 'second\n' + 'f'.repeat(size - 8) + '\n'
+    assert.equal(Buffer.byteLength(text), size)
+    const ids = rstackIds(JSON.parse(renderWith(SETTINGS, {}, text)))
+    assert.equal(ids.includes('second@rstack'), want, ids.join(' ').slice(0, 200))
+    assert.equal(ids.length, want ? 3 : 1)
   })
 }
 
@@ -172,7 +196,8 @@ for (const role of ['services', 'legacy']) {
 // A stand-in for the claude CLI. $STATE/registered means the marketplace is
 // registered ($STATE/markets replaces the whole list), $STATE/plugins/<id>
 // holds true or false (enabled at user scope), $STATE/unreachable breaks the
-// source, and $STATE/fail-<step> makes a step print that file and exit 3. Each
+// source, $STATE/plugin-list replaces the whole `plugin list --json` output,
+// and $STATE/fail-<step> makes a step print that file and exit 3. Each
 // call is logged with the environment that the hook sets.
 const STUB = `#!/bin/bash
 printf '%s|%s|%s|%s\\n' "\${CLAUDE_CODE_PLUGIN_PREFER_HTTPS:-}" "\${CLAUDE_CODE_SYNC_PLUGIN_INSTALL:-}" "\${CLAUDE_CONFIG_DIR-unset}" "$*" >> "$CALLS"
@@ -189,13 +214,15 @@ case "$*" in
   "plugin marketplace update rstack")
     if [ ! -e "$STATE/registered" ] || [ -e "$STATE/unreachable" ]; then echo "Failed to update marketplace(s): rstack" >&2; exit 1; fi ;;
   "plugin list --json")
+    fails plugins
+    if [ -e "$STATE/plugin-list" ]; then cat "$STATE/plugin-list"; exit 0; fi
     printf '['; sep=
     for f in "$STATE"/plugins/*; do
       [ -e "$f" ] || continue
       printf '%s{"id":"%s","scope":"user","enabled":%s}' "$sep" "\${f##*/}" "$(cat "$f")"; sep=,
     done
     echo ']' ;;
-  "plugin install "*"@rstack --scope user") echo true > "$STATE/plugins/$3" ;;
+  "plugin install "*"@rstack --scope user") fails install; echo true > "$STATE/plugins/$3" ;;
   "plugin enable "*"@rstack --scope user")
     if [ "$(cat "$STATE/plugins/$3")" != false ]; then echo already_in_goal_state >&2; exit 1; fi
     echo true > "$STATE/plugins/$3" ;;
@@ -376,6 +403,121 @@ test('stub CLI: a published name that settings.json still does not enable writes
   const r = sb.run()
   assert.equal(r.status, 0, r.stdout + r.stderr)
   assert.match(sb.marker(), / rstack: second@rstack is in .*rstack-plugins\.txt but .*settings\.json does not enable it; run chezmoi apply\n$/)
+})
+
+// More fail() call sites, each before the list file is written: marker, exit
+// 0, nothing published, no install, enable or update.
+for (const [name, setup, step, detail] of [
+  ['marketplace list prints an object', (sb) => sb.markets('{}'), 'claude plugin marketplace list printed no list', /\{\}/],
+  ['marketplace list prints no JSON', (sb) => sb.markets('Error: not json'), 'claude plugin marketplace list printed no list', /not json/],
+  ['the clone has no marketplace.json', (sb) => rmSync(join(sb.state, 'clone/.claude-plugin/marketplace.json')), 'rstack lists a plugin that this script does not accept', /marketplace\.json/],
+  ['marketplace.json is not JSON', (sb) => writeFileSync(join(sb.state, 'clone/.claude-plugin/marketplace.json'), '{"plugins": ['), 'rstack lists a plugin that this script does not accept', /./],
+  ['plugins is an object, not a list', (sb) => writeFileSync(join(sb.state, 'clone/.claude-plugin/marketplace.json'), '{"plugins": {"name": "x"}}'), 'rstack lists a plugin that this script does not accept', /plugins is not a list/],
+  ['a catalog name is unicode', (sb) => sb.catalog([{ name: 'first' }, { name: 'café' }]), 'rstack lists a plugin that this script does not accept', /unsupported plugin entry/],
+  ['a catalog name is a shell glob', (sb) => sb.catalog([{ name: 'first' }, { name: '*' }]), 'rstack lists a plugin that this script does not accept', /unsupported plugin entry: \{"name":"\*"\}/],
+]) {
+  test(`stub CLI: ${name}: marker, exit 0, nothing published or installed`, (t) => {
+    const sb = stubSandbox(t)
+    sb.markets = (text) => {
+      writeFileSync(join(sb.state, 'registered'), '')
+      writeFileSync(join(sb.state, 'markets'), text)
+    }
+    setup(sb)
+    const r = sb.apply()
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    const marker = sb.marker()
+    assert.ok(marker?.includes(` rstack: ${step}`), marker)
+    assert.match(marker, detail)
+    assert.equal(sb.list(), null)
+    assert.ok(!sb.calls().some((c) => / (install|enable|update) .*@rstack/.test(c)), sb.calls().join('\n'))
+  })
+}
+
+// fail() call sites after the list file is written: marker, exit 0, and the
+// run never reports success.
+const pluginList = (sb, entries) => writeFileSync(join(sb.state, 'plugin-list'), JSON.stringify(entries))
+for (const [name, setup, step, detail] of [
+  ['plugin list fails', (sb) => writeFileSync(join(sb.state, 'fail-plugins'), 'plugins broke\n'), 'claude plugin list failed', /plugins broke/],
+  ['an install fails', (sb) => writeFileSync(join(sb.state, 'fail-install'), 'install broke\n'), 'install write-like-me@rstack failed', /install broke/],
+  ['two user-scope entries for one plugin', (sb) => pluginList(sb, [{ id: 'write-like-me@rstack', scope: 'user', enabled: true }, { id: 'write-like-me@rstack', scope: 'user', enabled: true }]),
+    'claude plugin list shows write-like-me@rstack at user scope in an unexpected state: duplicate', /duplicate/],
+  ['enabled is not a boolean', (sb) => pluginList(sb, [{ id: 'write-like-me@rstack', scope: 'user', enabled: null }]),
+    'claude plugin list shows write-like-me@rstack at user scope in an unexpected state: null', /null/],
+  ['the plugin reports load errors after the update', (sb) => pluginList(sb, [{ id: 'write-like-me@rstack', scope: 'user', enabled: true, errors: ['manifest broke'] }]),
+    'write-like-me@rstack is not installed and enabled at user scope', /manifest broke/],
+  ['settings.json is missing', (sb) => { sb.noRender = true; rmSync(join(sb.home, '.claude/settings.json'), { force: true }) }, 'cannot read ', /settings\.json/],
+  ['settings.json is not JSON', (sb) => { sb.noRender = true; writeFileSync(join(sb.home, '.claude/settings.json'), '{"enabledPlugins": ') }, 'cannot read ', /./],
+]) {
+  test(`stub CLI: ${name}: marker, exit 0, no success line`, (t) => {
+    const sb = stubSandbox(t)
+    setup(sb)
+    const r = sb.noRender ? sb.run() : sb.apply()
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    const marker = sb.marker()
+    assert.ok(marker?.includes(` rstack: ${step}`), marker)
+    assert.match(marker, detail)
+    assert.doesNotMatch(r.stdout, /installed, enabled and current/)
+  })
+}
+
+test('stub CLI: a list path that is a directory writes the marker and leaves the directory alone', (t) => {
+  const sb = stubSandbox(t)
+  mkdirSync(join(sb.home, LIST), { recursive: true })
+  const r = sb.apply()
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.match(sb.marker(), / rstack: .*rstack-plugins\.txt is a directory\n$/)
+  assert.deepEqual(readdirSync(join(sb.home, LIST)), [])
+  assert.ok(!sb.calls().some((c) => / (install|enable|update) .*@rstack/.test(c)), sb.calls().join('\n'))
+})
+
+test('stub CLI: no jq on PATH writes the marker and runs no claude call', (t) => {
+  const sb = stubSandbox(t)
+  const bin = join(sb.home, 'no-jq-bin')
+  mkdirSync(bin)
+  for (const tool of ['date', 'mkdir', 'tail', 'mktemp', 'rm', 'cat']) {
+    const found = spawnSync('sh', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).stdout.trim()
+    assert.ok(found, `${tool} is missing`)
+    symlinkSync(found, join(bin, tool))
+  }
+  symlinkSync(join(sb.bin, 'gtimeout'), join(bin, 'gtimeout'))
+  writeFileSync(join(sb.home, '.claude/settings.json'), render(SETTINGS, {}, sb.home))
+  const r = spawnSync('/bin/bash', [join(sb.home, '..', 'install-rstack.sh')], {
+    encoding: 'utf8', input: '', env: { HOME: sb.home, PATH: bin, CALLS: join(sb.home, '..', 'calls'), STATE: sb.state },
+  })
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.match(sb.marker(), / rstack: jq not found on PATH\n$/)
+  assert.deepEqual(sb.calls(), [])
+})
+
+test('stub CLI: an unchanged second run is idempotent: same list, same calls, no marker', (t) => {
+  const sb = stubSandbox(t)
+  sb.apply()
+  sb.apply()
+  const list = sb.list()
+  let r = sb.apply()
+  assert.equal(r.status, 0)
+  const calls = sb.calls()
+  r = sb.apply()
+  assert.equal(r.status, 0)
+  assert.equal(sb.list(), list)
+  assert.deepEqual(sb.calls(), calls)
+  assert.equal(sb.marker(), null)
+})
+
+// Invariant: a run that passes (no marker, success line) leaves no rstack
+// plugin that settings.json enables uninstalled. The template always enables
+// write-like-me@rstack, so a registry that stops listing it leaves an enabled
+// plugin that nothing installs or reports.
+test('stub CLI: a passing run leaves every @rstack plugin that settings.json enables installed, even when rstack drops write-like-me', (t) => {
+  const sb = stubSandbox(t, { plugins: [{ name: 'second' }] })
+  sb.apply()
+  const r = sb.apply()
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.equal(sb.marker(), null, 'cannot evaluate: the run did not pass')
+  const settings = JSON.parse(readFileSync(join(sb.home, '.claude/settings.json'), 'utf8'))
+  const enabled = rstackIds(settings).filter((id) => settings.enabledPlugins[id] === true)
+  const installed = readdirSync(join(sb.state, 'plugins')).filter((id) => readFileSync(join(sb.state, 'plugins', id), 'utf8').trim() === 'true')
+  assert.deepEqual(enabled.filter((id) => !installed.includes(id)), [], 'settings.json enables rstack plugins that the passing run never installed')
 })
 
 // --- the hook against the real CLI ----------------------------------------------
@@ -625,6 +767,19 @@ test('real CLI: a source lost after install writes a marker that names the fetch
   assert.equal(sb.list(), list)
   sb.restore()
   passes(sb, sb.apply())
+})
+
+// The real-CLI form of the stub invariant above: when rstack stops listing
+// write-like-me, a run that passes must not leave settings.json enabling a
+// plugin that the CLI cannot install.
+test('real CLI: a passing run leaves every @rstack plugin that settings.json enables installed, even when rstack drops write-like-me', (t) => {
+  const sb = cliSandbox(t, { plugins: ['second'] })
+  passes(sb, sb.apply())
+  passes(sb, sb.apply())
+  const enabled = rstackIds(sb.settings()).filter((id) => sb.settings().enabledPlugins[id] === true)
+  const listed = JSON.parse(sb.claude(['plugin', 'list', '--json']).stdout).filter((p) => p.id.endsWith('@rstack'))
+  const healthy = listed.filter((p) => p.scope === 'user' && p.enabled === true && !(p.errors ?? []).length).map((p) => p.id)
+  assert.deepEqual(enabled.filter((id) => !healthy.includes(id)), [], 'plugin list: ' + JSON.stringify(listed))
 })
 
 // The startup milestone is a debug-log line that `claude -p` writes once the
