@@ -525,7 +525,7 @@ when a launch agent changes.
 
 **Security.** Each session that starts from my claude.ai account runs on every
 online personal Mac in `bypassPermissions` mode. This is the
-`permissions.defaultMode` of `dot_claude/settings.json`. The script gives the
+`permissions.defaultMode` of `dot_claude/settings.json.tmpl`. The script gives the
 mode with `--permission-mode`, because without the flag the server starts its
 sessions in `auto` mode (as measured in Claude Code 2.1.322). A test makes sure
 that the flag and the settings file have the same mode. launchd does not read
@@ -758,7 +758,7 @@ permissions bypassed), `cx` (codex with approvals/sandbox bypassed), `agentp`
 (herdr on the personal server), and `agentw` (herdr on the work server, defined
 only when `work = true`).
 
-`dot_claude/settings.json` sets `permissions.defaultMode` to `bypassPermissions`,
+`dot_claude/settings.json.tmpl` sets `permissions.defaultMode` to `bypassPermissions`,
 so every `claude` session starts in bypass mode, not only `cc`. (The CLI reads
 the mode only under `permissions`; a top-level `defaultMode` is ignored.)
 
@@ -778,3 +778,35 @@ the environment it starts in (it ignores it in any settings file), so it covers
 `deny` rule (Bash, Edit or Read, as of Claude Code 2.1.322) switches the waiver
 off for the session; the stricter `vault-agent-settings.json` profile keeps the
 guard that way. Remove the export to get the guard back.
+
+### Personal skill registry (rstack)
+
+[rstack](https://github.com/rdegges/rstack) is my personal registry of Claude
+Code plugins. Only legacy Macs that are not the homelab Mac get it: the
+personal and the work laptop. The services, agent, and homelab Macs and Linux
+never get it.
+
+- **What is installed.** `dot_claude/settings.json.tmpl` declares the `rstack`
+  marketplace (with `autoUpdate`) and enables its plugins. Every plugin that
+  rstack's `marketplace.json` lists is installed and enabled, not only
+  `write-like-me`.
+- **Hourly check.** `run_after_install-rstack.sh.tmpl` runs on every apply, so
+  the hourly `chezmoi update` job runs it too. It fetches the `main` branch of
+  rstack, installs new plugins, enables disabled ones, and updates the rest.
+  Then it makes sure that each plugin is installed and enabled. It writes the
+  plugin names to `~/.cron/rstack-plugins.txt`, and the next apply enables
+  those names in `settings.json`. Thus a new plugin is in the settings one
+  apply after it is installed.
+- **Failure marker.** If a step fails, the script writes
+  `~/.cron/logs/rstack.FAILED` with the step and the last lines of the CLI
+  output. Every new shell prints it. The apply does not fail, and Claude
+  Code still starts. The next run that passes removes the marker.
+- **Credentials.** The CLI clones rstack over HTTPS. The legacy `.gitconfig`
+  already sends github.com credentials through `gh auth git-credential`, so
+  the `gh` login must be able to read `rdegges/rstack`.
+- **Pinned versions.** If a plugin sets `version` in its `plugin.json`, it
+  updates only when that value changes.
+- **Removed plugins.** A plugin that rstack no longer lists stays installed.
+  Remove it by hand with `claude plugin uninstall <name>@rstack`.
+- **Trust.** Whoever can merge to rstack main runs code as you on these Macs
+  within an hour.

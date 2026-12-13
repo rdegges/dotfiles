@@ -1,3 +1,20 @@
+{{- /* rstack (github.com/rdegges/rstack) is my personal skill registry. Only
+     legacy, non-homelab Macs get it; run_after_install-rstack.sh.tmpl uses the
+     same gate. That hook writes the plugin names it read from the registry to
+     ~/.cron/rstack-plugins.txt. Each line is checked against a strict name
+     pattern here, so registry text never reaches this JSON unchecked. */ -}}
+{{- $role := includeTemplate ".chezmoitemplates/machine-role" . -}}
+{{- $rstack := and (eq .chezmoi.os "darwin") (eq $role "legacy") (not (index . "homelab")) -}}
+{{- $names := list "write-like-me" -}}
+{{- $listFile := joinPath .chezmoi.homeDir ".cron/rstack-plugins.txt" -}}
+{{- if and $rstack (stat $listFile) -}}
+{{-   range splitList "\n" (include $listFile) -}}
+{{-     if regexMatch "^[a-z0-9][a-z0-9-]*$" . -}}
+{{-       $names = append $names . -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- $names = $names | uniq | sortAlpha -}}
 {
   "attribution": {
     "commit": "",
@@ -12,11 +29,17 @@
   },
   "model": "fable",
   "enabledPlugins": {
+{{- if $rstack }}{{ range $names }}
+    {{ toJson (printf "%s@rstack" .) }}: true,
+{{- end }}{{ end }}
     "gopls-lsp@claude-plugins-official": true,
     "pkms@rdegges": true,
     "parallel@synced": false
   },
   "extraKnownMarketplaces": {
+{{- if $rstack }}
+    "rstack": {"source": {"source": "github", "repo": "rdegges/rstack"}, "autoUpdate": true},
+{{- end }}
     "claude-plugins-official": {
       "source": {
         "source": "github",

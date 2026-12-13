@@ -1,0 +1,98 @@
+{{- $role := includeTemplate ".chezmoitemplates/machine-role" . -}}
+{{- if and (eq .chezmoi.os "darwin") (eq $role "legacy") (not (index . "homelab")) -}}
+#!/bin/bash
+# Install, update and check every plugin in rstack (github.com/rdegges/rstack),
+# my personal skill registry. dot_claude/settings.json.tmpl declares the
+# marketplace and enables the plugins under the same gate as this script:
+# legacy, non-homelab Macs only.
+#
+# A run_after_ script runs on every apply, so the hourly `chezmoi update` job
+# runs this every hour: it fetches rstack's main branch, installs new plugins,
+# re-enables disabled ones and updates the rest.
+#
+# Registration uses `claude -p /usage` with CLAUDE_CODE_SYNC_PLUGIN_INSTALL=1,
+# the step the CLI's own error message names. It adds the declared marketplace
+# without a rewrite of settings.json (`marketplace add` would drop
+# autoUpdate), makes no model call, and with --no-session-persistence saves no
+# transcript. Its exit code does not show a failed clone, so the fetch below is
+# the real check.
+#
+# The names come from the local clone, not from `plugin list --available`,
+# which lists only plugins that are not installed yet. Only names that match
+# the pattern in NAME are kept. They go to ~/.cron/rstack-plugins.txt, which
+# the settings template reads on the next apply, so a new plugin stays enabled
+# in settings.json from then on.
+#
+# A failure writes ~/.cron/logs/rstack.FAILED (replaced, never appended), which
+# every new shell prints (dot_zshrc), and exits 0: chezmoi stops at the first
+# failed run_ script, and a fetch that fails must not stop the rest of the
+# apply. A later run that passes removes the marker.
+set -uo pipefail
+
+CLAUDE="$HOME/.local/bin/claude"
+LIST="$HOME/.cron/rstack-plugins.txt"
+NAME='^[a-z0-9][a-z0-9-]*$'
+marker="$HOME/.cron/logs/rstack.FAILED"
+export CLAUDE_CODE_PLUGIN_PREFER_HTTPS=1
+
+# Bounded like the other hooks: the hourly job cannot answer a prompt. No
+# stdin: `claude -p` reads it to the end when it is not a terminal.
+TO=$(command -v gtimeout || command -v timeout || true)
+run() { if [ -n "$TO" ]; then "$TO" -k 5 120 "$@"; else "$@"; fi < /dev/null; }
+
+mkdir -p "${marker%/*}"
+
+# fail STEP [OUTPUT]: write the marker with the step and the last lines of the
+# CLI output, then stop without failing the apply.
+fail() {
+    printf '%s rstack: %s\n' "$(date '+%F %R')" "$1" > "$marker"
+    if [ -n "${2:-}" ]; then printf '%s\n' "$2" | tail -n 20 >> "$marker"; fi
+    echo "rstack: $1; see $marker" >&2
+    exit 0
+}
+
+err=$(mktemp) || fail "cannot create a temp file"
+trap 'rm -f "$err"' EXIT
+
+[ -x "$CLAUDE" ] || fail "$CLAUDE not found"
+command -v jq >/dev/null || fail "jq not found on PATH"
+
+if ! run "$CLAUDE" plugin marketplace list --json 2>/dev/null | jq -e 'any(.[]; .name == "rstack")' >/dev/null; then
+    run env CLAUDE_CODE_SYNC_PLUGIN_INSTALL=1 "$CLAUDE" --setting-sources user --no-session-persistence -p /usage >/dev/null 2>&1
+fi
+
+out=$(run "$CLAUDE" plugin marketplace update rstack 2>&1) ||
+    fail "fetch failed: claude plugin marketplace update rstack" "$out"
+
+markets=$(run "$CLAUDE" plugin marketplace list --json 2>"$err") ||
+    fail "claude plugin marketplace list failed" "$(cat "$err")"
+loc=$(jq -r '.[] | select(.name == "rstack") | .installLocation' <<<"$markets")
+names=$(jq -r '.plugins[].name | strings' "$loc/.claude-plugin/marketplace.json" 2>/dev/null | grep -E "$NAME" | LC_ALL=C sort -u)
+[ -n "$names" ] || fail "rstack lists no plugins (read $loc/.claude-plugin/marketplace.json)"
+tmp=$(mktemp "$LIST.XXXXXX") && printf '%s\n' "$names" > "$tmp" && mv "$tmp" "$LIST" ||
+    fail "cannot write $LIST"
+
+installed=$(run "$CLAUDE" plugin list --json 2>"$err") ||
+    fail "claude plugin list failed" "$(cat "$err")"
+for name in $names; do
+    id="$name@rstack"
+    state=$(jq -r --arg id "$id" '[.[] | select(.id == $id) | .enabled][0] | if . == null then "missing" else tostring end' <<<"$installed")
+    case $state in
+        missing) out=$(run "$CLAUDE" plugin install "$id" --scope user 2>&1) || fail "install $id failed" "$out" ;;
+        # enable on an enabled plugin exits 1 (already_in_goal_state).
+        false) out=$(run "$CLAUDE" plugin enable "$id" 2>&1) || fail "enable $id failed" "$out" ;;
+        *) out=$(run "$CLAUDE" plugin update "$id" 2>&1) || fail "update $id failed" "$out" ;;
+    esac
+done
+
+final=$(run "$CLAUDE" plugin list --json 2>"$err") ||
+    fail "claude plugin list failed" "$(cat "$err")"
+for name in $names; do
+    jq -e --arg id "$name@rstack" 'any(.[]; .id == $id and .enabled == true and ((.errors // []) | length == 0))' <<<"$final" >/dev/null ||
+        fail "$name@rstack is not installed and enabled" "$(jq -c --arg id "$name@rstack" '[.[] | select(.id == $id)]' <<<"$final" 2>&1)"
+done
+
+rm -f "$marker"
+echo "rstack: installed, enabled and current:" $names
+exit 0
+{{ end -}}

@@ -80,6 +80,7 @@ for (const mode of ['personal', 'work', 'homelab']) {
     }
     const expectedHooks = [...commonHooks]
     if (!work) expectedHooks.push(...personalHooks)
+    if (!homelab) expectedHooks.push('run_after_install-rstack.sh.tmpl')
     if (homelab) expectedHooks.push('run_onchange_after_configure-homelab-updaters.sh.tmpl')
     compare(hooks, expectedHooks)
 

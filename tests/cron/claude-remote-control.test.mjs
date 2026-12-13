@@ -24,7 +24,7 @@
 // - the wrapper starts claude in ~/Code with exactly
 //   `remote-control --name <LocalHostName> --spawn same-dir --permission-mode
 //   bypassPermissions`, and that mode equals permissions.defaultMode in
-//   dot_claude/settings.json;
+//   dot_claude/settings.json.tmpl;
 // - each preflight fails closed with a marker and never starts claude: claude
 //   not on PATH, LocalHostName empty, failing, or not a plain name, ~/Code
 //   missing, and ~/Code not trusted, absent, or unreadable in ~/.claude.json
@@ -93,6 +93,7 @@
 // Those are the rollout checks on each Mac.
 
 import { macosShell, macosSkip, testShells } from '../roles/shells.mjs'
+import { render } from '../roles/render.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, existsSync, chmodSync, rmSync, readdirSync, cpSync, appendFileSync, utimesSync, statSync, realpathSync, symlinkSync } from 'node:fs'
@@ -396,7 +397,7 @@ const WANT_ARGS = ['remote-control', '--name', 'testhost', '--spawn', 'same-dir'
 // --- The command it runs ---------------------------------------------------------------
 
 test('wrapper: --permission-mode equals permissions.defaultMode in dot_claude/settings.json (they cannot drift)', () => {
-  const mode = JSON.parse(read('dot_claude/settings.json')).permissions.defaultMode
+  const mode = JSON.parse(render('dot_claude/settings.json.tmpl')).permissions.defaultMode
   const lines = read(WRAPPER).split('\n').filter((l) => /^claude remote-control /.test(l))
   assert.equal(lines.length, 1, lines.join('\n'))
   assert.equal(lines[0].match(/--permission-mode (\S+)/)[1], mode)

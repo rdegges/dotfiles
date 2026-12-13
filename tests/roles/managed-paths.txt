@@ -150,6 +150,7 @@ install-cloudflare-cli.sh
 install-codex.sh
 install-himalaya.sh
 install-packages.sh
+install-rstack.sh
 install-tool-versions.sh
 load-launch-agents.sh
 preserve-ssh-config.sh
