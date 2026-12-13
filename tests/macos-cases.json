@@ -10,7 +10,7 @@
     "macos bash: fresh machine: adds to claude at user scope and to opencode globally from $HOME, exit 0"
   ],
   "tests/claude/rstack-marketplace.test.mjs": [
-    "macos bash: stub CLI: registers, installs, re-enables, and a failed fetch or update writes the marker and exits 0"
+    "macos bash: stub CLI: registers, waits one apply for a new plugin, re-enables, and a failed fetch or update writes the marker and exits 0"
   ],
   "tests/claude/workos-mcp.test.mjs": [
     "macos bash: not registered: adds the server at user scope with the exact arguments, exit 0"
