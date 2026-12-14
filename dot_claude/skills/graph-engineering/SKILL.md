@@ -110,7 +110,7 @@ Scale the checker to the stakes; the maker never grades its own work:
 - **High-stakes work**: adversarial panel — independent skeptics prompted to
   *refute* each finding/claim; only survivors ship.
 - Cross-model lenses (Codex adversarial review) stack on top
-  where their triggers apply — see the `verification-gates` and `codex-delegation` skills.
+  where their triggers apply — see the `verification-gates` skill.
 - Verifiers get a runnable check wherever possible (tests, build, repro) —
   evidence, not assertions.
 
