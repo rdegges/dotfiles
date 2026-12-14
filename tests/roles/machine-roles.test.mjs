@@ -125,7 +125,6 @@ for (const role of Object.keys(jobs)) {
         const settings = JSON.parse(read('.claude/settings.json'))
         assert.ok(settings.permissions.allow.some(p => p.includes('Vault/Personal')))
         assert.equal(settings.enabledPlugins['pkms@rdegges'], true)
-        assert.ok(existsSync(join(home, '.claude/skills/codex-computer-use/SKILL.md')))
         assert.doesNotMatch(read('.codex/config.toml'), /mcp_servers.parallel/)
       }
     }

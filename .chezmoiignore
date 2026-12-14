@@ -20,10 +20,7 @@ Library/Application Support/com.vorssaint.utils
 .cron/tool-versions-bump.sh
 {{ end }}
 
-{{/* Codex delegation skill is work-only (needs an authenticated Codex sub). */}}
 {{ if not .work }}
-.claude/skills/codex-computer-use
-.claude/skills/codex-delegation
 {{/* AI Engineering membership needs Snyk accounts. */}}
 .claude/skills/ai-eng-membership
 {{/* The Codex render names work-tracking only in its .work branch, so Codex
@@ -81,7 +78,6 @@ Library/LaunchAgents/com.rdegges.herdr-server.plist
 .cron/app-update.sh
 Library/LaunchAgents/com.rdegges.app-update.plist
 .claude/skills/work-tracking
-.claude/skills/codex-delegation
 .claude/skills/ai-eng-membership
 .agents/skills/work-tracking
 {{ end }}

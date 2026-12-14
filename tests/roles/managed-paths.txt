@@ -162,10 +162,6 @@ Library/LaunchAgents/com.rdegges.claude-remote-control.plist
 .brew/Brewfile.work
 .claude/skills/ai-eng-membership
 .claude/skills/ai-eng-membership/SKILL.md
-.claude/skills/codex-computer-use
-.claude/skills/codex-computer-use/SKILL.md
-.claude/skills/codex-delegation
-.claude/skills/codex-delegation/SKILL.md
 .config/aws
 .config/aws/snyk-sandbox.config
 [homelab]

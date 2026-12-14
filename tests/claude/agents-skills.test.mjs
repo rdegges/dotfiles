@@ -55,7 +55,7 @@ const linkedNames = (work) => managed(work, 'symlinks').filter((l) => l.startsWi
 
 // Terms the skills linked into Codex may not carry: Codex runs no review gates
 // and has no Claude tools.
-const CODEX_BANNED = ['switch_browser', 'WebFetch', 'WebSearch', 'codex-computer-use', 'Bash tool', 'mcp__', 'acceptance-gate', 'red-team-reviewer', '`bdfl`', '`planner`', '`tester`', 'SendMessage']
+const CODEX_BANNED = ['switch_browser', 'WebFetch', 'WebSearch', 'Bash tool', 'mcp__', 'acceptance-gate', 'red-team-reviewer', '`bdfl`', '`planner`', '`tester`', 'SendMessage']
 
 function skillFiles(dir) {
   return readdirSync(dir, { recursive: true, withFileTypes: true })
