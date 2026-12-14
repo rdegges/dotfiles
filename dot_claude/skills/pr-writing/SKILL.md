@@ -28,8 +28,7 @@ phase names, or internal PR-numbering scheme — only the diff and the PR itself
   something a maintainer can open. If it does, keep it.
 - **Test plan: report what you ran, not what you expect.** List the commands you
   actually ran and their real result. Leave a template checkbox unticked when
-  you did not run that check, and say why. See the `verification-gates` skill — writing a verdict
-  before the ruling exists is a red flag, and a ticked PR checkbox is a verdict.
+  you did not run that check, and say why. A ticked checkbox says you ran it.
 - **Structure:** if the repo has no template, lead with what changed and why it
   matters to the maintainer, then implementation notes if genuinely useful, then
   the test plan. The summary must stand on its own without requiring the plan as

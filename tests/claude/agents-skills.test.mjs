@@ -67,7 +67,7 @@ for (const work of [false, true]) {
   test(`work=${work}: every managed ~/.agents/skills entry links to its managed Claude skill`, () => {
     const files = managed(work, 'files')
     const links = managed(work, 'symlinks').filter((l) => l.startsWith('.agents/skills/'))
-    assert.ok(links.length >= 4, `only ${links.length} links managed`)
+    assert.ok(links.length >= 3, `only ${links.length} links managed`)
     for (const l of links) {
       const n = l.slice('.agents/skills/'.length)
       const target = readFileSync(join(SOURCE, 'dot_agents/skills', `symlink_${n}`), 'utf8').trim()
