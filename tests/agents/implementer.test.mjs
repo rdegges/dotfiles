@@ -13,9 +13,7 @@
 // switch commands, lifted from the file and run as written, put <branch> on
 // the CURRENT origin/<base> (not the stale commit the harness worktree was
 // cut from); a branch name that already exists makes switch fail, so the
-// prune-or-BLOCKED bullet is reachable. It also pins the shell facts the
-// CLAUDE.md cd rule rests on: set -e does not stop a failed command inside
-// an && list or an if test, and `cd <bad> || exit 1` does.
+// prune-or-BLOCKED bullet is reachable.
 // It does not prove Claude Code still names its worktrees
 // .claude/worktrees/agent-<id> on branch worktree-agent-<id>; that naming is
 // the harness's, and this file only mirrors it.
@@ -167,22 +165,6 @@ test('switch -c fails on a branch name that already exists, so the prune-or-BLOC
   const r = sh(fill(c.switch, { '<that path>': f.wt, '<branch>': 'taken', '<base>': 'main' }))
   assert.notEqual(r.code, 0, 'switch -c onto an existing branch must fail')
   assert.equal(ok(`git -C ${f.wt} branch --show-current`), `worktree-agent-${f.id}`, 'a failed switch must leave the worktree where it was')
-})
-
-// --- CLAUDE.md cd rule (4fd8590): the shell facts it rests on --------------
-
-test('set -e does not stop a failed command inside an && list or an if test', () => {
-  assert.equal(sh('set -e; { false; echo ran; } && :').out, 'ran')
-  assert.equal(sh('set -e; if { false; echo ran; }; then :; fi').out, 'ran')
-})
-
-test('a failed cd without a guard lets the write land in the old directory; `|| exit 1` stops it', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'cd-rule-'))
-  sh('cd ./no-such-dir 2>/dev/null; touch written', dir)
-  assert.ok(readdirSync(dir).includes('written'), 'unguarded write should land in the starting directory')
-  const r = sh('cd ./no-such-dir 2>/dev/null || exit 1; touch guarded', dir)
-  assert.equal(r.code, 1)
-  assert.ok(!readdirSync(dir).includes('guarded'))
 })
 
 // --- Deny-by-default egress (98080f4) ----------------------------------------

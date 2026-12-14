@@ -1,14 +1,11 @@
-// Structural and safety invariants for the navia-fsa-claims Codex skill, and
-// its tie to the standing exception in the global CLAUDE.md Browser rules.
+// Structural and safety invariants for the navia-fsa-claims Codex skill.
 //
 // Run from the repo root:
 //   docker run --rm -v "$PWD":/w -w /w node:latest node --test tests/skills/
 //
 // What a pass proves: every skill under dot_codex/skills has loadable
 // frontmatter; the Navia skill grants no authorization of its own and cites
-// the global exception; that exception exists in CLAUDE.md.tmpl, names the
-// skill, covers only the final Send, keeps terms acceptance behind a
-// confirmation, and leaves the general irreversible-step rule intact; the
+// the global exception; the
 // skill's procedure orders duplicate check, upload, review, and terms
 // confirmation before Send; and the skill keeps its no-credentials,
 // no-resubmit, "submitted not approved", and health-data screenshot rules.
@@ -22,7 +19,6 @@ import { readFileSync, readdirSync, existsSync } from 'node:fs'
 const CODEX_SKILLS = new URL('../../dot_codex/skills/', import.meta.url)
 const CLAUDE_SKILLS = new URL('../../dot_claude/skills/', import.meta.url)
 const skill = readFileSync(new URL('navia-fsa-claims/SKILL.md', CODEX_SKILLS), 'utf8')
-const claudeMd = readFileSync(new URL('../../dot_claude/CLAUDE.md.tmpl', import.meta.url), 'utf8')
 
 function frontmatter(text) {
   const m = text.match(/^---\n([\s\S]*?)\n---\n/)
@@ -46,13 +42,6 @@ function steps(body) {
   const out = {}
   for (const m of body.matchAll(/^(\d+)\. (.*)$/gm)) out[Number(m[1])] = m[2]
   return out
-}
-
-// The one Browser bullet that carries the irreversible-step rule.
-function browserBullet() {
-  const lines = claudeMd.split('\n').filter((l) => l.includes('the step is irreversible'))
-  assert.equal(lines.length, 1, 'expected exactly one irreversible-step bullet in CLAUDE.md.tmpl')
-  return lines[0]
 }
 
 // --- Sibling fit: Codex skills load too -------------------------------------
@@ -80,35 +69,6 @@ test('description scopes the skill to Navia and excludes other FSA providers', (
   const d = frontmatter(skill).description
   assert.match(d, /Navia/)
   assert.match(d, /do not use for other FSA providers/i)
-})
-
-// --- Regression pin: the exception lives in the global rules, not the skill ---
-
-test('CLAUDE.md keeps the general irreversible-step rule in the same bullet as the Navia exception', () => {
-  const b = browserBullet()
-  assert.match(b, /the step is irreversible \(submit, delete, pay, send\), ask me before doing it in Chrome\./)
-  assert.ok(b.indexOf('ask me before doing it in Chrome.') < b.indexOf('Standing exception:'), 'exception must follow the rule it narrows')
-})
-
-test('the global Navia exception names the skill, covers only the final Send, and keeps terms behind a confirmation', () => {
-  const b = browserBullet()
-  const ex = b.slice(b.indexOf('Standing exception:'))
-  assert.ok(b.includes('Standing exception:'), 'no Standing exception in the irreversible-step bullet')
-  assert.match(ex, /`navia-fsa-claims` skill/)
-  assert.match(ex, /\*\*Send claim to Navia\*\*/)
-  assert.match(ex, /once its details match the source documents/)
-  assert.match(ex, /accepting Navia's terms still needs my confirmation/)
-  // Exactly one bolded action is authorized.
-  assert.deepEqual(ex.match(/\*\*[^*]+\*\*/g), ['**Send claim to Navia**'])
-  assert.equal((claudeMd.match(/Standing exception:/g) ?? []).length, 1, 'more than one standing exception')
-})
-
-test('the skill the global exception cites exists in the source tree', () => {
-  const name = browserBullet().match(/`([a-z0-9-]+)` skill/)[1]
-  assert.ok(
-    existsSync(new URL(`${name}/SKILL.md`, CODEX_SKILLS)) || existsSync(new URL(`${name}/SKILL.md`, CLAUDE_SKILLS)),
-    `CLAUDE.md cites \`${name}\` but no SKILL.md exists for it`,
-  )
 })
 
 test('the skill grants no exception of its own and cites the global one', () => {

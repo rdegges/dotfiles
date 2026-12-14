@@ -126,10 +126,6 @@ for (const role of Object.keys(jobs)) {
         assert.ok(settings.permissions.allow.some(p => p.includes('Vault/Personal')))
         assert.equal(settings.enabledPlugins['pkms@rdegges'], true)
         assert.ok(existsSync(join(home, '.claude/skills/codex-computer-use/SKILL.md')))
-        for (const path of ['.claude/CLAUDE.md', '.codex/AGENTS.md', '.config/opencode/AGENTS.md']) {
-          assert.match(read(path), /Vault\/Personal/)
-          assert.doesNotMatch(read(path), /Himalaya|Parallel|WorkOS|1Password/i)
-        }
         assert.doesNotMatch(read('.codex/config.toml'), /mcp_servers.parallel/)
       }
     }

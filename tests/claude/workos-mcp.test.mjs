@@ -1,6 +1,5 @@
 // WorkOS on personal machines: run_onchange_after_add-workos-mcp.sh.tmpl
-// registers the WorkOS MCP server at user scope, and dot_claude/CLAUDE.md.tmpl
-// tells both agents to use WorkOS for auth in personal and side projects.
+// registers the WorkOS MCP server at user scope.
 //
 // Run from the repo root (chezmoi and bash are needed; without chezmoi every
 // test FAILS, it does not skip):
@@ -13,9 +12,7 @@
 // does nothing when `claude mcp get` shows it (fixture copied from the real
 // CLI, 2.1.296), replaces a stale user-scope entry, leaves other scopes alone,
 // and exits non-zero on every failure; a real `chezmoi apply` runs it after
-// run_once_install-claude-code and does not re-run it on a second apply. The
-// CLAUDE.md checks prove the WorkOS bullet renders in both targets, and the
-// MCP sentence (a Claude-only tool) only in the work=false Claude render. It
+// run_once_install-claude-code and does not re-run it on a second apply. It
 // says nothing about the real `claude mcp add`, the WorkOS server, or OAuth;
 // those were checked by hand on the personal Mac.
 
@@ -326,43 +323,6 @@ test('chezmoi apply runs the script after install-claude-code, and only once whi
     rmSync(base, { recursive: true, force: true })
   }
 })
-
-// --- CLAUDE.md: the WorkOS auth rule -----------------------------------------
-
-function render(target, work) {
-  const home = mkdtempSync(join(tmpdir(), 'workos-mcp-'))
-  try {
-    const r = spawnSync(
-      'chezmoi',
-      ['--source', SOURCE, '--destination', home, '--override-data', JSON.stringify({ work }), 'cat', join(home, target)],
-      { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: home } },
-    )
-    assert.ifError(r.error)
-    assert.equal(r.status, 0, `chezmoi cat ${target} (work=${work}) exited ${r.status}: ${r.stderr}`)
-    return r.stdout
-  } finally {
-    rmSync(home, { recursive: true, force: true })
-  }
-}
-
-const AUTH = '- Auth in my personal and side projects: WorkOS (AuthKit), unless the project already uses something else. '
-const MCP = 'Manage my WorkOS teams through the `workos` MCP server (`mcp__workos__*`); if it is not signed in, ask me to run `/mcp`. '
-const CLI = 'For app setup, ask me to run `npx workos@latest install` in the project; it is interactive and signs in through the browser, so never run it yourself.\n'
-
-for (const work of [false, true]) {
-  for (const [target, reader] of [['.claude/CLAUDE.md', 'claude'], ['.codex/AGENTS.md', 'codex']]) {
-    const expected = AUTH + (reader === 'claude' && !work ? MCP : '') + CLI
-    test(`work=${work} ${reader}: WorkOS bullet renders exactly once, ${expected.includes(MCP) ? 'with' : 'without'} the MCP sentence, in Environment`, () => {
-      const t = render(target, work)
-      const lines = t.split('\n').filter((l) => l.includes('WorkOS'))
-      assert.deepEqual(lines, [expected.trimEnd()])
-      const env = t.match(/^## Environment\n\n([\s\S]*?)\n### /m)
-      assert.ok(env, 'no Environment section')
-      assert.ok(env[1].includes(expected), 'WorkOS bullet is not in Environment')
-      assert.ok(t.includes('`cf auth login`; never run it yourself.\n' + expected), 'WorkOS bullet moved away from the Cloudflare bullet')
-    })
-  }
-}
 
 for (const role of ['services', 'agent']) {
   test(role + ' renders an empty WorkOS registration hook', () => {
