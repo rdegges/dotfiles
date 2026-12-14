@@ -67,8 +67,6 @@
 .claude/skills/audit-media
 .claude/skills/audit-media/SKILL.md
 .claude/skills/audit-media/nntp_greeting_probe.py
-.claude/skills/gate-protocol
-.claude/skills/gate-protocol/SKILL.md
 .claude/skills/graph-engineering
 .claude/skills/graph-engineering/SKILL.md
 .claude/skills/pr-writing
@@ -91,7 +89,6 @@
 .claude/vault-agent-settings.json
 .claude/workflows
 .claude/workflows/.keep
-.claude/workflows/acceptance-gate.js
 .claude/workflows/eval-tester.js
 .claude/workflows/pr-bdfl-gate.js
 .claude/workflows/pr-panel-loop.js
