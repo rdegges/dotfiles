@@ -95,9 +95,6 @@
 .codex
 .codex/AGENTS.md
 .codex/config.toml
-.codex/skills
-.codex/skills/navia-fsa-claims
-.codex/skills/navia-fsa-claims/SKILL.md
 .config
 .config/herdr
 .config/herdr/config.toml

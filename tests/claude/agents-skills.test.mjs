@@ -1,6 +1,6 @@
 // Codex reads skills from ~/.agents/skills, not ~/.claude/skills. chezmoi links
 // ~/.agents/skills/<name> to ../../.claude/skills/<name> (dot_agents/skills/
-// symlink_<name>), or the skill lives in dot_codex/skills.
+// symlink_<name>).
 //
 // Run from the repo root (chezmoi is needed; without it every test FAILS, it
 // does not skip):
