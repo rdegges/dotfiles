@@ -698,13 +698,14 @@ The only per-machine step is `cf auth login`. `cf` keeps its own credentials, ou
   (`run_once_install-codex.sh.tmpl`). The daily update job runs the built-in
   `codex update`, with output in `~/.cron/logs/update.log`.
   Run `~/.local/bin/codex update` to update immediately.
-- **Codex rules** — `~/.codex/AGENTS.md` is rendered from
-  `dot_claude/CLAUDE.md.tmpl` with `reader=codex` (`dot_codex/AGENTS.md.tmpl`),
-  so Claude Code and Codex share one set of global rules.
+- **Global rules** — `dot_claude/CLAUDE.md.tmpl` is one short rules file.
+  chezmoi renders it to `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`
+  (`dot_codex/AGENTS.md.tmpl`), and `~/.config/opencode/AGENTS.md`
+  (`dot_config/opencode/AGENTS.md.tmpl`), so all three agents read the same text.
   `.chezmoiremove` deletes the old `~/AGENTS.md` copy and the unmanaged
-  `~/.codex/agents/*.toml` agent copies: Codex opens PRs but runs no review gates.
+  `~/.codex/agents/*.toml` agent copies.
 - **Codex skills** — Codex reads `~/.agents/skills`, not `~/.claude/skills`. For each
-  skill the Codex rules name, `dot_agents/skills/symlink_<name>` links
+  linked skill, `dot_agents/skills/symlink_<name>` links
   `~/.agents/skills/<name>` to `../../.claude/skills/<name>`, so Codex reads the live
   Claude skill, not a copy. chezmoi manages only those links; the rest of
   `~/.agents/skills` belongs to the `skills` tool (`dot_agents/skills.txt`).
@@ -716,9 +717,7 @@ The only per-machine step is `cf auth login`. `cf` keeps its own credentials, ou
   applies a staged update.
 - **opencode** (`opencode`) — installed via Homebrew from homebrew-core.
   Not from upstream's `anomalyco/tap`: its `opencode` formula is still OpenCode 1, and its separate `opencode-v2` formula conflicts with core's.
-  `~/.config/opencode/AGENTS.md` is rendered from `dot_claude/CLAUDE.md.tmpl`
-  with `reader=opencode` (`dot_config/opencode/AGENTS.md.tmpl`), so opencode reads the same
-  bytes as `~/.claude/CLAUDE.md` except the Browser section. OpenCode 2 reads only `~/.config/opencode/AGENTS.md` for global rules and has no `~/.claude/CLAUDE.md` fallback, so this managed file is the only way the rules reach opencode. Outside the Browser section the copy is verbatim on purpose, so opencode also sees Claude-only rules (the acceptance-gate agents) that it cannot run. The Browser section points opencode at its built-in `browser` tools (Code Mode `tools.browser.*`). These tools work only in sessions that run in the OpenCode desktop app (`cask "opencode-desktop"`, the official cask from opencode.ai/download), and they drive the app's browser pane, not the real Chrome profile. In the terminal, opencode tells me the task needs the desktop app and stops. Codex and opencode are both told to use only their own browser tool. The desktop app updates itself and bundles its own opencode, while the CLI comes from homebrew-core; when the two versions differ, the app restarts the shared opencode background service (`version-mismatch`), which may interrupt a running terminal session.
+  OpenCode 2 reads only `~/.config/opencode/AGENTS.md` for global rules and has no `~/.claude/CLAUDE.md` fallback, so that managed file is the only way the rules reach opencode. The OpenCode desktop app (`cask "opencode-desktop"`, the official cask from opencode.ai/download) updates itself and bundles its own opencode, while the CLI comes from homebrew-core; when the two versions differ, the app restarts the shared opencode background service (`version-mismatch`), which may interrupt a running terminal session.
 - **WorkOS MCP** — on personal machines (`work = false`),
   `run_onchange_after_add-workos-mcp.sh.tmpl` registers the
   [WorkOS management MCP server](https://workos.com/docs/mcp) at user scope
@@ -744,10 +743,7 @@ The only per-machine step is `cf auth login`. `cf` keeps its own credentials, ou
   each new shell. The script reruns only when its text changes, so to rotate
   the key, update the 1Password item, run
   `(umask 077; rm -f ~/.config/parallel/api-key; op read op://Private/Parallel/credential > ~/.config/parallel/api-key)`,
-  and open a new shell. The global rules file (dot_claude/CLAUDE.md.tmpl) tells
-  each agent to search with Parallel instead of its built-in search tool
-  wherever the server is registered, and to fall back to the built-in tool and
-  tell me if Parallel is not connected.
+  and open a new shell.
 
 `run_onchange_reconcile-agent-clis.sh.tmpl` keeps exactly one copy of `claude`
 and `codex` on each box: it removes stray installs from other channels (npm
