@@ -6,7 +6,6 @@
 .agents/skills/pr-writing
 .agents/skills/session-trace
 .agents/skills/simple-english
-.agents/skills/verification-gates
 .brew
 .brew/Brewfile
 .claude
@@ -82,8 +81,6 @@
 .claude/skills/simple-english/references/use-cases.md
 .claude/skills/update-homelab
 .claude/skills/update-homelab/SKILL.md
-.claude/skills/verification-gates
-.claude/skills/verification-gates/SKILL.md
 .claude/skills/work-tracking
 .claude/skills/work-tracking/SKILL.md
 .claude/vault-agent-settings.json
