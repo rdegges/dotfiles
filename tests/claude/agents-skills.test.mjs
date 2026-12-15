@@ -10,8 +10,8 @@
 // What a pass proves: for work=false and work=true, every managed
 // ~/.agents/skills entry is a symlink to the same-named managed Claude skill;
 // work-tracking is linked only on a work machine; and a real forced apply
-// (scripts off) turns a stale real ~/.agents/skills/pr-writing directory into
-// a link whose SKILL.md resolves to ~/.claude/skills/pr-writing/SKILL.md,
+// (scripts off) turns a stale real ~/.agents/skills/session-trace directory into
+// a link whose SKILL.md resolves to ~/.claude/skills/session-trace/SKILL.md,
 // while the skills tool's own entries stay as they were. An apply without --force and without a TTY also
 // replaces stale copies of every linked skill (as the real ~/.agents/skills
 // holds today), exits 0, and `chezmoi verify` passes after it. It does not
@@ -67,7 +67,7 @@ for (const work of [false, true]) {
   test(`work=${work}: every managed ~/.agents/skills entry links to its managed Claude skill`, () => {
     const files = managed(work, 'files')
     const links = managed(work, 'symlinks').filter((l) => l.startsWith('.agents/skills/'))
-    assert.ok(links.length >= 3, `only ${links.length} links managed`)
+    assert.ok(links.length >= 2, `only ${links.length} links managed`)
     for (const l of links) {
       const n = l.slice('.agents/skills/'.length)
       const target = readFileSync(join(SOURCE, 'dot_agents/skills', `symlink_${n}`), 'utf8').trim()
@@ -82,8 +82,8 @@ for (const work of [false, true]) {
   test(`work=${work}: forced apply replaces a stale copy with a link and leaves the skills tool's entries alone`, () => {
     withHome((home) => {
       const agents = join(home, '.agents/skills')
-      mkdirSync(join(agents, 'pr-writing'), { recursive: true })
-      writeFileSync(join(agents, 'pr-writing/SKILL.md'), 'stale copy\n')
+      mkdirSync(join(agents, 'session-trace'), { recursive: true })
+      writeFileSync(join(agents, 'session-trace/SKILL.md'), 'stale copy\n')
       for (const n of ['impeccable', 'use-railway']) {
         mkdirSync(join(agents, n), { recursive: true })
         writeFileSync(join(agents, n, 'SKILL.md'), `${n} from the skills tool\n`)
@@ -98,8 +98,8 @@ for (const work of [false, true]) {
           assert.ok(lstatSync(link).isSymbolicLink(), `pass ${pass}: ~/.agents/skills/${n} is not a symlink`)
           assert.equal(realpathSync(join(link, 'SKILL.md')), realpathSync(join(home, '.claude/skills', n, 'SKILL.md')), `pass ${pass}: ${n} resolves elsewhere`)
         }
-        assert.ok(lstatSync(join(agents, 'pr-writing')).isSymbolicLink(), `pass ${pass}: stale pr-writing directory survived`)
-        assert.notEqual(readFileSync(join(agents, 'pr-writing/SKILL.md'), 'utf8'), 'stale copy\n')
+        assert.ok(lstatSync(join(agents, 'session-trace')).isSymbolicLink(), `pass ${pass}: stale session-trace directory survived`)
+        assert.notEqual(readFileSync(join(agents, 'session-trace/SKILL.md'), 'utf8'), 'stale copy\n')
         assert.equal(existsSync(join(agents, 'work-tracking')), work, `pass ${pass}: work-tracking link presence`)
         for (const n of ['impeccable', 'use-railway']) {
           assert.ok(lstatSync(join(agents, n)).isDirectory(), `pass ${pass}: ${n} changed type`)
