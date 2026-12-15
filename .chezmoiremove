@@ -54,3 +54,10 @@ Library/LaunchAgents/com.rdegges.rea.plist
      Removing its source does not delete the deployed copy, so delete it here. */}}
 .claude/skills/pr-writing
 .agents/skills/pr-writing
+
+{{/* These skills were deleted from the source (#125, #126), which left the
+     deployed copies in place, so they still loaded. */}}
+.claude/skills/codex-computer-use
+.claude/skills/codex-delegation
+.claude/skills/verification-gates
+.agents/skills/verification-gates
