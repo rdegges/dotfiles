@@ -139,9 +139,9 @@ If a CI check cannot run locally, say so and treat CI as the verdict.
 
 ### 5. Ship the PR
 
-Commit with a message that says what changed and why, ending with the
-attribution line from the environment when one is given. Push the branch.
-Load the `pr-writing` skill and open the PR with `gh pr create`.
+Load the `write-pr` skill and follow it for the commits, the branch, and
+the PR. Commit with a message that says what changed and why. Push the
+branch and open the PR with `gh pr create`.
 
 If the repo has CI, watch it with `gh pr checks <n> --watch` and fix failures
 that your change caused. "No checks reported" is its own state: report it,

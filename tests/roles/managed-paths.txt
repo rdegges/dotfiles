@@ -3,7 +3,6 @@
 .agents
 .agents/skills
 .agents/skills.txt
-.agents/skills/pr-writing
 .agents/skills/session-trace
 .agents/skills/simple-english
 .brew
@@ -68,8 +67,6 @@
 .claude/skills/audit-media/nntp_greeting_probe.py
 .claude/skills/graph-engineering
 .claude/skills/graph-engineering/SKILL.md
-.claude/skills/pr-writing
-.claude/skills/pr-writing/SKILL.md
 .claude/skills/request-intake
 .claude/skills/request-intake/SKILL.md
 .claude/skills/session-trace
