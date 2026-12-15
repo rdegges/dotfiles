@@ -199,9 +199,6 @@
   "tests/cron/tailscale-watchdog.test.mjs": [
     "macos sh: services reports an outage and recovery through the marker with a mail executable present"
   ],
-  "tests/cron/uninstall-rea.test.mjs": [
-    "macos bash: absent, no asdf installs and no client files at all: exit 0"
-  ],
   "tests/cron/update.test.mjs": [
     "macos sh: agent daily job ignores excluded executables even when installed",
     "macos sh: services daily job ignores excluded executables even when installed"

@@ -28,10 +28,20 @@ Library/LaunchAgents/com.rdegges.oh-my-zsh.plist
 Library/LaunchAgents/com.rdegges.pipx.plist
 Library/LaunchAgents/com.rdegges.rea.plist
 
-{{/* REA is gone (run_once_after_uninstall-rea.sh.tmpl). These are the files
-     its updater and its own setup and uninstall left. The backup globs also
-     match the .rea.backup.<hash>.recovery copies that `rea uninstall` writes,
-     and the Codex backup it writes if it finds an entry there. */}}
+{{/* REA (npm package rea-agents) is gone. These are the files its updater,
+     its own setup, and its old uninstaller left. The backup globs also match
+     the .rea.backup.<hash>.recovery copies that `rea uninstall` writes, and
+     the Codex backup it writes if it finds an entry there. npm put REA into
+     each asdf Node version that was pinned while it was in use, so the
+     install globs match every version. The reverse-engineer-anything skill
+     is REA's own. */}}
+.asdf/installs/nodejs/*/bin/rea
+.asdf/installs/nodejs/*/bin/rea-agents
+.asdf/installs/nodejs/*/lib/node_modules/rea-agents
+.asdf/shims/rea
+.asdf/shims/rea-agents
+.claude/skills/reverse-engineer-anything
+.agents/skills/reverse-engineer-anything
 .cron/rea-update.sh
 .cron/logs/rea.log
 .cron/logs/rea.ok
