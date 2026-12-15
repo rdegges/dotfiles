@@ -145,7 +145,6 @@ preserve-ssh-config.sh
 reconcile-agent-clis.sh
 retire-crontab.sh
 setup-parallel-mcp.sh
-uninstall-rea.sh
 zz-restart-claude-remote-control.sh
 [personal homelab]
 .cron/claude-remote-control.sh

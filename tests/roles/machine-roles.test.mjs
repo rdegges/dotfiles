@@ -17,7 +17,7 @@ const hooks = {
   agent: [...common, 'install-claude-code', 'install-codex', 'install-tool-versions', 'import-vorssaint-settings',
     'install-cloudflare-cli', 'reconcile-agent-clis', 'zz-restart-claude-remote-control'],
 }
-const legacyOnly = ['install-claude-skills', 'add-workos-mcp', 'setup-parallel-mcp', 'install-himalaya', 'uninstall-rea', 'retire-crontab', 'install-rstack']
+const legacyOnly = ['install-claude-skills', 'add-workos-mcp', 'setup-parallel-mcp', 'install-himalaya', 'retire-crontab', 'install-rstack']
 test('every cron and launchd source has a role classification', () => {
   const plistNames = readdirSync(join(source, 'private_Library/LaunchAgents')).map(f => f.replace(/^com\.rdegges\.|\.plist\.tmpl$/g, ''))
   compare(plistNames, new Set([...jobs.agent, ...jobs.services, 'app-update']))
