@@ -78,15 +78,15 @@ const OLD_CRONTAB = {
   'chezmoi': '15 * * * * { date; $HOME/.cron/chezmoi-update.sh; } > $HOME/.cron/logs/chezmoi.log 2>&1',
   'docker-prune': '0 9 * * * { date; if docker info >/dev/null 2>&1; then docker builder prune -af --filter until=72h; docker image prune -af; else echo "docker not running; skipped"; fi; } > $HOME/.cron/logs/docker-prune.log 2>&1',
 }
-// The daily update job (dot_cron/executable_update.sh) replaced eight of the
-// old crontab's jobs: brew, brew-cleanup, asdf, pipx, oh-my-zsh, codex, cf, rea.
+// The daily update job (dot_cron/executable_update.sh) replaced seven of the
+// old crontab's jobs: brew, brew-cleanup, asdf, pipx, oh-my-zsh, codex, cf.
 const DAILY_AGENTS = {
   'update': {
     schedule: [{ Hour: 10, Minute: 0 }],
     command: '{ date; $HOME/.cron/update.sh; } > $HOME/.cron/logs/update.log 2>&1',
   },
 }
-const RETIRED = ['asdf', 'brew', 'brew-cleanup', 'cf', 'codex', 'oh-my-zsh', 'pipx', 'rea']
+const RETIRED = ['asdf', 'brew', 'brew-cleanup', 'cf', 'codex', 'oh-my-zsh', 'pipx']
 const LABELS = [...Object.keys(OLD_CRONTAB), ...Object.keys(DAILY_AGENTS)].map((j) => `com.rdegges.${j}`).sort()
 
 // Jobs added after the move to launchd, which have no old crontab line. These
