@@ -62,9 +62,6 @@
 .claude/evals/tester/tipsy/test/tip.test.js
 .claude/settings.json
 .claude/skills
-.claude/skills/audit-media
-.claude/skills/audit-media/SKILL.md
-.claude/skills/audit-media/nntp_greeting_probe.py
 .claude/skills/graph-engineering
 .claude/skills/graph-engineering/SKILL.md
 .claude/skills/request-intake

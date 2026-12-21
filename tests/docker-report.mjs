@@ -30,7 +30,6 @@ const himalaya = 'tests/himalaya/config.test.mjs'
 export const fidelity = 'tests/roles/macos-shell-fidelity.test.mjs'
 export const macosCases = JSON.parse(readFileSync(new URL('./macos-cases.json', import.meta.url), 'utf8'))
 const privateChecks = [
-  ['tests/skills/audit-media.test.mjs', 'no private host name from PRIVATE_HOSTS_FILE is in the skill or this test file', 'PRIVATE_HOSTS_FILE'],
   ['tests/skills/update-homelab.test.mjs', 'no private name from PRIVATE_NAMES_FILE is in the skill or this test file', 'PRIVATE_NAMES_FILE'],
 ]
 

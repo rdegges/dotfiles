@@ -6,7 +6,7 @@ set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 apt-get -o APT::Update::Error-Mode=any update -qq
 apt-get install -y --no-install-recommends busybox curl \
-  ffmpeg gawk git jq mawk mkvtoolnix openssh-client openssh-server original-awk procps python3 shfmt util-linux zsh
+  gawk git jq mawk openssh-client openssh-server original-awk procps python3 shfmt util-linux zsh
 # Installing gawk changes /usr/bin/awk. The suite also expects a mawk run.
 update-alternatives --set awk /usr/bin/mawk
 
