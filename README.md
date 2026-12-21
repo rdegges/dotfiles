@@ -754,6 +754,10 @@ permissions bypassed), `cx` (codex with approvals/sandbox bypassed), `agentp`
 (herdr on the personal server), and `agentw` (herdr on the work server, defined
 only when `work = true`).
 
+Choose the Claude model and effort level on each machine. Chezmoi preserves
+`model` and `effortLevel` in `~/.claude/settings.json` and leaves either key
+absent if you clear it.
+
 `dot_claude/settings.json.tmpl` sets `permissions.defaultMode` to `bypassPermissions`,
 so every `claude` session starts in bypass mode, not only `cc`. (The CLI reads
 the mode only under `permissions`; a top-level `defaultMode` is ignored.)
