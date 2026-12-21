@@ -780,7 +780,7 @@ test('a failed backup of a namespace-group member restarts the group with one fo
 test('the Special cases example points at the kill-switch probe, not at a VPN-IP compare', () => {
   const row = section('Step 7').split('\n').find((l) => l.startsWith('| Special cases |'))
   assert.ok(row, 'the Special cases row moved')
-  assert.match(row, /For example, for a VPN-routed container, the kill-switch probe of the audit-media skill gives pass\./)
+  assert.match(row, /For example, for a VPN-routed container, the kill-switch probe passes\./)
   assert.doesNotMatch(skill, /shows the VPN IP, not the home IP/)
 })
 

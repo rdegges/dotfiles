@@ -191,7 +191,7 @@ Update only one service at a time. Do not start the next service while the curre
 | Errors | The logs show no new error lines when compared with the baseline. | The logs show new error lines. | The logs are empty or not readable. |
 | Migrations | The app reports no pending migration. | The app reports a pending migration that the research did not expect. | The app has a database, and its migration status is not readable. |
 | Data | Each data count is the same as the baseline count, or larger. | A data count is smaller than the baseline count. | The app has a database, and no data count is readable. |
-| Special cases | Each extra check from memory passes. For example, for a VPN-routed container, the kill-switch probe of the audit-media skill gives pass. | An extra check fails. | An extra check cannot run. |
+| Special cases | Each extra check from memory passes. For example, for a VPN-routed container, the kill-switch probe passes. | An extra check fails. | An extra check cannot run. |
 
 If a row matches both Pass and Fail, the result is fail.
 
