@@ -25,6 +25,12 @@
 {{-   end -}}
 {{- end -}}
 {{- $names = $names | uniq | sortAlpha -}}
+{{- /* Claude owns the model and effort on each machine. */ -}}
+{{- $settings := dict -}}
+{{- $path := joinPath .chezmoi.homeDir ".claude/settings.json" -}}
+{{- if stat $path -}}
+{{-   $settings = include $path | mustFromJson -}}
+{{- end -}}
 {
   "attribution": {
     "commit": "",
@@ -37,7 +43,9 @@
     ],
     "defaultMode": "bypassPermissions"
   },
-  "model": "fable",
+{{- if hasKey $settings "model" }}
+  "model": {{ $settings.model | toJson }},
+{{- end }}
   "enabledPlugins": {
 {{- if $rstack }}{{ range $names }}
     {{ toJson (printf "%s@rstack" .) }}: true,
@@ -67,7 +75,9 @@
     "enabled": false,
     "allowUnsandboxedCommands": true
   },
-  "effortLevel": "medium",
+{{- if hasKey $settings "effortLevel" }}
+  "effortLevel": {{ $settings.effortLevel | toJson }},
+{{- end }}
   "tui": "fullscreen",
   "voice": {
     "enabled": true,
