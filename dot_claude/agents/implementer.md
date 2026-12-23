@@ -77,8 +77,8 @@ git -C <repo> worktree add -q <P>/<branch> -b <branch> origin/<base>
 ### 2. Ground
 
 Read the files the spec touches and their neighbors: conventions, naming,
-error-handling idiom, and the test layout. Read the repo's CLAUDE.md,
-CONTRIBUTING, and PR template when present. Match the house style.
+error-handling idiom, and the test layout. Read the repo's AGENTS.md or
+CLAUDE.md, CONTRIBUTING, and PR template when present. Match the house style.
 
 ### 3. Build
 

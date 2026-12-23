@@ -1,4 +1,5 @@
-// chezmoi installs opencode and places ~/.config/opencode/AGENTS.md.
+// chezmoi installs opencode and links ~/.config/opencode/AGENTS.md to
+// ~/.agents/AGENTS.md.
 //
 // Run from the repo root (chezmoi is needed; without it every test FAILS, it
 // does not skip):
@@ -12,7 +13,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -61,7 +62,7 @@ for (const work of [false, true]) {
       },
       (home, pass) => {
         assert.equal(readFileSync(join(home, 'Code/rdegges/site/AGENTS.md'), 'utf8'), 'project rules\n', `pass ${pass}: apply wrote through the link`)
-        assert.ok(lstatSync(join(home, OPENCODE_DIR, 'AGENTS.md')).isFile(), `pass ${pass}: link survived`)
+        assert.equal(readlinkSync(join(home, OPENCODE_DIR, 'AGENTS.md')), '../../.agents/AGENTS.md', `pass ${pass}: old link survived`)
       },
     )
   })
@@ -71,7 +72,7 @@ for (const work of [false, true]) {
     try {
       const r = spawnSync(
         'chezmoi',
-        ['--source', SOURCE, '--destination', home, '--override-data', JSON.stringify({ work }), 'managed', '--include=files'],
+        ['--source', SOURCE, '--destination', home, '--override-data', JSON.stringify({ work }), 'managed', '--include=files,symlinks'],
         { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: home } },
       )
       assert.ifError(r.error)

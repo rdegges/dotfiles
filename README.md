@@ -698,10 +698,13 @@ The only per-machine step is `cf auth login`. `cf` keeps its own credentials, ou
   (`run_once_install-codex.sh.tmpl`). The daily update job runs the built-in
   `codex update`, with output in `~/.cron/logs/update.log`.
   Run `~/.local/bin/codex update` to update immediately.
-- **Global rules** — `dot_claude/CLAUDE.md.tmpl` is one short rules file.
-  chezmoi renders it to `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`
-  (`dot_codex/AGENTS.md.tmpl`), and `~/.config/opencode/AGENTS.md`
-  (`dot_config/opencode/AGENTS.md.tmpl`), so all three agents read the same text.
+- **Global rules** — `dot_agents/AGENTS.md` is the only copy. chezmoi writes it
+  to `~/.agents/AGENTS.md` and links each agent's own path to it, because none of
+  them reads `~/.agents/AGENTS.md` itself: `~/.claude/CLAUDE.md`
+  (`dot_claude/symlink_CLAUDE.md`), `~/.codex/AGENTS.md`
+  (`dot_codex/symlink_AGENTS.md`), and `~/.config/opencode/AGENTS.md`
+  (`dot_config/opencode/symlink_AGENTS.md`). The links are relative, so they work
+  on macOS and Linux. Keep the text agent-neutral.
   `.chezmoiremove` deletes the old `~/AGENTS.md` copy and the unmanaged
   `~/.codex/agents/*.toml` agent copies.
 - **Codex skills** — Codex reads `~/.agents/skills`, not `~/.claude/skills`. For each
@@ -717,7 +720,7 @@ The only per-machine step is `cf auth login`. `cf` keeps its own credentials, ou
   applies a staged update.
 - **opencode** (`opencode`) — installed via Homebrew from homebrew-core.
   Not from upstream's `anomalyco/tap`: its `opencode` formula is still OpenCode 1, and its separate `opencode-v2` formula conflicts with core's.
-  OpenCode 2 reads only `~/.config/opencode/AGENTS.md` for global rules and has no `~/.claude/CLAUDE.md` fallback, so that managed file is the only way the rules reach opencode. The OpenCode desktop app (`cask "opencode-desktop"`, the official cask from opencode.ai/download) updates itself and bundles its own opencode, while the CLI comes from homebrew-core; when the two versions differ, the app restarts the shared opencode background service (`version-mismatch`), which may interrupt a running terminal session.
+  OpenCode 2 reads only `~/.config/opencode/AGENTS.md` for global rules and has no `~/.claude/CLAUDE.md` fallback, so that managed link is the only way the rules reach opencode. The OpenCode desktop app (`cask "opencode-desktop"`, the official cask from opencode.ai/download) updates itself and bundles its own opencode, while the CLI comes from homebrew-core; when the two versions differ, the app restarts the shared opencode background service (`version-mismatch`), which may interrupt a running terminal session.
 - **WorkOS MCP** — on personal machines (`work = false`),
   `run_onchange_after_add-workos-mcp.sh.tmpl` registers the
   [WorkOS management MCP server](https://workos.com/docs/mcp) at user scope

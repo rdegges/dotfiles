@@ -99,10 +99,10 @@ For *decline* or *needs a maintainer ruling*, show the brief and do not build. F
 
 ## 6. Plan, build, ship
 
-- If CLAUDE.md has a Work tracking section, follow it before the first PR; otherwise skip.
+- If AGENTS.md has a Work tracking section, follow it before the first PR; otherwise skip.
 - Hand the brief to the `planner` agent, with the author's design as unvetted
   suggestions to accept or reject one by one.
-- Build and gate per CLAUDE.md §Verification and gates.
+- Build and gate per AGENTS.md §Verification and gates.
 - Done = merged and live per the repo's release process. An open PR is not done.
 
 ## 7. Draft the reply

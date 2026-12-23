@@ -1,5 +1,5 @@
-// chezmoi renders ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md from
-// dot_claude/CLAUDE.md.tmpl, retires the old top-level ~/AGENTS.md, and deletes
+// chezmoi writes the global rules to ~/.agents/AGENTS.md, links the path each
+// agent reads to that file, retires the old top-level ~/AGENTS.md, and deletes
 // stale Codex agent copies.
 //
 // Run from the repo root (chezmoi is needed; without it every test FAILS, it
@@ -7,8 +7,9 @@
 //   docker run --rm -v "$PWD":/w -w /w node:latest sh -c \
 //     'sh -c "$(curl -fsLS get.chezmoi.io)" -- -b /usr/local/bin && node --test tests/claude/'
 //
-// What a pass proves: for work=false and work=true, both targets render
-// without template syntax; rendered .chezmoiremove lists ~/AGENTS.md and
+// What a pass proves: for work=false and work=true, a forced apply (what the
+// hourly job runs) replaces the old regular files with relative links to
+// ~/.agents/AGENTS.md, on Linux and, in CI, on macOS; rendered .chezmoiremove lists ~/AGENTS.md and
 // ~/.codex/agents/*.toml; no source entry renders a top-level ~/AGENTS.md; and
 // a real apply (twice) deletes a stale ~/AGENTS.md file or symlink and the
 // Codex agent copies while every nested project AGENTS.md and the rest of
@@ -16,29 +17,13 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { testShells } from '../roles/shells.mjs'
 
 const SOURCE = new URL('../../', import.meta.url).pathname
-
-function render(target, work) {
-  const home = mkdtempSync(join(tmpdir(), 'agents-md-'))
-  try {
-    const r = spawnSync(
-      'chezmoi',
-      ['--source', SOURCE, '--destination', home, '--override-data', JSON.stringify({ work }), 'cat', join(home, target)],
-      { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: home } },
-    )
-    assert.ifError(r.error)
-    assert.equal(r.status, 0, `chezmoi cat ${target} (work=${work}) exited ${r.status}: ${r.stderr}`)
-    assert.ok(r.stdout.length > 0, `chezmoi cat ${target} (work=${work}) printed nothing`)
-    return r.stdout
-  } finally {
-    rmSync(home, { recursive: true, force: true })
-  }
-}
 
 function managed(work) {
   const home = mkdtempSync(join(tmpdir(), 'agents-md-'))
@@ -102,15 +87,36 @@ function project(home, dir) {
   writeFileSync(join(home, dir, 'AGENTS.md'), `project rules in ${dir}\n`)
 }
 
+const LINKS = {
+  '.claude/CLAUDE.md': '../.agents/AGENTS.md',
+  '.codex/AGENTS.md': '../.agents/AGENTS.md',
+  '.config/opencode/AGENTS.md': '../../.agents/AGENTS.md',
+}
+
+// testShells is what makes CI run this case on a real Mac; no shell is needed.
+testShells('apply replaces the old rules files with links to ~/.agents/AGENTS.md', () => {
+  const rules = readFileSync(join(SOURCE, 'dot_agents/AGENTS.md'), 'utf8')
+  for (const work of [false, true]) {
+    applied(
+      work,
+      (home) => {
+        for (const path of Object.keys(LINKS)) {
+          mkdirSync(join(home, path, '..'), { recursive: true })
+          writeFileSync(join(home, path), 'old rules\n')
+        }
+      },
+      (home, pass) => {
+        assert.ok(lstatSync(join(home, '.agents/AGENTS.md')).isFile(), `pass ${pass}: ~/.agents/AGENTS.md is not a regular file`)
+        for (const [path, target] of Object.entries(LINKS)) {
+          assert.equal(readlinkSync(join(home, path)), target, `pass ${pass}: ~/${path}`)
+          assert.equal(readFileSync(join(home, path), 'utf8'), rules, `pass ${pass}: ~/${path}`)
+        }
+      },
+    )
+  }
+})
+
 for (const work of [false, true]) {
-  const claude = () => render('.claude/CLAUDE.md', work)
-  const codex = () => render('.codex/AGENTS.md', work)
-
-  test(`work=${work}: both targets render`, () => {
-    claude()
-    codex()
-  })
-
   test(`work=${work}: no source entry renders a top-level ~/AGENTS.md`, () => {
     const targets = managed(work)
     // A real target proves the list is not empty for some unrelated reason.
@@ -132,7 +138,7 @@ for (const work of [false, true]) {
         for (const dir of ['Code/rdegges/site', 'Code/work/snyk/cli', '.config/thing']) {
           assert.equal(readFileSync(join(home, dir, 'AGENTS.md'), 'utf8'), `project rules in ${dir}\n`, `pass ${pass}: ${dir}/AGENTS.md changed`)
         }
-        assert.match(readFileSync(join(home, '.codex/AGENTS.md'), 'utf8'), /^## Context\n/, `pass ${pass}: ~/.codex/AGENTS.md not rendered`)
+        assert.match(readFileSync(join(home, '.codex/AGENTS.md'), 'utf8'), /^## Context\n/, `pass ${pass}: ~/.codex/AGENTS.md not applied`)
       },
     )
   })
@@ -155,10 +161,6 @@ for (const work of [false, true]) {
     applied(work, () => {}, (home, pass) => {
       assert.throws(() => lstatSync(join(home, 'AGENTS.md')), { code: 'ENOENT' }, `pass ${pass}: apply created ~/AGENTS.md`)
     })
-  })
-
-  test(`work=${work}: neither render leaks template syntax`, () => {
-    for (const r of [claude(), codex()]) assert.doesNotMatch(r, /\{\{|\}\}|<no value>/)
   })
 }
 
@@ -200,7 +202,7 @@ for (const work of [false, true]) {
         assert.ok(lstatSync(join(home, '.codex/agents')).isDirectory(), `pass ${pass}: ~/.codex/agents is gone`)
         assert.equal(readFileSync(join(home, '.codex/agents/notes.md'), 'utf8'), 'mine\n', `pass ${pass}: notes.md changed`)
         assert.equal(readFileSync(join(home, '.codex/agents/nested/keep.toml'), 'utf8'), 'mine\n', `pass ${pass}: nested .toml changed`)
-        assert.ok(readFileSync(join(home, '.codex/AGENTS.md'), 'utf8').startsWith('## Context\n'), `pass ${pass}: ~/.codex/AGENTS.md not rendered`)
+        assert.ok(readFileSync(join(home, '.codex/AGENTS.md'), 'utf8').startsWith('## Context\n'), `pass ${pass}: ~/.codex/AGENTS.md not applied`)
         const config = spawnSync('chezmoi', ['--source', SOURCE, '--destination', home, '--override-data', JSON.stringify({ work }), 'execute-template'], {
           encoding: 'utf8',
           input: readFileSync(join(SOURCE, 'dot_codex/config.toml.tmpl'), 'utf8'),
