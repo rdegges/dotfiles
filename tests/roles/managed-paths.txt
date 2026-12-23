@@ -1,6 +1,7 @@
 [personal work homelab]
 00-session-policy.sh
 .agents
+.agents/AGENTS.md
 .agents/skills
 .agents/skills.txt
 .agents/skills/session-trace

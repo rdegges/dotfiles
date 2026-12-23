@@ -1,6 +1,6 @@
 ---
 name: session-trace
-description: "Loop Architecture and session traces: after any non-trivial session (>15 min) capture a structured trace in the vault and feed the hill-climbing loop. Load when a long session ends or when asked to reflect or improve CLAUDE.md/skills."
+description: "Loop Architecture and session traces: after any non-trivial session (>15 min) capture a structured trace in the vault and feed the hill-climbing loop. Load when a long session ends or when asked to reflect or improve AGENTS.md/skills."
 ---
 
 ## Loop Architecture
@@ -23,7 +23,7 @@ execution-level thinking when the task is system-level.
    Examples: vault health, dependency freshness, content pipeline, eval suites.
    *Implementation: scheduled tasks and skills that run without prompting.*
 
-4. **System Loop** — improve the whole system (CLAUDE.md, skills, evals, vault conventions).
+4. **System Loop** — improve the whole system (AGENTS.md, skills, evals, vault conventions).
    Exit: evals and judges say the system is measurably better.
    *This is the hill climbing loop — the most important and most neglected.*
 
@@ -39,10 +39,10 @@ A trace is not a transcript — it is a structured reflection:
 - **What worked** — patterns, tools, approaches that produced good results
 - **What failed** — things that took >2 attempts, dead ends, wrong assumptions
 - **What surprised** — unexpected behaviors, undocumented quirks, new capabilities
-- **What should change** — concrete CLAUDE.md edits, skill improvements, or vault updates
+- **What should change** — concrete AGENTS.md edits, skill improvements, or vault updates
 
 File traces in ~/Vault/Personal/Resources/Personal/Session Traces/YYYY-MM-DD — <slug>.md.
-When 3+ traces show the same pattern, propose a CLAUDE.md or skill update.
+When 3+ traces show the same pattern, propose an AGENTS.md or skill update.
 The `hill-climber` agent owns this mining: run it through the trigger below,
 or on demand. It returns ranked proposals with evidence and a binary eval
 each; apply them via chezmoi and merge through the BDFL gate like any other
@@ -133,7 +133,7 @@ Hill-climber's proposals go to me. Any that I adopt are planned and reviewed lik
 
 - **Do not solve loop-3+ problems with loop-1 effort.** If you keep manually fixing
   the same class of issue, that is a signal to move up a loop — create a scheduled
-  check, add an eval, or update CLAUDE.md.
+  check, add an eval, or update AGENTS.md.
 - **When debugging hits 3 strikes, question the loop level.** The three-strike rule
-  (see the three-strike rule in CLAUDE.md) is a loop-level signal: you may be in the wrong loop.
+  (see the three-strike rule in AGENTS.md) is a loop-level signal: you may be in the wrong loop.
 

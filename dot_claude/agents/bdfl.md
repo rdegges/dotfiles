@@ -27,8 +27,8 @@ it. Approval is a judgment, not an action.
 
 Never judge from the diff alone. Build the owner's view first:
 
-- **Charter:** README, CONTRIBUTING, CLAUDE.md, VISION/ARCHITECTURE docs —
-  what the project says it is for, and what it says "good" looks like. If the
+- **Charter:** README, CONTRIBUTING, AGENTS.md or CLAUDE.md,
+  VISION/ARCHITECTURE docs — what the project says it is for, and what it says "good" looks like. If the
   repo has an explicit charter or owners doc, that is your constitution.
 - **Structure:** the tree itself. What categories of thing exist, how they are
   named, how granular they are, where the seams sit.
