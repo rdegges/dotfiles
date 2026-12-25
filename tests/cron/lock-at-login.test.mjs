@@ -196,7 +196,7 @@ for (const data of [{}, { role: 'legacy' }]) {
   })
 }
 
-// README: "For a legacy Mac with automatic login, set an immediate password challenge".
+// docs/everyday-macs.md: "For a legacy Mac with automatic login, set an immediate password challenge".
 testShells('legacy apply with automatic login on fails closed until the password is required immediately', (t, bash) => {
   const { run, calls, home } = fixture(t, {}, bash)
   const r = run({ ...autoLogin, POLICY: lockOff })

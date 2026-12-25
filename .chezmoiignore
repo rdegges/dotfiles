@@ -2,6 +2,7 @@
 {{- /* Off macOS no session hook runs to refuse a bad role, so refuse it here. */ -}}
 {{- if and (hasPrefix "invalid" $role) (ne .chezmoi.os "darwin") }}{{ fail $role }}{{ end -}}
 README.md
+docs
 bootstrap.sh
 tests
 

@@ -287,7 +287,7 @@ for (const work of [true, false]) {
       assert.equal(readFileSync(join(ssh, 'config.local'), 'utf8'), local)
 
       // The failed run_once script is not recorded, so after the hand merge the
-      // README asks for (merge into config.local, delete config) the next apply
+      // docs ask for (merge into config.local, delete config) the next apply
       // runs it again and goes through.
       writeFileSync(join(ssh, 'config.local'), local + old)
       rmSync(join(ssh, 'config'))
@@ -386,12 +386,12 @@ test('config.local Host github.com with an IdentityFile merges with the managed 
     assert.match(g.get('identityfile'), /\/\.ssh\/id_work$/)
   }))
 
-test('config.local Hostname github.com beats the managed block (the README warns of this)', { skip: sskip }, () =>
+test('config.local Hostname github.com beats the managed block (the docs warn of this)', { skip: sskip }, () =>
   withLocal(() => 'Host github.com\n  Hostname github.com\n', (g) => {
     assert.equal(g.get('hostname'), 'github.com')
   }))
 
-test('config.local Host * Port 22 beats the managed Port 443 (the README warns of this)', { skip: sskip }, () =>
+test('config.local Host * Port 22 beats the managed Port 443 (the docs warn of this)', { skip: sskip }, () =>
   withLocal(() => 'Host *\n  Port 22\n', (g) => {
     assert.equal(g.get('port'), '22')
   }))
@@ -410,15 +410,15 @@ test('the preserve script is plain sh (no template), has no set -e, and never wr
   assert.equal(r.status, 0, r.stderr)
 })
 
-// --- The README describes this file -------------------------------------------
+// --- The docs describe this file ---------------------------------------------
 
-test('README names the real source path and the same host and port as the config', () => {
-  const readme = read('README.md')
+test('docs/everyday-macs.md names the real source path and the same host and port as the config', () => {
+  const doc = read('docs/everyday-macs.md')
   const cfg = read(SRC)
-  assert.ok(readme.includes(`\`${SRC}\``), `README does not name ${SRC}`)
+  assert.ok(doc.includes(`\`${SRC}\``), `docs/everyday-macs.md does not name ${SRC}`)
   assert.match(cfg, /^\s*Hostname ssh\.github\.com$/m)
   assert.match(cfg, /^\s*Port 443$/m)
   assert.match(cfg, /^\s*HostKeyAlias github\.com$/m)
-  assert.match(readme, /port 443 \(`ssh\.github\.com`\)/)
-  assert.match(readme, /`HostKeyAlias`/)
+  assert.match(doc, /port 443 \(`ssh\.github\.com`\)/)
+  assert.match(doc, /`HostKeyAlias`/)
 })

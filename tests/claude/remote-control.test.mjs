@@ -188,7 +188,7 @@ test(`--settings vault-agent-settings.json turns Remote Control on by itself in 
 
 // Pins a CLI limit, not a repo choice: in CLI 2.1.322 the key starts only the
 // interactive REPL bridge. If this fails, a newer CLI starts Remote Control in
-// print mode too, and the vault profile's $comment and the README become true
+// print mode too, and the vault profile's $comment and docs/ai-tools.md become true
 // for `claude -p` runs.
 test(`claude -p with the repo's settings.json runs no Remote Control bridge init (${KEY} reaches interactive sessions only)`, () => {
   const actual = runPrint(SETTINGS)

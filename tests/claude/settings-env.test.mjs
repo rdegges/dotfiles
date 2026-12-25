@@ -245,7 +245,7 @@ test(`with the repo's settings.json, the CLI in bypass mode keeps ${RM_GUARD_KEY
   assert.ok(actual.includes(RM_GUARD_NOTICE), `the CLI with dot_claude/settings.json printed no "${RM_GUARD_NOTICE}" notice`)
 })
 
-// dot_zshenv and the README say bypass mode comes from settings.json
+// dot_zshenv and the docs say bypass mode comes from settings.json
 // permissions.defaultMode. The CLI reads the setting only there; a top-level
 // defaultMode is dropped without a warning, which once left plain `claude` out
 // of bypass mode so that only `cc` got the waiver.
@@ -287,7 +287,7 @@ test(`the vault profile over the repo's settings.json is not in bypass mode, so 
   }
 })
 
-// The README says the vault profile keeps the guard even in bypass mode,
+// docs/ai-tools.md says the vault profile keeps the guard even in bypass mode,
 // because its deny rules switch the waiver off (CLI 2.1.322: any deny rule
 // does, Bash or Edit as well as Read). Pin that claim: the vault profile
 // started with the cc alias's flag still keeps the guard.
@@ -299,7 +299,7 @@ test(`the vault profile keeps the dangerous rm checks even with --dangerously-sk
   })
   assert.ok(
     actual.includes(RM_GUARD_INERT),
-    `the vault profile in bypass mode did not print "${RM_GUARD_INERT}": its deny rules no longer switch the waiver off, so the README's claim is false`,
+    `the vault profile in bypass mode did not print "${RM_GUARD_INERT}": its deny rules no longer switch the waiver off, so the claim in docs/ai-tools.md is false`,
   )
   assert.ok(!actual.includes(RM_GUARD_NOTICE), `the vault profile in bypass mode printed "${RM_GUARD_NOTICE}"`)
 })
