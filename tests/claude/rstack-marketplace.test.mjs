@@ -1,5 +1,5 @@
 // rstack (github.com/rdegges/rstack), my personal skill registry:
-// dot_claude/settings.json.tmpl declares the marketplace and enables its
+// .chezmoitemplates/claude-settings.json declares the marketplace and enables its
 // plugins, and run_after_install-rstack.sh.tmpl installs, updates and checks
 // them on every apply.
 //
@@ -51,7 +51,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, re
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-const SETTINGS = 'dot_claude/settings.json.tmpl'
+const SETTINGS = '.chezmoitemplates/claude-settings.json'
 const HOOK = 'run_after_install-rstack.sh.tmpl'
 const LIST = '.cron/rstack-plugins.txt'
 const MARKER = '.cron/logs/rstack.FAILED'
@@ -854,14 +854,15 @@ test('real CLI and chezmoi: non-forced, non-interactive applies converge with no
   const src = join(sb.root, 'src')
   mkdirSync(join(src, 'dot_claude'), { recursive: true })
   cpSync(join(source, '.chezmoitemplates'), join(src, '.chezmoitemplates'), { recursive: true })
-  cpSync(join(source, SETTINGS), join(src, SETTINGS))
+  cpSync(join(source, 'dot_claude/modify_settings.json'), join(src, 'dot_claude/modify_settings.json'))
   cpSync(join(source, HOOK), join(src, HOOK))
   const chezmoi = (...args) => spawnSync('chezmoi', ['--source', src, '--destination', sb.home, '--no-tty', '--override-data',
     JSON.stringify({ work: false, chezmoi: { os: 'darwin' } }), ...args], { env: sb.env, encoding: 'utf8', input: '', timeout: 900_000 })
-  // chezmoi renders settings.json from the list file as it is before the
-  // hook runs; after the apply the file must still hold exactly that render.
+  // chezmoi merges settings.json from the list file as it is before the hook
+  // runs; after the apply the file must still hold exactly that result.
   const apply = () => {
-    const expected = sb.render()
+    const expected = chezmoi('cat', join(sb.home, '.claude/settings.json')).stdout
+    assert.deepEqual(JSON.parse(expected), JSON.parse(sb.render()))
     const r = chezmoi('apply')
     assert.ifError(r.error)
     assert.equal(r.status, 0, r.stdout + r.stderr)

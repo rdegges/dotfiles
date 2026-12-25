@@ -38,7 +38,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 const SOURCE = new URL('../../', import.meta.url).pathname
 const VAULT_PROFILE = join(SOURCE, 'dot_claude/vault-agent-settings.json')
-const SETTINGS = JSON.parse(render('dot_claude/settings.json.tmpl'))
+const SETTINGS = JSON.parse(render('.chezmoitemplates/claude-settings.json'))
 const VAULT = JSON.parse(readFileSync(VAULT_PROFILE, 'utf8'))
 const KEY = 'remoteControlAtStartup'
 const MOUNTED = '[REPL:mount] REPL mounted'

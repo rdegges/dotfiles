@@ -1,5 +1,5 @@
 // Parallel Search MCP on personal machines: run_onchange_after_setup-parallel-mcp.sh.tmpl
-// registers it for Claude Code and opencode, and dot_codex/config.toml.tmpl
+// registers it for Claude Code and opencode, and .chezmoitemplates/codex-config.toml
 // carries the Codex entry.
 //
 // Run from the repo root (chezmoi and bash are needed; without chezmoi every
