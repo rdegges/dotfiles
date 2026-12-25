@@ -33,7 +33,7 @@
   "cleanupPeriodDays": 3650,
   "permissions": {
     "allow": [
-      "Edit(//Users/rdegges/Vault/Personal/**)",
+      "Edit(//{{ if eq .chezmoi.os "darwin" }}Users{{ else }}home{{ end }}/rdegges/Vault/Personal/**)",
       "mcp__claude-in-chrome__javascript_tool"
     ],
     "defaultMode": "bypassPermissions"

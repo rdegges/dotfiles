@@ -1,6 +1,7 @@
 {{- $role := "legacy" -}}
 {{- $data := pick . "role" "work" "homelab" -}}
-{{- if eq .chezmoi.os "darwin" -}}
+{{- $named := or (eq .chezmoi.os "darwin") (hasKey . "role") -}}
+{{- if $named -}}
 {{- $role = includeTemplate ".chezmoitemplates/machine-role" $data -}}
 {{- if not (hasPrefix "invalid" $role) -}}
 {{- $_ := set $data "role" (promptChoiceOnce . "role" "role" (list "legacy" "services" "agent") "legacy") -}}
@@ -33,9 +34,9 @@
   homelab = {{ $homelab }}
 {{ else -}}
 [data]
-  work = false
+  work = {{ dig "work" false . }}
   homelab = false
 {{ end -}}
-{{ if eq .chezmoi.os "darwin" }}  role = {{ $role | quote }}
+{{ if $named }}  role = {{ $role | quote }}
 {{ end -}}
 {{ end -}}

@@ -1,3 +1,8 @@
+{{- $role := includeTemplate ".chezmoitemplates/machine-role" . -}}
+{{- $gh := "/usr/bin/gh" -}}
+{{- if eq .chezmoi.os "darwin" -}}
+{{-   $gh = printf "%s/bin/gh" (ternary "/opt/homebrew" "/usr/local" (eq .chezmoi.arch "arm64")) -}}
+{{- end -}}
 [user]
 	email = r@rdegges.com
 	name = Randall Degges
@@ -103,20 +108,22 @@
 # Git core configuration.
 [core]
    autocrlf = input                 # Convert CRLF -> LF during commit.
+{{- if ne $role "agent" }}
    editor = nvim                    # Use neovim for editing.
+{{- end }}
    excludesfile = ~/.gitignore      # Global list of files to ignore.
 
 [rerere]
   enabled = true                    # Remember merges.
 [submodule]
   fetchJobs = 4
-{{ if deepEqual (dig "role" "legacy" .) "legacy" -}}
+{{ if has $role (list "legacy" "agent") -}}
 [credential "https://github.com"]
 	helper = 
-	helper = !{{ if eq .chezmoi.arch "arm64" }}/opt/homebrew{{ else }}/usr/local{{ end }}/bin/gh auth git-credential
+	helper = !{{ $gh }} auth git-credential
 [credential "https://gist.github.com"]
 	helper = 
-	helper = !{{ if eq .chezmoi.arch "arm64" }}/opt/homebrew{{ else }}/usr/local{{ end }}/bin/gh auth git-credential
+	helper = !{{ $gh }} auth git-credential
 
 {{ end -}}
 # Machine-local settings (e.g. commit signing) live in ~/.gitconfig.local, which is not managed. Git skips a missing include.

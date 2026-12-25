@@ -245,7 +245,7 @@ for (const [role, groups] of Object.entries(manifests)) {
     const expected = groups.flatMap((words, i) => words.split(' ').filter(Boolean).map(name => ['brew', 'cask', 'tap'][i] + ' ' + name))
     assert.deepEqual(entries('dot_brew/Brewfile' + suffix).map(e => e.kind + ' ' + e.name).sort(), expected.sort())
   })
-  if (role === 'legacy') continue
+  if (role !== 'services') continue // agent boxes get no Brewfile
   testShells(role + ' bundles and trusts only its manifest; missing brew and failed bundle write the marker', (t, bash) => {
     const file = '.brew/Brewfile.' + role
     const body = renderScript({ role, work: false, chezmoi: { os: 'darwin' } })

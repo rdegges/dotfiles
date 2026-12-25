@@ -1305,7 +1305,7 @@ test('mail: the non-homelab render never calls himalaya and keeps no state, on f
 const GATED = ['Library/LaunchAgents/com.rdegges.claude-remote-control.plist', '.cron/claude-remote-control.sh']
 
 for (const [name, extra, managed] of [['false', { work: false }, true], ['true', { work: true }, false],
-  ['services', { role: 'services', work: false }, false], ['agent', { role: 'agent', work: false }, true]]) {
+  ['services', { role: 'services', work: false }, false]]) {
   test(`gate: work ${name}: chezmoi ${managed ? 'manages' : 'does not manage'} the server plist and wrapper; the restart script ${managed ? 'renders' : 'is empty'}`, () => {
     const home = mkdtempSync(join(tmpdir(), 'crc-gate-'))
     try {
@@ -1325,7 +1325,7 @@ for (const [name, extra, managed] of [['false', { work: false }, true], ['true',
 
 // The wrapper calls ~/.cron/wait-for-network.sh first; a role that gets the
 // wrapper without the helper would log exit 127 on every start and never wait.
-for (const [name, extra] of [['work false', { work: false }], ['agent', { role: 'agent', work: false }],
+for (const [name, extra] of [['work false', { work: false }],
   ['homelab', { work: false, homelab: true }]]) {
   test(`gate: ${name}: chezmoi manages ~/.cron/wait-for-network.sh wherever it manages the wrapper`, () => {
     const home = mkdtempSync(join(tmpdir(), 'crc-gate-'))

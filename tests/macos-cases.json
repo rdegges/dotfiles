@@ -1,7 +1,6 @@
 {
   "tests/brew/work-brewfile.test.mjs": [
-    "macos bash: services bundles and trusts only its manifest; missing brew and failed bundle write the marker",
-    "macos bash: agent bundles and trusts only its manifest; missing brew and failed bundle write the marker"
+    "macos bash: services bundles and trusts only its manifest; missing brew and failed bundle write the marker"
   ],
   "tests/claude/agents-md.test.mjs": [
     "macos bash: apply replaces the old rules files with links to ~/.agents/AGENTS.md"
