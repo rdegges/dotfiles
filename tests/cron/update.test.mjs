@@ -158,7 +158,7 @@ test('update: every step has a time limit; a step that hits it is named, and the
     assert.equal(r.status, 1, r.stdout + r.stderr)
     const calls = sb.calls().map((c) => c.replace(sb.home, 'HOME'))
     assert.deepEqual(calls.filter((c) => !c.startsWith('limit')), FULL_PASS.filter((c) => !/^brew (upgrade|cleanup)/.test(c)))
-    assert.deepEqual(calls.filter((c) => c.startsWith('limit')), ['limit 15m brew update', 'limit 3h brew upgrade', 'limit 15m asdf plugin',
+    assert.deepEqual(calls.filter((c) => c.startsWith('limit') && !c.startsWith('limit 5m')), ['limit 15m brew update', 'limit 3h brew upgrade', 'limit 15m asdf plugin',
       'limit 1h pipx upgrade-all', 'limit 15m git -C', 'limit 15m HOME/.local/bin/codex update', 'limit 15m HOME/.cron/tool-versions-bump.sh '])
     assert.match(readFileSync(sb.marker, 'utf8'), /update failed: brew\(time limit\) \(see/)
   }))

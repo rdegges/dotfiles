@@ -27,11 +27,27 @@ case "$#:$*" in
     *) printf '%s\n' 'update: invalid role argument' > "$marker"; exit 2 ;;
 esac
 
+# limit <time> <command...>: stop a command that hangs, so a stuck job cannot
+# block every later run without a word (launchd never starts a second copy). It
+# returns 124 when the time is up, or 137 when the command ignored the first signal
+# and gtimeout killed it. gtimeout comes from coreutils (Brewfile); without
+# it, or in a terminal, where a person may have to answer a prompt, there is no limit.
+if [ -t 0 ]; then TO=; else TO=$(command -v gtimeout || command -v timeout); fi
+limit() {
+    t=$1
+    shift
+    if [ -z "$TO" ]; then "$@"; return; fi
+    "$TO" -k 30 "$t" "$@"
+    rc=$?
+    case $rc in 124 | 137) printf '%s\n' "exit $rc: stopped, limit $t" >&2 ;; esac
+    return "$rc"
+}
+
 # launchd runs a job the Mac slept through as soon as the Mac wakes, often
 # before the network is back. Skip that run quietly (see wait-for-network.sh),
 # but write the marker when no pass has succeeded in 72 hours. Any status but
-# 1 (helper missing, or it cannot check) runs the pass as before.
-"${WAIT_FOR_NETWORK:-$HOME/.cron/wait-for-network.sh}"
+# 1 (helper missing or stuck, or it cannot check) runs the pass as before.
+limit 5m "${WAIT_FOR_NETWORK:-$HOME/.cron/wait-for-network.sh}"
 if [ $? -eq 1 ]; then
     printf '%s\n' "update: network not up; skipped"
     if [ ! -e "$marker" ] && [ -z "$(find "$stamp" -mmin -4320 2>/dev/null)" ]; then
@@ -43,17 +59,6 @@ fi
 failed=
 have() { command -v "$1" >/dev/null 2>&1; }
 
-# limit <time> <command...>: stop a command that hangs, so a stuck job cannot
-# block every later run without a word (launchd never starts a second copy). It
-# exits 124 when the time is up. gtimeout comes from coreutils (Brewfile); without
-# it, or in a terminal, where a person may have to answer a prompt, there is no limit.
-if [ -t 0 ]; then TO=; else TO=$(command -v gtimeout || command -v timeout); fi
-limit() {
-    t=$1
-    shift
-    if [ -n "$TO" ]; then "$TO" -k 30 "$t" "$@"; else "$@"; fi
-}
-
 # step <name> <command...>: run one updater with no stdin, so nothing can wait
 # for an answer. A failure is recorded and the pass goes on.
 step() {
@@ -64,7 +69,7 @@ step() {
     rc=$?
     if [ "$rc" -ne 0 ]; then
         printf '%s\n' "update: $name FAILED: exit $rc"
-        [ "$rc" -eq 124 ] && name="$name(time limit)"
+        case $rc in 124) name="$name(time limit)" ;; 137) name="$name(killed)" ;; esac
         failed="$failed $name"
     fi
 }

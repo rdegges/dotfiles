@@ -30,7 +30,7 @@ const scripts = (days) => ({ 'chezmoi-update.sh': days, 'update.sh': days })
 for (const [name, files, expected] of [
   ['a Mac without the jobs', {}, ''],
   ['recent good runs', { ...scripts(90), 'logs/chezmoi.ok': 2.9, 'logs/update.ok': 6.9 }, ''],
-  ['old good runs', { ...scripts(0), 'logs/chezmoi.ok': 4.1, 'logs/update.ok': 8.1 }, warning('chezmoi', 3) + warning('update', 7)],
+  ['old good runs', { ...scripts(0), 'logs/chezmoi.ok': 3.1, 'logs/update.ok': 7.1 }, warning('chezmoi', 3) + warning('update', 7)],
   ['a new Mac before the first runs', scripts(0), ''],
   ['jobs that never ran', scripts(9), warning('chezmoi', 3) + warning('update', 7)],
   ['a failure marker, which replaces the warning', { ...scripts(9), 'logs/chezmoi.FAILED': 9, 'logs/update.ok': 0 }, '\x1b[31mcron: text\x1b[0m\n'],

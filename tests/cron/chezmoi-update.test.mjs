@@ -109,16 +109,16 @@ function withSandbox(opts, fn) {
   }
 }
 
-function assertFailed(sb, r, rc) {
+function assertFailed(sb, r, rc, why = `exit ${rc}`) {
   assert.equal(r.status, rc, r.stdout + r.stderr)
-  assert.match(r.stdout, new RegExp(`^chezmoi-update: FAILED: exit ${rc}$`, 'm'))
+  assert.match(r.stdout, new RegExp(`^chezmoi-update: FAILED: ${why}$`, 'm'))
   assert.doesNotMatch(r.stdout, /chezmoi-update: ok/)
   assert.ok(existsSync(sb.marker), 'no chezmoi.FAILED marker written')
   const m = readFileSync(sb.marker, 'utf8')
   assert.match(
     m,
     new RegExp(
-      `^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2} chezmoi update failed: exit ${rc} ` +
+      `^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2} chezmoi update failed: ${why} ` +
         `\\(see ~/\\.cron/logs/chezmoi\\.log, then run 'chezmoi update'\\)\\n$`,
     ),
   )
@@ -182,7 +182,7 @@ for (const shell of SHELLS) {
     withSandbox({}, (sb) => {
       const r = sb.run({ STUB_SIGNAL: 'KILL' }, shell)
       // 128 + SIGKILL(9).
-      assertFailed(sb, r, 137)
+      assertFailed(sb, r, 137, 'exit 137, killed, maybe at the 3-hour limit')
     }))
 
   t('repeated failures replace the marker, they never append to it', () =>
@@ -342,12 +342,18 @@ test('chezmoi-update.sh: POSIX sh shebang, parses under sh -n and bash --posix -
 
 test('a hung chezmoi is stopped at the time limit, and the marker says so', () =>
   withSandbox({}, (sb) => {
-    writeFileSync(join(sb.bin, 'gtimeout'), '#!/bin/sh\necho "gtimeout $*" >> "$CALLS"\nexit 124\n')
+    // The real timeout with a short limit; one chezmoi obeys the first signal, one ignores it.
+    writeFileSync(join(sb.bin, 'gtimeout'), '#!/bin/sh\necho "$1 $2 $3" >> "$CALLS"\nshift 3\nexec timeout -k 0.3 0.3 "$@"\n')
     chmodSync(join(sb.bin, 'gtimeout'), 0o755)
-    const r = sb.run()
-    assert.equal(r.status, 124)
-    assert.deepEqual(sb.calls(), ['gtimeout -k 30 3h chezmoi update --force'])
-    assert.match(readFileSync(sb.marker, 'utf8'), /chezmoi update failed: exit 124, stopped at the 3-hour limit \(see/)
+    const stuck = join(sb.base, 'stuck')
+    for (const [trap, rc, why] of [['', 124, 'stopped at the 3-hour limit'], ["trap '' TERM", 137, 'killed, maybe at the 3-hour limit']]) {
+      writeFileSync(stuck, `#!/bin/sh\n${trap}\nwhile :; do sleep 1; done\n`)
+      chmodSync(stuck, 0o755)
+      const r = sb.run({ CHEZMOI: stuck })
+      assert.equal(r.status, rc, r.stdout + r.stderr)
+      assert.ok(readFileSync(sb.marker, 'utf8').includes(`chezmoi update failed: exit ${rc}, ${why} (see`))
+    }
+    assert.deepEqual(sb.calls(), ['-k 30 5m', '-k 30 3h', '-k 30 5m', '-k 30 3h'])
   }))
 
 // --- dot_zshrc failure banner -------------------------------------------------

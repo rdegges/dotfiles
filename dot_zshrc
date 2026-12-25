@@ -41,7 +41,7 @@ for f in ~/.cron/logs/*.FAILED(N); do print -r -- $'\e[31m'"cron: ${(@F)${(@f)"$
     [[ -x ~/.cron/$script && ! -e ~/.cron/logs/$job.FAILED ]] || continue
     last=~/.cron/logs/$job.ok
     [[ -e $last ]] || last=~/.cron/$script
-    last=($last(Nm+$days))
+    last=($last(Nms+$((days * 86400))))
     (( $#last )) && print -r -- $'\e[33m'"cron: the $job job has had no good run for more than $days days (see ~/.cron/logs/$job.log)"$'\e[0m'
   done
   return 0
