@@ -142,22 +142,46 @@ for (const work of [false, true]) {
   })
 }
 
-testShells('agent installs pinned Node before skills and propagates errors from either installer', (t, bash) => withHome(home => {
-  const script = render('run_onchange_install-tool-versions.sh.tmpl', { role: 'agent' })
-  mkdirSync(join(home, '.agents'))
-  writeFileSync(join(home, '.agents/skills.txt'), 'fixture/skills\n')
-  writeFileSync(join(home, '.tool-versions'), 'nodejs 1.2.3\n')
-  const calls = join(home, 'calls')
-  for (const tool of ['asdf', 'npx']) {
-    writeFileSync(join(home, tool), '#!/bin/sh\nprintf "%s\\n" "' + tool + ' $*" >> "$HOME/calls"\n[ "$FAIL" != "' + tool + '" ]\n', { mode: 0o755 })
-  }
-  for (const fail of ['', 'asdf', 'npx']) {
-    writeFileSync(calls, '')
-    const r = spawnSync(bash, [], { input: script, encoding: 'utf8', env: { HOME: home, PATH: home + ':/usr/bin:/bin', FAIL: fail } })
-    assert.equal(r.status === 0, !fail, r.stderr)
-    const commands = readFileSync(calls, 'utf8').trim().split('\n')
-    const expected = ['asdf plugin add nodejs', 'asdf install nodejs 1.2.3']
-    if (fail !== 'asdf') expected.push('npx skills add fixture/skills -g -y')
-    assert.deepEqual(commands, expected)
-  }
-}))
+// A script that exits 0 is done for chezmoi, so a failure that only warned was
+// never tried again. Legacy Macs that never re-ran init have no role key.
+for (const data of [{}, { role: 'legacy' }, { role: 'legacy', work: true }]) {
+  testShells('installs pinned tools, then skills; one failure stops nothing but fails the apply ' + JSON.stringify(data), (t, bash) => withHome(home => {
+    const script = render('run_onchange_install-tool-versions.sh.tmpl', data)
+    mkdirSync(join(home, '.agents'))
+    mkdirSync(join(home, '.asdf/shims'), { recursive: true })
+    const calls = join(home, 'calls')
+    // Each stub reads stdin: a tool that did so used to swallow the rest of the list.
+    const stub = (tool) => '#!/bin/sh\ncat >/dev/null\nprintf "%s\\n" "' + tool + ' $*" >> "$HOME/calls"\ncase "$*" in *"${FAIL:-none}"*) exit 7 ;; esac\n'
+    writeFileSync(join(home, 'asdf'), stub('asdf'), { mode: 0o755 })
+    // npx exists only as a shim, as on a new Mac.
+    writeFileSync(join(home, '.asdf/shims/npx'), stub('npx'), { mode: 0o755 })
+    const run = (env = {}, path = home + ':') => {
+      writeFileSync(join(home, '.tool-versions'), '# pins\npython 3.1t\nnodejs 1.2.3\n')
+      writeFileSync(join(home, '.agents/skills.txt'), '# skills\n\none/skill\ntwo/skill # note\n')
+      writeFileSync(calls, '')
+      const r = spawnSync(bash, [], { input: script, encoding: 'utf8', env: { HOME: home, PATH: path + '/usr/bin:/bin', ...env } })
+      return { ...r, calls: readFileSync(calls, 'utf8').trim().split('\n') }
+    }
+    const tools = ['asdf plugin add python', 'asdf install python 3.1t', 'asdf plugin add nodejs', 'asdf install nodejs 1.2.3']
+    const skills = ['npx skills add one/skill -g -y', 'npx skills add two/skill -g -y']
+    let r = run()
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(r.calls, [...tools, ...skills])
+    for (const [FAIL, message] of [['install python', 'python 3.1t'], ['one/skill', 'skill one/skill']]) {
+      r = run({ FAIL })
+      assert.equal(r.status, 1, r.stdout)
+      assert.deepEqual(r.calls, [...tools, ...skills])
+      assert.equal(r.stderr, `install-tool-versions: FAILED: ${message}\n`)
+    }
+    // `asdf plugin add` fails for a plugin that is already there.
+    assert.equal(run({ FAIL: 'plugin add' }).status, 0)
+    r = run({}, '')
+    assert.equal(r.status, 1)
+    assert.deepEqual(r.calls, skills)
+    assert.match(r.stderr, /asdf \(not on PATH\)/)
+    rmSync(join(home, '.asdf/shims/npx'))
+    r = run()
+    assert.equal(r.status, 1)
+    assert.match(r.stderr, /skills \(npx not on PATH\)/)
+  }))
+}

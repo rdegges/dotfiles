@@ -684,7 +684,9 @@ updates the open one). It keeps the suffix of a pin, such as the `t` of
 free-threaded Python. Merge the pull request to accept the new versions. The
 hourly `chezmoi update` then installs them on every Mac
 (`run_onchange_install-tool-versions.sh.tmpl`) and installs `cf` again on a
-Node bump. To move one pin by hand, edit `dot_tool-versions` and commit.
+Node bump. If a version fails to install, the apply fails and the next one tries
+again. The same script then installs the skills in `dot_agents/skills.txt`, which
+need Node. To move one pin by hand, edit `dot_tool-versions` and commit.
 
 
 ## Cloudflare (cf)

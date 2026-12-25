@@ -6,7 +6,9 @@
     "macos bash: apply replaces the old rules files with links to ~/.agents/AGENTS.md"
   ],
   "tests/claude/agents-skills.test.mjs": [
-    "macos bash: agent installs pinned Node before skills and propagates errors from either installer"
+    "macos bash: installs pinned tools, then skills; one failure stops nothing but fails the apply {}",
+    "macos bash: installs pinned tools, then skills; one failure stops nothing but fails the apply {\"role\":\"legacy\"}",
+    "macos bash: installs pinned tools, then skills; one failure stops nothing but fails the apply {\"role\":\"legacy\",\"work\":true}"
   ],
   "tests/claude/parallel-mcp.test.mjs": [
     "macos bash: fresh machine: adds to claude at user scope and to opencode globally from $HOME, exit 0"
@@ -212,7 +214,6 @@
     "macos bash: rendered Darwin hooks parse and handle [[ ]] under errexit"
   ],
   "tests/roles/machine-roles.test.mjs": [
-    "macos bash: agent skill installer exits non-zero when one skill fails",
     "macos bash: claude-code installer propagates a failed download through the pipeline",
     "macos bash: codex installer propagates a failed download through the pipeline",
     "macos bash: himalaya installer propagates a failed download through the pipeline",
