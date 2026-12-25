@@ -96,6 +96,7 @@
 [merge]
   summary = true
   verbosity = 1
+  conflictStyle = zdiff3            # Show the common ancestor in conflicts.
 
 # Git branch rules.
 [branch]
@@ -104,6 +105,11 @@
 # Git push rules.
 [push]
   default = simple                  # Push current branch to its upstream; refuse if names differ.
+  autoSetupRemote = true            # Set the upstream on the first push of a new branch.
+
+# Git fetch rules.
+[fetch]
+  prune = true                      # Drop remote-tracking branches that are gone from the remote.
 
 # Git core configuration.
 [core]
