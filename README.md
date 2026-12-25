@@ -765,6 +765,9 @@ absent if you clear it.
 so every `claude` session starts in bypass mode, not only `cc`. (The CLI reads
 the mode only under `permissions`; a top-level `defaultMode` is ignored.)
 
+It sets `cleanupPeriodDays` to 3650 (about 10 years), because Claude Code
+otherwise deletes session transcripts after 30 days.
+
 It also sets `remoteControlAtStartup` to `true`, so every interactive `claude`
 session starts the Remote Control bridge and I can drive it from my claude.ai
 account. The `vault-agent-settings.json` profile sets it to `true` too, by
