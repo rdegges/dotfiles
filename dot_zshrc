@@ -5,7 +5,12 @@ ZSH_THEME="robbyrussell"
 zstyle ':omz:update' mode disabled
 plugins=(git)
 if (( $+commands[asdf] )) && [[ -f ~/.tool-versions ]]; then plugins=(asdf git); fi
-source $ZSH/oh-my-zsh.sh
+if [[ -f $ZSH/oh-my-zsh.sh ]]; then
+  source $ZSH/oh-my-zsh.sh
+else
+  # Agent boxes have no Oh My Zsh, only my aliases.
+  for f in $ZSH/custom/*.zsh(N); do source $f; done
+fi
 
 # Set up `pipx` so all installed packages can run.
 export PATH="$HOME/.local/bin:$PATH"
@@ -15,7 +20,7 @@ export PATH="$HOME/.local/bin:$PATH"
 [ -f ~/.asdf/plugins/golang/set-env.zsh ] && source ~/.asdf/plugins/golang/set-env.zsh
 
 # Set up `starship` prompt.
-eval "$(starship init zsh)"
+(( $+commands[starship] )) && eval "$(starship init zsh)"
 
 # Surface failed scheduled (launchd) jobs: a job that fails writes
 # ~/.cron/logs/<job>.FAILED and removes it on its next success (see

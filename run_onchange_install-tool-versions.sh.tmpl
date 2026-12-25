@@ -2,30 +2,56 @@
 {{- if and (has $role (list "legacy" "agent")) (eq .chezmoi.os "darwin") -}}
 #!/bin/bash
 # ~/.tool-versions hash: {{ include "dot_tool-versions" | sha256sum }}
+# ~/.agents/skills.txt hash: {{ include "dot_agents/skills.txt" | sha256sum }}
 #
 # Install the asdf tool versions pinned in ~/.tool-versions whenever they change,
 # so the shims actually resolve. Without this, applying a new pin leaves asdf
-# pointing at a version that isn't installed ("version X not installed").
+# pointing at a version that isn't installed ("version X not installed"). Then
+# install the skills listed in ~/.agents/skills.txt. They need npx from the
+# pinned Node, so both live in this one script.
 #
-# chezmoi applies ~/.tool-versions before this runs (".tool-versions" sorts ahead
-# of "install-tool-versions"), so we read the freshly-applied file. Installing an
-# already-present version is a fast no-op; a new one (e.g. a fresh Python) builds.
+# chezmoi applies both files before this runs (".agents" and ".tool-versions"
+# sort ahead of "install-tool-versions"), so we read the freshly-applied files.
+# Installing an already-present version is a fast no-op; a new one (e.g. a fresh
+# Python) builds.
+#
+# One failure does not stop the rest, but the script then exits 1. chezmoi
+# records a run_onchange_ script as done only when it exits 0, so the next apply
+# tries again, and chezmoi.FAILED shows until everything is installed. During the
+# first apply on a new Mac the hourly job is not loaded yet: run `chezmoi apply`
+# again by hand.
 set -uo pipefail
 
-command -v asdf >/dev/null 2>&1 || { echo "asdf not found; skipping tool-version install."; exit {{ if eq $role "agent" }}1{{ else }}0{{ end }}; }
+failed=()
 
-TV="$HOME/.tool-versions"
-[ -f "$TV" ] || exit {{ if eq $role "agent" }}1{{ else }}0{{ end }}
+if command -v asdf >/dev/null 2>&1; then
+  echo "Installing pinned asdf tool versions from ~/.tool-versions ..."
+  while read -r tool version _ || [ -n "$tool" ]; do
+    case "$tool" in ''|\#*) continue ;; esac
+    asdf plugin add "$tool" >/dev/null 2>&1 < /dev/null || true
+    asdf install "$tool" "$version" < /dev/null || failed+=("$tool $version")
+  done < "$HOME/.tool-versions" || failed+=("$HOME/.tool-versions")
+else
+  failed+=("asdf (not on PATH)")
+fi
 
-echo "Installing pinned asdf tool versions from $TV ..."
-while read -r tool version _; do
-  case "$tool" in ''|\#*) continue ;; esac
-  asdf plugin add "$tool" >/dev/null 2>&1 || true
-  asdf install "$tool" "$version"{{ if eq $role "agent" }} || exit 1{{ else }} || echo "Warning: failed to install $tool $version"{{ end }}
-done < "$TV"
-echo "asdf tool versions installed."
-{{ if eq $role "agent" }}
 export PATH="$HOME/.asdf/shims:$PATH"
-{{ includeTemplate ".chezmoitemplates/install-claude-skills.sh" . }}
-{{ end -}}
+
+# Each non-comment, non-blank line is a skill source. The `skills` tool owns its
+# own lock file (~/.agents/.skill-lock.json); we only drive the desired set here.
+if command -v npx >/dev/null 2>&1; then
+  while read -r source _ || [ -n "$source" ]; do
+    case "$source" in ''|\#*) continue ;; esac
+    echo "Installing skill: $source"
+    npx skills add "$source" -g -y 2>&1 < /dev/null || failed+=("skill $source")
+  done < "$HOME/.agents/skills.txt" || failed+=("$HOME/.agents/skills.txt")
+else
+  failed+=("skills (npx not on PATH)")
+fi
+
+if [ "${#failed[@]}" -gt 0 ]; then
+  printf 'install-tool-versions: FAILED: %s\n' "${failed[@]}" >&2
+  exit 1
+fi
+echo "asdf tool versions and skills installed."
 {{ end -}}

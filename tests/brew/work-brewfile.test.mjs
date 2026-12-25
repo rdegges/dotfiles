@@ -235,8 +235,8 @@ test('work=true: the bd alias keeps Brewfile.work entries out of the shared Brew
 })
 
 const manifests = {
-  legacy: ['asdf xz openssl@3 readline sqlite chezmoi coreutils curl ffmpeg gh git herdr hugo jq lazygit neovim opencode rclone ripgrep starship superfile tcl-tk tmux tree zlib snyk/tap/snyk', '1password-cli opencode-desktop vercel vorssaint', 'snyk/tap rdegges/tap heroku/brew'],
-  services: ['chezmoi coreutils git starship', 'downie obsidian permute tailscale-app 1password', ''],
+  legacy: ['ansible asdf xz openssl@3 readline sqlite chezmoi coreutils curl ffmpeg gh git herdr hugo jq lazygit neovim opencode rclone ripgrep starship superfile tcl-tk tmux tree zlib snyk/tap/snyk', '1password-cli opencode-desktop vercel vorssaint', 'snyk/tap rdegges/tap heroku/brew'],
+  services: ['chezmoi coreutils git starship', 'downie permute tailscale-app 1password', ''],
   agent: ['asdf xz openssl@3 readline sqlite chezmoi coreutils curl gh git herdr jq neovim opencode ripgrep starship tcl-tk tmux zlib', 'chatgpt claude deepseek-harness docker-desktop ghostty google-chrome herdr-app obsidian opencode-desktop vorssaint', ''],
 }
 for (const [role, groups] of Object.entries(manifests)) {
@@ -245,7 +245,7 @@ for (const [role, groups] of Object.entries(manifests)) {
     const expected = groups.flatMap((words, i) => words.split(' ').filter(Boolean).map(name => ['brew', 'cask', 'tap'][i] + ' ' + name))
     assert.deepEqual(entries('dot_brew/Brewfile' + suffix).map(e => e.kind + ' ' + e.name).sort(), expected.sort())
   })
-  if (role === 'legacy') continue
+  if (role !== 'services') continue // agent boxes get no Brewfile
   testShells(role + ' bundles and trusts only its manifest; missing brew and failed bundle write the marker', (t, bash) => {
     const file = '.brew/Brewfile.' + role
     const body = renderScript({ role, work: false, chezmoi: { os: 'darwin' } })

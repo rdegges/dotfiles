@@ -48,7 +48,7 @@ import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 const SOURCE = new URL('../../', import.meta.url).pathname
-const SETTINGS = JSON.parse(readFileSync(join(SOURCE, 'dot_claude/settings.json'), 'utf8'))
+const SETTINGS = JSON.parse(render('.chezmoitemplates/claude-settings.json'))
 const ENV = SETTINGS.env ?? {}
 const CONTROL = 'CLAUDE_CODE_MANAGED_SETTINGS_PATH'
 const REFUSED = 'no settings file can set this key'

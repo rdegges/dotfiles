@@ -3,7 +3,23 @@
 My personal dotfiles, managed by [chezmoi](https://www.chezmoi.io).
 
 
-## Dedicated Mac minis
+## Agent boxes
+
+A machine with `role = "agent"` gets config files only: Git, the shell on a Mac,
+and Claude, Codex and OpenCode. chezmoi runs no scripts there, writes no
+`~/.cron`, launchd job, Homebrew file or `~/.ssh/config`, and deletes nothing.
+[homelab](https://github.com/rdegges/homelab)'s Ansible owns the tools and the
+jobs on those machines. `.chezmoiignore` holds the list. A Linux box works the
+same way, without the zsh files. A work agent box also sets `work = true`.
+
+## Dedicated Mac minis (migration and rollback only)
+
+Use [homelab](https://github.com/rdegges/homelab) for the dedicated Macs.
+Keep the existing services profile active until the console handoff on mac-services.
+After the handoff, the session hook stops a normal apply when it finds
+`~/.cron/ansible-managed`. Keep the old checkout for rollback.
+The instructions below describe the previous setup. Their agent steps no longer
+work from `main`: see [Agent boxes](#agent-boxes).
 
 Use a fresh account or reinstall macOS to change a Mac's role. A role change leaves old apps, jobs and credentials on disk. The hostname grants no privileges. An absent role selects legacy. Legacy keeps the personal, work and homelab package choices.
 
@@ -12,7 +28,7 @@ Use a fresh account or reinstall macOS to change a Mac's role. A role change lea
 1. Work at the KVM console. Keep automatic login off. Put the agent on its intended isolated VLAN. Leave Screen Sharing and Remote Management off on the agent.
 2. Install the Command Line Tools, Homebrew, Git, chezmoi and Oh My Zsh. Homebrew's installer requests administrator authorization. Use `brew install git chezmoi` after Homebrew is on PATH.
 3. On services, run `sysadminctl -screenLock immediate -password -` in the GUI account. Enter the account password at the prompt. Run `defaults -currentHost write com.apple.screensaver idleTime -int 300`. If system sleep is enabled, run `sudo pmset -a sleep 0`.
-4. Before loading the services snapshot job, connect to `smb://volcanic-nas/private` and `smb://volcanic-nas/video` in Finder. Save the credentials in Keychain and add both shares to Login Items. Restore the Personal vault's existing Git history from the NAS archive into `~/Vault/Personal`. Check `git -C ~/Vault/Personal rev-list --count HEAD` against the archived 56 commits. Check a full old commit ID from the archive with `git -C ~/Vault/Personal show --no-patch <known-old-commit>`. Install Obsidian now with `brew install --cask obsidian`. The services bundle includes Obsidian, but the vault must finish its first sync before the apply loads the snapshot job. Enroll that directory in Obsidian Sync and let sync finish. Leave automatic login off until the lock checks below pass.
+4. Before loading the services snapshot job, connect to `smb://volcanic-nas/private` and `smb://volcanic-nas/video` in Finder. Save the credentials in Keychain and add both shares to Login Items. Follow the [mac-services runbook](https://github.com/rdegges/homelab#mac-services) to restore the Git history and enroll Obsidian Headless. Verify that a recent edit appears in `~/Vault/Personal`. Leave automatic login off until the lock checks below pass.
 5. On agent, run `sysadminctl -screenLock off -password -`, `defaults -currentHost write com.apple.screensaver idleTime -int 0`, and `sudo pmset -a displaysleep 0 sleep 0`. Check `sysadminctl -screenLock status`, `defaults -currentHost read com.apple.screensaver idleTime`, `pmset -g`, and `pmset -g custom`.
 
 ### First reviewed checkout
@@ -105,8 +121,8 @@ A passing pre-pull check means the checkout was clean, on `main` tracking `origi
 
 | Services | Agent |
 |---|---|
-| Activate Downie 4 and Permute 4. The services bundle includes Obsidian. | Homebrew installs ChatGPT, Claude, DeepSeek Harness and Obsidian. Check that `/Applications/Herdr.app` exists. |
-| Install Transloader, ControllerForHomeKit and AdGuard for Safari from the Mac App Store. Configure iCloud, HomeKit, Tailscale and required app Login Items. | Obtain Apple's signed Xcode `.xip` on a trusted Mac. Transfer it directly, expand it and place Xcode in Applications. Keep the NAS disconnected. |
+| Activate Downie 4 and Permute 4. | Homebrew installs ChatGPT, Claude, DeepSeek Harness and Obsidian. Check that `/Applications/Herdr.app` exists. |
+| Install Transloader and Controller for HomeKit from the Mac App Store. Configure iCloud, HomeKit, Tailscale and required app Login Items. | Obtain Apple's signed Xcode `.xip` on a trusted Mac. Transfer it directly, expand it and place Xcode in Applications. Keep the NAS disconnected. |
 | The Tailscale cask installs a privileged package. Approve it at the console. | Docker Desktop can request administrator authorization for links in `/usr/local` and optional privileged helpers. |
 | Open a new interactive shell to see red `.FAILED` markers. Read the corresponding log in `~/.cron/logs`. For a failed unattended bundle, rerun `chezmoi apply` at the console. A successful retry clears the job marker. | Run `sudo xcode-select --switch /Applications/Xcode.app/Contents/Developer` and `sudo xcodebuild -runFirstLaunch`. If Xcode requests license acceptance, read it and run `sudo xcodebuild -license` interactively. Check `xcodebuild -version` and start a simulator. |
 | The watchdog reports failures through markers. There is no mail enrollment. | Sign in to Claude and Codex locally. Set up Computer Use and its macOS permissions. Set up Obsidian Sync for the Personal vault. |
@@ -215,7 +231,7 @@ docker run --rm --pull=always -v "$PWD:/src:ro" -w /src node:latest bash /src/te
 The driver installs its tools inside the container and tests a writable copy of the source.
 The legacy matrix checks managed paths, LaunchAgent labels, nonempty hooks, and Git settings with the Darwin override.
 The Docker report names each macOS skip, checks the separate Himalaya probe, and counts TODOs and private inventory skips.
-Merge requires a passing Docker report and a passing **macOS target shells** workflow on the same revision.
+GitHub Actions runs both suites on each pull request and each push to `main`: **Linux tests** runs the Docker command above, and **macOS target shells** runs the macOS cases. Merge only when both pass.
 The workflow runs the macOS cases with Apple's shells and system tools and requires zero skips.
 Its fidelity checks compare both shells with the recorded macOS 27.2.1 results.
 Check login, locking, reboots, Homebrew bundles and VLAN access during commissioning.
@@ -259,10 +275,14 @@ The Remote Control job never writes a marker when it skips; see [Remote Control 
 The hourly chezmoi job cannot load its own agent again. After each load, the
 load script keeps a copy of the plist in `~/.cron/loaded/`. If an hourly apply
 changes other agents, the load script loads them and the run passes, because
-the chezmoi plist equals its copy. Only a change to
-`com.rdegges.chezmoi.plist` itself fails the run: `chezmoi.FAILED` shows, and
-`chezmoi.log` tells you to run `chezmoi apply` by hand. A Mac that has no copy
-yet (the first run after this change) also needs that one `chezmoi apply`.
+the chezmoi plist equals its copy. The same rule applies to every scheduled job
+that is running: if its plist equals its copy, the load script leaves it alone
+and the run passes. If the plist of a running job changed or has no copy, or if
+the load script cannot read the state of a job, the run fails:
+`chezmoi.FAILED` shows. For a running job, `chezmoi.log` tells you to run
+`chezmoi apply` by hand. A run of `chezmoi-update.sh` by hand follows the same
+rules. When chezmoi runs the load script, the script loads a job that is not
+loaded and reloads one that is idle.
 
 ### Daily update
 
@@ -295,7 +315,8 @@ On the homelab server Mac (`homelab = true`, see
 In the normal case, this schedule keeps the job away from the hourly chezmoi
 apply at :15. A worst-case run lasts about 4.5 minutes, so a run that starts at
 :12 can still be running at :15. In that case the load script leaves the job
-alone and sets `chezmoi.FAILED`, and the next apply tries again.
+alone. If the plist of the job changed or has no copy, it also sets
+`chezmoi.FAILED`, and the next apply tries again.
 
 Tailscale updates stay with the App Store (or the updater of the Standalone
 build). The watchdog does not update the app. It makes sure that the client is
@@ -491,8 +512,13 @@ when its plist, the shared template, or its script changes. If a file in the
 `~/Code` transcript folder (`~/.claude/projects/-Users-<you>-Code`) changed in
 the last 20 minutes, the restart waits. It then writes
 `~/.cron/logs/claude-remote-control-restart.FAILED`, and the next apply (the
-hourly job too) tries again. A running server keeps its Claude Code version
-until it restarts, for example at the next login.
+hourly job too) tries again. The restart also waits when the apply runs
+inside the server, in one of the sessions it started: the script checks
+whether the server's process is one of its parent processes. If it cannot
+check, it waits too. A process that has left the server's process tree, for
+example a tmux server started from one of its sessions, is not seen; only the
+20-minute check covers it. A running server keeps its Claude Code version until it
+restarts, for example at the next login.
 
 To stop the server on one Mac, run both commands. A `bootout` alone comes back
 at the next login, or at the next apply that changes a launch agent.
@@ -509,7 +535,7 @@ when a launch agent changes.
 
 **Security.** Each session that starts from my claude.ai account runs on every
 online personal Mac in `bypassPermissions` mode. This is the
-`permissions.defaultMode` of `dot_claude/settings.json`. The script gives the
+`permissions.defaultMode` of `.chezmoitemplates/claude-settings.json`. The script gives the
 mode with `--permission-mode`, because without the flag the server starts its
 sessions in `auto` mode (as measured in Claude Code 2.1.322). A test makes sure
 that the flag and the settings file have the same mode. launchd does not read
@@ -658,7 +684,10 @@ updates the open one). It keeps the suffix of a pin, such as the `t` of
 free-threaded Python. Merge the pull request to accept the new versions. The
 hourly `chezmoi update` then installs them on every Mac
 (`run_onchange_install-tool-versions.sh.tmpl`) and installs `cf` again on a
-Node bump. To move one pin by hand, edit `dot_tool-versions` and commit.
+Node bump. If a version fails to install, the apply fails and the next one tries
+again. On a new Mac, where the hourly job is not loaded yet, run `chezmoi apply`
+again by hand. The same script then installs the skills in `dot_agents/skills.txt`, which
+need Node. To move one pin by hand, edit `dot_tool-versions` and commit.
 
 
 ## Cloudflare (cf)
@@ -682,13 +711,17 @@ The only per-machine step is `cf auth login`. `cf` keeps its own credentials, ou
   (`run_once_install-codex.sh.tmpl`). The daily update job runs the built-in
   `codex update`, with output in `~/.cron/logs/update.log`.
   Run `~/.local/bin/codex update` to update immediately.
-- **Codex rules** — `~/.codex/AGENTS.md` is rendered from
-  `dot_claude/CLAUDE.md.tmpl` with `reader=codex` (`dot_codex/AGENTS.md.tmpl`),
-  so Claude Code and Codex share one set of global rules.
+- **Global rules** — `dot_agents/AGENTS.md` is the only copy. chezmoi writes it
+  to `~/.agents/AGENTS.md` and links each agent's own path to it, because none of
+  them reads `~/.agents/AGENTS.md` itself: `~/.claude/CLAUDE.md`
+  (`dot_claude/symlink_CLAUDE.md`), `~/.codex/AGENTS.md`
+  (`dot_codex/symlink_AGENTS.md`), and `~/.config/opencode/AGENTS.md`
+  (`dot_config/opencode/symlink_AGENTS.md`). The links are relative, so they work
+  on macOS and Linux. Keep the text agent-neutral.
   `.chezmoiremove` deletes the old `~/AGENTS.md` copy and the unmanaged
-  `~/.codex/agents/*.toml` agent copies: Codex opens PRs but runs no review gates.
+  `~/.codex/agents/*.toml` agent copies.
 - **Codex skills** — Codex reads `~/.agents/skills`, not `~/.claude/skills`. For each
-  skill the Codex rules name, `dot_agents/skills/symlink_<name>` links
+  linked skill, `dot_agents/skills/symlink_<name>` links
   `~/.agents/skills/<name>` to `../../.claude/skills/<name>`, so Codex reads the live
   Claude skill, not a copy. chezmoi manages only those links; the rest of
   `~/.agents/skills` belongs to the `skills` tool (`dot_agents/skills.txt`).
@@ -700,9 +733,7 @@ The only per-machine step is `cf auth login`. `cf` keeps its own credentials, ou
   applies a staged update.
 - **opencode** (`opencode`) — installed via Homebrew from homebrew-core.
   Not from upstream's `anomalyco/tap`: its `opencode` formula is still OpenCode 1, and its separate `opencode-v2` formula conflicts with core's.
-  `~/.config/opencode/AGENTS.md` is rendered from `dot_claude/CLAUDE.md.tmpl`
-  with `reader=opencode` (`dot_config/opencode/AGENTS.md.tmpl`), so opencode reads the same
-  bytes as `~/.claude/CLAUDE.md` except the Browser section. OpenCode 2 reads only `~/.config/opencode/AGENTS.md` for global rules and has no `~/.claude/CLAUDE.md` fallback, so this managed file is the only way the rules reach opencode. Outside the Browser section the copy is verbatim on purpose, so opencode also sees Claude-only rules (the acceptance-gate agents) that it cannot run. The Browser section points opencode at its built-in `browser` tools (Code Mode `tools.browser.*`). These tools work only in sessions that run in the OpenCode desktop app (`cask "opencode-desktop"`, the official cask from opencode.ai/download), and they drive the app's browser pane, not the real Chrome profile. In the terminal, opencode tells me the task needs the desktop app and stops. Codex and opencode are both told to use only their own browser tool. The desktop app updates itself and bundles its own opencode, while the CLI comes from homebrew-core; when the two versions differ, the app restarts the shared opencode background service (`version-mismatch`), which may interrupt a running terminal session.
+  OpenCode 2 reads only `~/.config/opencode/AGENTS.md` for global rules and has no `~/.claude/CLAUDE.md` fallback, so that managed link is the only way the rules reach opencode. The OpenCode desktop app (`cask "opencode-desktop"`, the official cask from opencode.ai/download) updates itself and bundles its own opencode, while the CLI comes from homebrew-core; when the two versions differ, the app restarts the shared opencode background service (`version-mismatch`), which may interrupt a running terminal session.
 - **WorkOS MCP** — on personal machines (`work = false`),
   `run_onchange_after_add-workos-mcp.sh.tmpl` registers the
   [WorkOS management MCP server](https://workos.com/docs/mcp) at user scope
@@ -717,7 +748,7 @@ The only per-machine step is `cf auth login`. `cf` keeps its own credentials, ou
   from `op://Private/Parallel/credential` into `~/.config/parallel/api-key`
   (mode 0600), then registers the server with `claude mcp add-json --scope user`
   and `opencode mcp add --global`, because chezmoi does not own those tools'
-  config files. The Codex entry is in `dot_codex/config.toml.tmpl`. Claude Code
+  config files. The Codex entry is in `.chezmoitemplates/codex-config.toml`. Claude Code
   gets a `headersHelper` that reads the key file each time it connects, so the
   Claude desktop app works without a shell. opencode reads the file through
   `{file:...}`. Only Codex reads `PARALLEL_API_KEY`, which `.zshenv` exports
@@ -728,10 +759,7 @@ The only per-machine step is `cf auth login`. `cf` keeps its own credentials, ou
   each new shell. The script reruns only when its text changes, so to rotate
   the key, update the 1Password item, run
   `(umask 077; rm -f ~/.config/parallel/api-key; op read op://Private/Parallel/credential > ~/.config/parallel/api-key)`,
-  and open a new shell. The global rules file (dot_claude/CLAUDE.md.tmpl) tells
-  each agent to search with Parallel instead of its built-in search tool
-  wherever the server is registered, and to fall back to the built-in tool and
-  tell me if Parallel is not connected.
+  and open a new shell.
 
 `run_onchange_reconcile-agent-clis.sh.tmpl` keeps exactly one copy of `claude`
 and `codex` on each box: it removes stray installs from other channels (npm
@@ -742,9 +770,20 @@ permissions bypassed), `cx` (codex with approvals/sandbox bypassed), `agentp`
 (herdr on the personal server), and `agentw` (herdr on the work server, defined
 only when `work = true`).
 
-`dot_claude/settings.json` sets `permissions.defaultMode` to `bypassPermissions`,
+Claude and Codex write to their own settings files, so chezmoi merges the managed
+settings into `~/.claude/settings.json` and `~/.codex/config.toml` instead of
+replacing them. Managed keys win and managed lists replace local ones. Everything
+else stays, such as the Claude model and effort picked on each machine, and Codex
+project trust. An agent box also keeps its own Codex model. A key removed from
+the managed settings stays on machines that have it: set it to another value, or
+delete it there by hand. The managed settings are in `.chezmoitemplates/`.
+
+`.chezmoitemplates/claude-settings.json` sets `permissions.defaultMode` to `bypassPermissions`,
 so every `claude` session starts in bypass mode, not only `cc`. (The CLI reads
 the mode only under `permissions`; a top-level `defaultMode` is ignored.)
+
+It sets `cleanupPeriodDays` to 3650 (about 10 years), because Claude Code
+otherwise deletes session transcripts after 30 days.
 
 It also sets `remoteControlAtStartup` to `true`, so every interactive `claude`
 session starts the Remote Control bridge and I can drive it from my claude.ai
@@ -762,3 +801,55 @@ the environment it starts in (it ignores it in any settings file), so it covers
 `deny` rule (Bash, Edit or Read, as of Claude Code 2.1.322) switches the waiver
 off for the session; the stricter `vault-agent-settings.json` profile keeps the
 guard that way. Remove the export to get the guard back.
+
+### Personal skill registry (rstack)
+
+[rstack](https://github.com/rdegges/rstack) is my personal registry of Claude
+Code plugins. Only legacy Macs that are not the homelab Mac get it: the
+personal and the work laptop. The services, agent, and homelab Macs and Linux
+never get it.
+
+- **What is installed.** `.chezmoitemplates/claude-settings.json` declares the `rstack`
+  marketplace at its `main` branch (with `autoUpdate`) and enables its
+  plugins. Every plugin that rstack's `marketplace.json` lists is installed
+  and enabled, not only `write-like-me`. Until the hook has written
+  `~/.cron/rstack-plugins.txt`, or while that file cannot be read, the
+  template enables only `write-like-me`. After that, it enables exactly the
+  names in the file.
+- **Each run.** `run_after_install-rstack.sh.tmpl` runs after each apply, so
+  the hourly `chezmoi update` job runs it too. A run does these steps:
+  1. It registers the marketplace if it is not registered. Then it makes sure
+     that exactly one `rstack` marketplace exists, from `rdegges/rstack` at
+     `main`.
+  2. It fetches `main` and reads the plugin names. If one entry is not a
+     plain, unique name (lowercase letters, digits, and `-`), the run fails
+     and installs nothing.
+  3. It writes the names to `~/.cron/rstack-plugins.txt`. It does this before
+     any install.
+  4. It installs, enables, or updates each plugin that `settings.json`
+     already enables, at user scope. Then it makes sure that each one is
+     installed and enabled.
+- **New plugins take two applies.** Only chezmoi writes `settings.json`,
+  because `claude plugin install` adds an entry when the file has none. The
+  apply that finds a new plugin writes its name to the list file. The next
+  successful apply renders the name into `settings.json`, and the script then
+  installs the plugin. The hourly job runs only when the Mac is awake and on
+  the network, so this can take more than two hours.
+- **Failure marker.** If a step fails, the script writes
+  `~/.cron/logs/rstack.FAILED` with the step and the last lines of the CLI
+  output. Every new shell prints it. The apply does not fail, and Claude
+  Code still starts. The next run that passes removes the marker.
+- **Credentials.** The CLI clones rstack over HTTPS. The legacy `.gitconfig`
+  already sends github.com credentials through `gh auth git-credential`, so
+  the `gh` login must be able to read `rdegges/rstack`.
+- **Plugin versions.** If a plugin sets `version` in its `plugin.json`, the
+  update keeps the cached contents until that value changes, even when the
+  files change.
+- **Running sessions.** An install or an update changes the plugin cache. A
+  Claude Code session that is already running does not load the change. Start
+  a new session to use it.
+- **Removed plugins.** A plugin that rstack no longer lists stays installed,
+  and the next apply removes it from `enabledPlugins`. Remove it with
+  `claude plugin uninstall <name>@rstack`.
+- **Trust.** Whoever can merge to rstack main runs code as you on these Macs
+  at their next successful apply, usually within an hour.

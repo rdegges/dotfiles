@@ -2,8 +2,8 @@
 # The daily software update for this Mac: one launchd job (com.rdegges.update),
 # one log (~/.cron/logs/update.log), one marker.
 #
-# It replaces eight jobs (brew, brew-cleanup, asdf, pipx, oh-my-zsh, codex, cf,
-# rea) that each had a schedule and a log, and most of which failed without a
+# It replaces seven jobs (brew, brew-cleanup, asdf, pipx, oh-my-zsh, codex, cf)
+# that each had a schedule and a log, and most of which failed without a
 # signal. Every step runs, also after an earlier step fails. A step whose tool
 # is not installed is skipped.
 #

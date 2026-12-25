@@ -1,24 +1,18 @@
-// Codex reads skills from ~/.agents/skills, not ~/.claude/skills. For each
-// skill the Codex render of dot_claude/CLAUDE.md.tmpl names, chezmoi links
+// Codex reads skills from ~/.agents/skills, not ~/.claude/skills. chezmoi links
 // ~/.agents/skills/<name> to ../../.claude/skills/<name> (dot_agents/skills/
-// symlink_<name>), or the skill lives in dot_codex/skills.
+// symlink_<name>).
 //
 // Run from the repo root (chezmoi is needed; without it every test FAILS, it
 // does not skip):
 //   docker run --rm -v "$PWD":/w -w /w node:latest sh -c \
 //     'sh -c "$(curl -fsLS get.chezmoi.io)" -- -b /usr/local/bin && node --test tests/claude/'
 //
-// What a pass proves: for work=false and work=true, every `<name>` skill the
-// Codex render names resolves to a Codex skill file chezmoi manages, apart
-// from listed exclusions that still appear in the render; every managed
+// What a pass proves: for work=false and work=true, every managed
 // ~/.agents/skills entry is a symlink to the same-named managed Claude skill;
 // work-tracking is linked only on a work machine; and a real forced apply
-// (scripts off) turns a stale real ~/.agents/skills/pr-writing directory into
-// a link whose SKILL.md resolves to ~/.claude/skills/pr-writing/SKILL.md,
-// while the skills tool's own entries stay as they were. Every backticked
-// token in the Codex render that is a managed Claude skill name also resolves,
-// so a skill named as "skill `x`" or "the `x` and `y` skills" cannot slip
-// past the "`x` skill" scan. An apply without --force and without a TTY also
+// (scripts off) turns a stale real ~/.agents/skills/session-trace directory into
+// a link whose SKILL.md resolves to ~/.claude/skills/session-trace/SKILL.md,
+// while the skills tool's own entries stay as they were. An apply without --force and without a TTY also
 // replaces stale copies of every linked skill (as the real ~/.agents/skills
 // holds today), exits 0, and `chezmoi verify` passes after it. It does not
 // prove that Codex loads the linked skills (that needs a live Codex session),
@@ -34,11 +28,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const SOURCE = new URL('../../', import.meta.url).pathname
-
-// Skills the Codex render names that have no file location to link.
-// None now: the render no longer names the pkms plugin skill, which only
-// Claude Code has.
-const EXCLUDED = {}
 
 function chezmoi(home, work, args, input) {
   const r = spawnSync(
@@ -60,19 +49,13 @@ function withHome(fn) {
   }
 }
 
-const codexRender = (work) => withHome((home) => chezmoi(home, work, ['cat', join(home, '.codex/AGENTS.md')]))
 const managed = (work, kind) => withHome((home) => chezmoi(home, work, ['managed', `--include=${kind}`]).split('\n').filter(Boolean))
 
-function namedSkills(render) {
-  return [...render.matchAll(/`([^`]+)` skill/g)].map((m) => m[1])
-}
-
-const backticked = (render) => new Set([...render.matchAll(/`([^`\n]+)`/g)].map((m) => m[1]))
 const linkedNames = (work) => managed(work, 'symlinks').filter((l) => l.startsWith('.agents/skills/')).map((l) => l.slice('.agents/skills/'.length))
 
-// Terms the Codex render may not carry (agents-md.test.mjs CLAUDE_ONLY): Codex
-// runs no review gates and has no Claude tools.
-const CODEX_BANNED = ['switch_browser', 'WebFetch', 'WebSearch', 'codex-computer-use', 'Bash tool', 'mcp__', 'acceptance-gate', 'red-team-reviewer', '`bdfl`', '`planner`', '`tester`', 'SendMessage']
+// Terms the skills linked into Codex may not carry: Codex runs no review gates
+// and has no Claude tools.
+const CODEX_BANNED = ['switch_browser', 'WebFetch', 'WebSearch', 'Bash tool', 'mcp__', 'acceptance-gate', 'red-team-reviewer', '`bdfl`', '`planner`', '`tester`', 'SendMessage']
 
 function skillFiles(dir) {
   return readdirSync(dir, { recursive: true, withFileTypes: true })
@@ -81,24 +64,10 @@ function skillFiles(dir) {
 }
 
 for (const work of [false, true]) {
-  test(`work=${work}: every skill the Codex render names resolves to a managed Codex skill`, () => {
-    const render = codexRender(work)
-    const names = [...new Set(namedSkills(render))]
-    assert.ok(names.length >= 5, `only ${names.length} skill names found: ${names}`)
-    for (const ex of Object.keys(EXCLUDED)) assert.ok(names.includes(ex), `stale exclusion ${ex}: the Codex render no longer names it`)
-    const files = managed(work, 'files')
-    const links = managed(work, 'symlinks')
-    for (const n of names.filter((n) => !(n in EXCLUDED))) {
-      const codexSkill = files.includes(`.codex/skills/${n}/SKILL.md`)
-      const linked = links.includes(`.agents/skills/${n}`)
-      assert.ok(codexSkill || linked, `Codex render names \`${n}\` but neither ~/.codex/skills/${n} nor ~/.agents/skills/${n} is managed`)
-    }
-  })
-
   test(`work=${work}: every managed ~/.agents/skills entry links to its managed Claude skill`, () => {
     const files = managed(work, 'files')
     const links = managed(work, 'symlinks').filter((l) => l.startsWith('.agents/skills/'))
-    assert.ok(links.length >= 4, `only ${links.length} links managed`)
+    assert.ok(links.length >= 2, `only ${links.length} links managed`)
     for (const l of links) {
       const n = l.slice('.agents/skills/'.length)
       const target = readFileSync(join(SOURCE, 'dot_agents/skills', `symlink_${n}`), 'utf8').trim()
@@ -113,8 +82,8 @@ for (const work of [false, true]) {
   test(`work=${work}: forced apply replaces a stale copy with a link and leaves the skills tool's entries alone`, () => {
     withHome((home) => {
       const agents = join(home, '.agents/skills')
-      mkdirSync(join(agents, 'pr-writing'), { recursive: true })
-      writeFileSync(join(agents, 'pr-writing/SKILL.md'), 'stale copy\n')
+      mkdirSync(join(agents, 'session-trace'), { recursive: true })
+      writeFileSync(join(agents, 'session-trace/SKILL.md'), 'stale copy\n')
       for (const n of ['impeccable', 'use-railway']) {
         mkdirSync(join(agents, n), { recursive: true })
         writeFileSync(join(agents, n, 'SKILL.md'), `${n} from the skills tool\n`)
@@ -129,8 +98,8 @@ for (const work of [false, true]) {
           assert.ok(lstatSync(link).isSymbolicLink(), `pass ${pass}: ~/.agents/skills/${n} is not a symlink`)
           assert.equal(realpathSync(join(link, 'SKILL.md')), realpathSync(join(home, '.claude/skills', n, 'SKILL.md')), `pass ${pass}: ${n} resolves elsewhere`)
         }
-        assert.ok(lstatSync(join(agents, 'pr-writing')).isSymbolicLink(), `pass ${pass}: stale pr-writing directory survived`)
-        assert.notEqual(readFileSync(join(agents, 'pr-writing/SKILL.md'), 'utf8'), 'stale copy\n')
+        assert.ok(lstatSync(join(agents, 'session-trace')).isSymbolicLink(), `pass ${pass}: stale session-trace directory survived`)
+        assert.notEqual(readFileSync(join(agents, 'session-trace/SKILL.md'), 'utf8'), 'stale copy\n')
         assert.equal(existsSync(join(agents, 'work-tracking')), work, `pass ${pass}: work-tracking link presence`)
         for (const n of ['impeccable', 'use-railway']) {
           assert.ok(lstatSync(join(agents, n)).isDirectory(), `pass ${pass}: ${n} changed type`)
@@ -139,19 +108,6 @@ for (const work of [false, true]) {
         assert.equal(readlinkSync(join(home, '.claude/skills/impeccable')), '../../.agents/skills/impeccable', `pass ${pass}: impeccable link changed`)
       }
     })
-  })
-
-  test(`work=${work}: every managed Claude skill the Codex render names in backticks, in any phrasing, resolves to a Codex skill`, () => {
-    const render = codexRender(work)
-    const files = managed(work, 'files')
-    const links = managed(work, 'symlinks')
-    const claudeSkills = new Set(files.filter((f) => /^\.claude\/skills\/[^/]+\/SKILL\.md$/.test(f)).map((f) => f.split('/')[2]))
-    const named = [...backticked(render)].filter((t) => claudeSkills.has(t))
-    assert.ok(named.length >= 4, `only ${named.length} Claude skill names found in backticks: ${named}`)
-    for (const n of named) {
-      assert.ok(files.includes(`.codex/skills/${n}/SKILL.md`) || links.includes(`.agents/skills/${n}`),
-        `Codex render names Claude skill \`${n}\` but Codex has no managed skill or link for it`)
-    }
   })
 
   test(`work=${work}: apply without --force or a TTY replaces stale copies of every linked skill, then verify passes`, () => {
@@ -186,22 +142,46 @@ for (const work of [false, true]) {
   })
 }
 
-testShells('agent installs pinned Node before skills and propagates errors from either installer', (t, bash) => withHome(home => {
-  const script = render('run_onchange_install-tool-versions.sh.tmpl', { role: 'agent' })
-  mkdirSync(join(home, '.agents'))
-  writeFileSync(join(home, '.agents/skills.txt'), 'fixture/skills\n')
-  writeFileSync(join(home, '.tool-versions'), 'nodejs 1.2.3\n')
-  const calls = join(home, 'calls')
-  for (const tool of ['asdf', 'npx']) {
-    writeFileSync(join(home, tool), '#!/bin/sh\nprintf "%s\\n" "' + tool + ' $*" >> "$HOME/calls"\n[ "$FAIL" != "' + tool + '" ]\n', { mode: 0o755 })
-  }
-  for (const fail of ['', 'asdf', 'npx']) {
-    writeFileSync(calls, '')
-    const r = spawnSync(bash, [], { input: script, encoding: 'utf8', env: { HOME: home, PATH: home + ':/usr/bin:/bin', FAIL: fail } })
-    assert.equal(r.status === 0, !fail, r.stderr)
-    const commands = readFileSync(calls, 'utf8').trim().split('\n')
-    const expected = ['asdf plugin add nodejs', 'asdf install nodejs 1.2.3']
-    if (fail !== 'asdf') expected.push('npx skills add fixture/skills -g -y')
-    assert.deepEqual(commands, expected)
-  }
-}))
+// A script that exits 0 is done for chezmoi, so a failure that only warned was
+// never tried again. Legacy Macs that never re-ran init have no role key.
+for (const data of [{}, { role: 'legacy' }, { role: 'legacy', work: true }]) {
+  testShells('installs pinned tools, then skills; one failure stops nothing but fails the apply ' + JSON.stringify(data), (t, bash) => withHome(home => {
+    const script = render('run_onchange_install-tool-versions.sh.tmpl', data)
+    mkdirSync(join(home, '.agents'))
+    mkdirSync(join(home, '.asdf/shims'), { recursive: true })
+    const calls = join(home, 'calls')
+    // The last line of each list has no newline. Each stub reads stdin: a tool that did so used to swallow the rest of the list.
+    const stub = (tool) => '#!/bin/sh\ncat >/dev/null\nprintf "%s\\n" "' + tool + ' $*" >> "$HOME/calls"\ncase "$*" in *"${FAIL:-none}"*) exit 7 ;; esac\n'
+    writeFileSync(join(home, 'asdf'), stub('asdf'), { mode: 0o755 })
+    // npx exists only as a shim, as on a new Mac.
+    writeFileSync(join(home, '.asdf/shims/npx'), stub('npx'), { mode: 0o755 })
+    const run = (env = {}, path = home + ':') => {
+      writeFileSync(join(home, '.tool-versions'), '# pins\npython 3.1t\nnodejs 1.2.3')
+      writeFileSync(join(home, '.agents/skills.txt'), '# skills\n\none/skill\ntwo/skill')
+      writeFileSync(calls, '')
+      const r = spawnSync(bash, [], { input: script, encoding: 'utf8', env: { HOME: home, PATH: path + '/usr/bin:/bin', ...env } })
+      return { ...r, calls: readFileSync(calls, 'utf8').trim().split('\n') }
+    }
+    const tools = ['asdf plugin add python', 'asdf install python 3.1t', 'asdf plugin add nodejs', 'asdf install nodejs 1.2.3']
+    const skills = ['npx skills add one/skill -g -y', 'npx skills add two/skill -g -y']
+    let r = run()
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(r.calls, [...tools, ...skills])
+    for (const [FAIL, message] of [['install python', 'python 3.1t'], ['one/skill', 'skill one/skill']]) {
+      r = run({ FAIL })
+      assert.equal(r.status, 1, r.stdout)
+      assert.deepEqual(r.calls, [...tools, ...skills])
+      assert.equal(r.stderr, `install-tool-versions: FAILED: ${message}\n`)
+    }
+    // `asdf plugin add` fails for a plugin that is already there.
+    assert.equal(run({ FAIL: 'plugin add' }).status, 0)
+    r = run({}, '')
+    assert.equal(r.status, 1)
+    assert.deepEqual(r.calls, skills)
+    assert.match(r.stderr, /asdf \(not on PATH\)/)
+    rmSync(join(home, '.asdf/shims/npx'))
+    r = run()
+    assert.equal(r.status, 1)
+    assert.match(r.stderr, /skills \(npx not on PATH\)/)
+  }))
+}

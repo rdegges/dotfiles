@@ -25,7 +25,9 @@
 # exits 1, so chezmoi runs this again on the next apply (the hourly job too),
 # and writes ~/.cron/logs/claude-remote-control-restart.FAILED, which every new
 # shell prints. A server that `launchctl disable` turned off is not restarted.
-# This never restarts the server from inside one of its own sessions.
+# This never restarts the server from inside one of its own sessions: if the
+# server's process is a parent of this script, or that cannot be checked, the
+# restart is deferred.
 set -uo pipefail
 
 label=com.rdegges.claude-remote-control
@@ -58,8 +60,12 @@ fail() {
     exit 1
 }
 
-if [ "$label" = "${XPC_SERVICE_NAME:-}" ]; then
+{{ includeTemplate ".chezmoitemplates/launchd-inside.sh" . }}
+inside "$label"; irc=$?
+if [ "$irc" -eq 0 ]; then
     fail "restart deferred, this apply runs inside the server (run 'chezmoi apply' in a terminal)"
+elif [ "$irc" -ne 1 ]; then
+    fail "restart deferred, cannot tell whether this apply runs inside the server (retries on the next apply)"
 fi
 
 if ! disabled=$(run launchctl print-disabled "$domain" 2>&1); then

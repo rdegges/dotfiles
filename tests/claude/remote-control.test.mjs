@@ -27,6 +27,7 @@
 // policy that can lock Remote Control off on the work Mac, or about the
 // desktop app or IDE hosts.
 
+import { render } from '../roles/render.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs'
@@ -36,9 +37,8 @@ import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 const SOURCE = new URL('../../', import.meta.url).pathname
-const SETTINGS_PATH = join(SOURCE, 'dot_claude/settings.json')
 const VAULT_PROFILE = join(SOURCE, 'dot_claude/vault-agent-settings.json')
-const SETTINGS = JSON.parse(readFileSync(SETTINGS_PATH, 'utf8'))
+const SETTINGS = JSON.parse(render('.chezmoitemplates/claude-settings.json'))
 const VAULT = JSON.parse(readFileSync(VAULT_PROFILE, 'utf8'))
 const KEY = 'remoteControlAtStartup'
 const MOUNTED = '[REPL:mount] REPL mounted'
@@ -202,7 +202,7 @@ test('agent retains the main and vault Remote Control profiles', () => {
   try {
     for (const target of ['.claude/settings.json', '.claude/vault-agent-settings.json']) {
       const r = spawnSync('chezmoi', ['--source', SOURCE, '--destination', home, '--override-data',
-        JSON.stringify({ role: 'agent', work: false }), 'cat', join(home, target)], { encoding: 'utf8', env: { HOME: home, PATH: process.env.PATH } })
+        JSON.stringify({ role: 'agent', work: false, chezmoi: { os: 'darwin' } }), 'cat', join(home, target)], { encoding: 'utf8', env: { HOME: home, PATH: process.env.PATH } })
       assert.equal(r.status, 0, r.stderr)
       assert.equal(JSON.parse(r.stdout)[KEY], true)
     }

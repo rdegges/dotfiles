@@ -12,7 +12,6 @@ const SOURCE = fileURLToPath(new URL('../../', import.meta.url))
 const paths = readFileSync(new URL('managed-paths.txt', import.meta.url), 'utf8')
 const commonHooks = [
   'run_before_00-session-policy.sh.tmpl',
-  'run_once_after_uninstall-rea.sh.tmpl',
   'run_once_before_preserve-ssh-config.sh',
   'run_once_install-claude-code.sh.tmpl',
   'run_once_install-codex.sh.tmpl',
@@ -21,7 +20,6 @@ const commonHooks = [
   'run_onchange_after_load-launch-agents.sh.tmpl',
   'run_onchange_after_retire-crontab.sh.tmpl',
   'run_onchange_import-vorssaint-settings.sh.tmpl',
-  'run_onchange_install-claude-skills.sh.tmpl',
   'run_onchange_install-packages.sh.tmpl',
   'run_onchange_install-tool-versions.sh.tmpl',
   'run_onchange_reconcile-agent-clis.sh.tmpl',
@@ -80,6 +78,7 @@ for (const mode of ['personal', 'work', 'homelab']) {
     }
     const expectedHooks = [...commonHooks]
     if (!work) expectedHooks.push(...personalHooks)
+    if (!homelab) expectedHooks.push('run_after_install-rstack.sh.tmpl')
     if (homelab) expectedHooks.push('run_onchange_after_configure-homelab-updaters.sh.tmpl')
     compare(hooks, expectedHooks)
 

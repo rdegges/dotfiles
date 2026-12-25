@@ -122,10 +122,6 @@ app the project's way, exercise the changed flows, and judge with your eyes:
   not require the project under test to have a Docker convention. When the
   Chrome extension is not reachable, Playwright in Docker handles the whole
   web pass. State which tool produced each screenshot.
-- **iOS and complex runtime flows:** the `codex-computer-use` skill, where
-  available (work machine only) — simulators, real app driving, multi-step
-  journeys. Where it is not available, write "iOS visual pass skipped:
-  codex-computer-use unavailable" under "Not covered".
 - Exercise states, not just pages: hover/focus, disabled, loading, empty,
   error, validation failure, long/overflowing content, unicode names.
 

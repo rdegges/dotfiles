@@ -1,13 +1,20 @@
 {
   "tests/brew/work-brewfile.test.mjs": [
-    "macos bash: services bundles and trusts only its manifest; missing brew and failed bundle write the marker",
-    "macos bash: agent bundles and trusts only its manifest; missing brew and failed bundle write the marker"
+    "macos bash: services bundles and trusts only its manifest; missing brew and failed bundle write the marker"
+  ],
+  "tests/claude/agents-md.test.mjs": [
+    "macos bash: apply replaces the old rules files with links to ~/.agents/AGENTS.md"
   ],
   "tests/claude/agents-skills.test.mjs": [
-    "macos bash: agent installs pinned Node before skills and propagates errors from either installer"
+    "macos bash: installs pinned tools, then skills; one failure stops nothing but fails the apply {}",
+    "macos bash: installs pinned tools, then skills; one failure stops nothing but fails the apply {\"role\":\"legacy\"}",
+    "macos bash: installs pinned tools, then skills; one failure stops nothing but fails the apply {\"role\":\"legacy\",\"work\":true}"
   ],
   "tests/claude/parallel-mcp.test.mjs": [
     "macos bash: fresh machine: adds to claude at user scope and to opencode globally from $HOME, exit 0"
+  ],
+  "tests/claude/rstack-marketplace.test.mjs": [
+    "macos bash: stub CLI: registers, waits one apply for a new plugin, re-enables, and a failed fetch or update writes the marker and exits 0"
   ],
   "tests/claude/workos-mcp.test.mjs": [
     "macos bash: not registered: adds the server at user scope with the exact arguments, exit 0"
@@ -41,7 +48,9 @@
     "filter (macos-sh): killed while the server runs: the wrapper does not hang, and on TERM it still forwards the TERM (exit 0)",
     "filter (macos-sh): killed while the server runs: the wrapper does not hang, and on claude exits it still writes the marker",
     "filter (macos-sh): a TERM, then a second TERM during the 5s drain (a process that claude started holds the FIFO): exit 0, no marker, temp folder removed",
-    "macos bash: restart: no ~/Code transcript folder: bootout, then bootstrap, exit 0, the marker cleared"
+    "macos bash: restart: no ~/Code transcript folder: bootout, then bootstrap, exit 0, the marker cleared",
+    "macos bash: restart: from inside the server (its pid is a parent): only print, exit 1, a marker",
+    "macos bash: restart: the server runs under another process: restarted, even with XPC_SERVICE_NAME set to its label"
   ],
   "tests/cron/herdr-server.test.mjs": [
     "macos sh: missing herdr writes FAILED",
@@ -149,6 +158,7 @@
     "macos shell: agnt without a GUI session fails closed with a marker"
   ],
   "tests/cron/lock-at-login.test.mjs": [
+    "macos bash: a handoff to Ansible stops apply before any login changes",
     "macos bash: the first unexpected launchctl print status fails even if a retry would succeed",
     "macos bash: the installed Aqua job runs once at login; an unchanged apply does not sleep the desktop",
     "macos bash: legacy login probe: on",
@@ -193,9 +203,6 @@
   "tests/cron/tailscale-watchdog.test.mjs": [
     "macos sh: services reports an outage and recovery through the marker with a mail executable present"
   ],
-  "tests/cron/uninstall-rea.test.mjs": [
-    "macos bash: absent, no asdf installs and no client files at all: exit 0"
-  ],
   "tests/cron/update.test.mjs": [
     "macos sh: agent daily job ignores excluded executables even when installed",
     "macos sh: services daily job ignores excluded executables even when installed"
@@ -207,7 +214,6 @@
     "macos bash: rendered Darwin hooks parse and handle [[ ]] under errexit"
   ],
   "tests/roles/machine-roles.test.mjs": [
-    "macos bash: agent skill installer exits non-zero when one skill fails",
     "macos bash: claude-code installer propagates a failed download through the pipeline",
     "macos bash: codex installer propagates a failed download through the pipeline",
     "macos bash: himalaya installer propagates a failed download through the pipeline",
