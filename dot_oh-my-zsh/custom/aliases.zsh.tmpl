@@ -53,22 +53,29 @@ alias cu="chezmoi update --force"
 
 # Brew helpers.
 # bd: compare what is installed with the managed Brewfile. It writes nothing: to
-# keep a package, add its line to dot_brew/Brewfile by hand. The unalias lets
+# keep a package, add its line to dot_brew/Brewfile by hand. It compares names
+# only, because a dump adds options such as `trusted: true`. The unalias lets
 # `zr` replace the old bd alias in a shell that is already open.
 unalias bd 2>/dev/null
 function bd {
-  local tmp rc
+  local tmp
   tmp=$(mktemp -d) || return
-  brew bundle dump --file="$tmp/dump" &&
-    command grep -hE '^[a-z]' ~/.brew/Brewfile{{ if .work }} ~/.brew/Brewfile.work{{ end }} | LC_ALL=C sort -u > "$tmp/Brewfile" &&
-    command grep -E '^[a-z]' "$tmp/dump" | LC_ALL=C sort -u > "$tmp/installed"
-  rc=$?
-  if (( rc == 0 )); then
-    (cd "$tmp" && diff -U0 Brewfile installed) && echo "Brewfile matches this Mac."
-    rc=0
-  fi
-  rm -rf "$tmp"
-  return $rc
+  {
+    brew bundle dump --file="$tmp/dump" || return
+    command cat ~/.brew/Brewfile{{ if .work }} ~/.brew/Brewfile.work{{ end }} > "$tmp/managed" || return
+    local file
+    for file in dump managed; do
+      sed -nE 's/^([a-z]+ "[^"]+").*/\1/p' "$tmp/$file" | LC_ALL=C sort -u > "$tmp/$file.names"
+    done
+    command diff -U0 -L Brewfile -L installed "$tmp/managed.names" "$tmp/dump.names"
+    case $? in
+      0) echo "Brewfile matches this Mac." ;;
+      1) return 0 ;;
+      *) return 2 ;;
+    esac
+  } always {
+    rm -rf "$tmp"
+  }
 }
 {{ end -}}
 alias cy="chezmoi apply"

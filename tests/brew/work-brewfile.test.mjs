@@ -235,11 +235,14 @@ for (const work of [false, true]) {
     const shared = '# a comment\nbrew "kept"\nbrew "missing"\n'
     writeFileSync(join(home, '.brew/Brewfile'), shared)
     writeFileSync(join(home, '.brew/Brewfile.work'), 'brew "awscli"\n')
-    const bd = (installed, env = {}) => {
+    const run = (installed, env = {}) => {
       writeFileSync(join(home, 'installed'), installed)
       // An open shell still has the old alias when `zr` loads this file.
-      const r = spawnSync('zsh', ['-f', '-c', 'alias bd="touch $HOME/old-alias"\nsource $HOME/aliases.zsh\neval bd'],
+      return spawnSync('zsh', ['-f', '-c', 'alias bd="touch $HOME/old-alias"\nsource $HOME/aliases.zsh\neval bd'],
         { encoding: 'utf8', env: { HOME: home, TMPDIR: join(home, 'tmp'), PATH: `${bin}:/usr/bin:/bin`, ...env } })
+    }
+    const bd = (...args) => {
+      const r = run(...args)
       assert.equal(readFileSync(join(home, '.brew/Brewfile'), 'utf8'), shared)
       assert.deepEqual(['chezmoi-ran', 'old-alias'].filter((f) => existsSync(join(home, f))), [])
       assert.deepEqual(readdirSync(join(home, 'tmp')), [])
@@ -252,9 +255,18 @@ for (const work of [false, true]) {
     r = bd('brew "missing"\nbrew "kept"\n' + (work ? 'brew "awscli"\n' : ''))
     assert.equal(r.status, 0, r.stderr)
     assert.equal(r.stdout, 'Brewfile matches this Mac.\n')
+    // brew dumps a trusted tap with an option that the Brewfile does not have.
+    r = bd('brew "missing"\nbrew "kept", link: true\ntap "a/b", trusted: true\n' + (work ? 'brew "awscli"\n' : ''))
+    assert.deepEqual(lines(r), ['+tap "a/b"'])
     r = bd('', { BREW_RC: '7' })
+    assert.equal(r.status, 7)
+    assert.equal(r.stdout, '')
+    // A Brewfile that cannot be read is an error, not an empty list.
+    rmSync(join(home, work ? '.brew/Brewfile.work' : '.brew/Brewfile'))
+    r = run('brew "awscli"\n')
     assert.notEqual(r.status, 0)
-    assert.doesNotMatch(r.stdout, /matches/)
+    assert.equal(r.stdout, '')
+    assert.deepEqual(readdirSync(join(home, 'tmp')), [])
   }))
 }
 
