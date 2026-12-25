@@ -21,12 +21,6 @@ marker="$logs/update.FAILED"
 stamp="$logs/update.ok"
 mkdir -p "$logs"
 
-case "$#:$*" in
-    0:) role=legacy ;;
-    1:agent|1:services) role=$1 ;;
-    *) printf '%s\n' 'update: invalid role argument' > "$marker"; exit 2 ;;
-esac
-
 # limit <time> <command...>: stop a command that hangs, so a stuck job cannot
 # block every later run without a word (launchd never starts a second copy). It
 # returns 124 when the time is up, or 137 when the command ignored the first signal
@@ -86,21 +80,21 @@ have brew && step brew brew_all
 # (System Settings > App Store > Automatic Updates).
 # Plugin repos only: the installed versions stay pinned by ~/.tool-versions,
 # and tool-versions-bump.sh (below) proposes new pins.
-[ "$role" != services ] && have asdf && step asdf limit 15m asdf plugin update --all
-[ "$role" != services ] && have pipx && step pipx limit 1h pipx upgrade-all
+have asdf && step asdf limit 15m asdf plugin update --all
+have pipx && step pipx limit 1h pipx upgrade-all
 [ -d "$HOME/.oh-my-zsh/.git" ] && step oh-my-zsh limit 15m git -C "$HOME/.oh-my-zsh" pull -q
 # The explicit path, so an asdf shim or an old Homebrew install cannot answer.
-[ "$role" != services ] && [ -x "$HOME/.local/bin/codex" ] && step codex limit 15m "$HOME/.local/bin/codex" update
+[ -x "$HOME/.local/bin/codex" ] && step codex limit 15m "$HOME/.local/bin/codex" update
 
 for job in cf; do
-    if [ "$role" != services ] && [ -x "$HOME/.cron/$job-update.sh" ]; then
+    if [ -x "$HOME/.cron/$job-update.sh" ]; then
         printf '%s\n' "== $job (log: ~/.cron/logs/$job.log)"
         { date; "$HOME/.cron/$job-update.sh"; } > "$logs/$job.log" 2>&1 < /dev/null
     fi
 done
 
 # Personal Macs only (.chezmoiignore).
-[ "$role" = legacy ] && [ -x "$HOME/.cron/tool-versions-bump.sh" ] && step tool-versions limit 15m "$HOME/.cron/tool-versions-bump.sh"
+[ -x "$HOME/.cron/tool-versions-bump.sh" ] && step tool-versions limit 15m "$HOME/.cron/tool-versions-bump.sh"
 
 if [ -n "$failed" ]; then
     printf '%s\n' "update: FAILED:$failed"

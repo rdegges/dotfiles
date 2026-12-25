@@ -123,7 +123,6 @@
   enabled = true                    # Remember merges.
 [submodule]
   fetchJobs = 4
-{{ if has $role (list "legacy" "agent") -}}
 [credential "https://github.com"]
 	helper = 
 	helper = !{{ $gh }} auth git-credential
@@ -131,7 +130,6 @@
 	helper = 
 	helper = !{{ $gh }} auth git-credential
 
-{{ end -}}
 # Machine-local settings (e.g. commit signing) live in ~/.gitconfig.local, which is not managed. Git skips a missing include.
 [include]
   path = ~/.gitconfig.local

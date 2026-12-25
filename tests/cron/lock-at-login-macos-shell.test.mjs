@@ -40,13 +40,7 @@ function fixture(t, shell, data) {
   if (awk) symlinkSync(awk, join(bin, 'awk'))
   const stub = (name, body) => writeFileSync(join(bin, name),
     '#!/bin/sh\nprintf "%s\\n" "' + name + ' $*" >> "$HOME/calls"\n' + body + '\n', { mode: 0o755 })
-  stub('defaults', [
-    'if [ "$1" = -currentHost ]; then',
-    '  [ "$2" = write ] && exit 0',
-    '  echo "${IDLE_VALUE-300}"; exit 0',
-    'fi',
-    'printf "%s\\n" "$PROBE"; exit "$PROBE_RC"',
-  ].join('\n'))
+  stub('defaults', 'printf "%s\\n" "$PROBE"; exit "$PROBE_RC"')
   stub('sysadminctl', 'printf "%s\\n" "$POLICY"')
   stub('pmset', 'exit 0')
   if (shell === 'linux') stub('plutil', 'exec python3 -c \'import plistlib,sys; plistlib.load(open(sys.argv[1],"rb"))\' "$2"')
@@ -78,15 +72,15 @@ for (const shell of Object.keys(SHELLS)) {
   const it = (name, fn) => test(shell + ' shell: ' + name, { skip: skipFor(shell) }, fn)
 
   it('the hook really runs under the selected bash', t => {
-    const { run } = fixture(t, shell, { role: 'services' })
+    const { run } = fixture(t, shell, {})
     const r = run({}, 'printf "%s" "$BASH_VERSION"; if shopt -oq posix; then echo " posix"; fi')
     assert.equal(r.status, 0)
     assert.match(r.stdout, shell === 'macos' ? /^3\.2\.57/ : /^[4-9]\./)
     assert.doesNotMatch(r.stdout, /posix/, '/bin/bash on macOS is not in POSIX mode')
   })
 
-  it('services loads the guard from print-disabled output with a leading blank line and a trailing block', t => {
-    const { run, loaded, marker } = fixture(t, shell, { role: 'services' })
+  it('loads the guard from print-disabled output with a leading blank line and a trailing block', t => {
+    const { run, loaded, marker } = fixture(t, shell, {})
     const trailing = '\n\tlogin item associations = {\n\t\t"' + label + '" => disabled\n\t}\n'
     const r = run({ DISABLED: printDisabled + trailing })
     assert.equal(r.status, 0, r.stderr)
@@ -96,7 +90,7 @@ for (const shell of Object.keys(SHELLS)) {
 
   for (const [override, ok] of [['enabled', true], ['false', true], ['disabled', false], ['true', false]]) {
     it('a "' + override + '" override of the guard ' + (ok ? 'permits' : 'blocks') + ' loading', t => {
-      const { run, loaded, marker } = fixture(t, shell, { role: 'services' })
+      const { run, loaded, marker } = fixture(t, shell, {})
       const r = run({ DISABLED: printDisabled.replace('\t}\n', '\t\t"' + label + '" => ' + override + '\n\t}\n') })
       assert.equal(r.status === 0, ok, r.stderr)
       assert.equal(loaded(), ok)
@@ -104,41 +98,11 @@ for (const shell of Object.keys(SHELLS)) {
     })
   }
 
-  // The hook's comment: "A role change requires a fresh account. A stale guard fails commissioning."
-  for (const stale of ['.cron/lock-at-login.sh', 'Library/LaunchAgents/' + label + '.plist']) {
-    it('agent fails commissioning when a stale ' + stale.split('/').pop() + ' exists', t => {
-      const { run, home, marker } = fixture(t, shell, { role: 'agent' })
-      mkdirSync(join(home, stale, '..'), { recursive: true })
-      writeFileSync(join(home, stale), '')
-      const r = run()
-      assert.notEqual(r.status, 0, 'a stale guard must fail the agent apply')
-      assert.ok(existsSync(marker))
-    })
-  }
-
-  it('agent fails commissioning when the guard job is already loaded', t => {
-    const { run, home, marker } = fixture(t, shell, { role: 'agent' })
-    writeFileSync(join(home, 'loaded'), '')
-    assert.notEqual(run().status, 0)
-    assert.ok(existsSync(marker))
-  })
-
-  // README: services runs `defaults -currentHost write com.apple.screensaver idleTime -int 300`
-  // and the hook verifies the value it reads back.
-  for (const value of ['0', '600', '']) {
-    it('services fails when idleTime reads back as ' + JSON.stringify(value) + ' instead of 300', t => {
-      const { run, marker } = fixture(t, shell, { role: 'services' })
-      const r = run({ IDLE_VALUE: value })
-      assert.notEqual(r.status, 0, 'an unverified idle time must fail the services apply')
-      assert.ok(existsSync(marker))
-    })
-  }
-
   for (const [policy, ok] of [[immediate, true], ['screenLock delay is immediate', true], [lockOff, false],
     ['2026-11-29 02:05:07.658 sysadminctl[1:2] screenLock delay is 300 seconds', false], [immediate + '\n' + lockOff, false]]) {
-    it('services lock policy ' + JSON.stringify(policy.slice(-30)) + (ok ? ' passes' : ' fails'), t => {
-      const { run, calls, marker } = fixture(t, shell, { role: 'services' })
-      const r = run({ POLICY: policy })
+    it('lock policy ' + JSON.stringify(policy.slice(-30)) + (ok ? ' passes' : ' fails'), t => {
+      const { run, calls, marker } = fixture(t, shell, {})
+      const r = run({ PROBE: 'rdegges', PROBE_RC: '0', POLICY: policy })
       assert.equal(r.status === 0, ok, r.stderr)
       // The RunAtLoad run sleeps the display once. A failing policy fails that
       // run, so the bootstrap fails the hook before --check.
@@ -197,12 +161,10 @@ for (const shell of Object.keys(SHELLS)) {
     })
   }
 
-  for (const role of ['services', 'agent', 'agnt']) {
-    it(role + ' without a GUI session fails closed with a marker', t => {
-      const { run, marker, loaded } = fixture(t, shell, { role })
-      assert.notEqual(run({ NOGUI: '1' }).status, 0)
-      assert.ok(existsSync(marker))
-      assert.equal(loaded(), false)
-    })
-  }
+  it('an invalid role without a GUI session fails closed with a marker', t => {
+    const { run, marker, loaded } = fixture(t, shell, { role: 'agnt' })
+    assert.notEqual(run({ NOGUI: '1' }).status, 0)
+    assert.ok(existsSync(marker))
+    assert.equal(loaded(), false)
+  })
 }

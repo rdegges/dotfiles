@@ -36,14 +36,12 @@ alias pyc="rm *.pyc"
 # Node helpers.
 alias nt="npm test"
 
-{{ if has $role (list "legacy" "agent") -}}
 # asdf helpers.
 alias aa="asdf current"
 alias ai="asdf install"
 alias ap="asdf plugin list all"
 alias api="asdf plugin add"
 
-{{ end -}}
 {{ if eq $role "legacy" -}}
 # Dotfile helpers.
 alias ca="chezmoi add"
@@ -156,7 +154,6 @@ aws() {
 # Mac helpers.
 alias dstore="find . -name '.DS_Store' -delete"
 
-{{ if has $role (list "legacy" "agent") -}}
 # AI coding agents (launched with permission/approval prompts bypassed).
 alias cc="claude --dangerously-skip-permissions"
 alias cx="codex --dangerously-bypass-approvals-and-sandbox"
@@ -166,5 +163,4 @@ alias cx="codex --dangerously-bypass-approvals-and-sandbox"
 alias agentp="herdr --remote rdegges@mac-server"
 {{ if .work -}}
 alias agentw="herdr --remote rdegges@snyk-server"
-{{ end -}}
 {{ end -}}

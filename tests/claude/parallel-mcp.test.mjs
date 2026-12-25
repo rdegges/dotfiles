@@ -575,8 +575,6 @@ for (const present of [true, false]) {
   })
 }
 
-for (const role of ['services', 'agent']) {
-  test(role + ' renders an empty Parallel registration hook', () => {
-    assert.equal(execTemplate({ role, work: false, chezmoi: { os: 'darwin' } }).trim(), '')
-  })
-}
+test('agent renders an empty Parallel registration hook', () => {
+  assert.equal(execTemplate({ role: 'agent', work: false, chezmoi: { os: 'darwin' } }).trim(), '')
+})

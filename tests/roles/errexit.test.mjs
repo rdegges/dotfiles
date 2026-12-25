@@ -95,7 +95,7 @@ test('set -e scripts and README bash blocks handle every [[ ]] assertion', () =>
 testShells('rendered Darwin hooks parse and handle [[ ]] under errexit', (t, bash) => {
   const hooks = readdirSync(source).filter(file => file.startsWith('run_') && file.endsWith('.sh.tmpl'))
   assert.ok(hooks.includes('run_before_00-session-policy.sh.tmpl'))
-  for (const data of [{}, { work: true }, { homelab: true }, { role: 'agent' }, { role: 'services' }, { role: 'invalid' }]) {
+  for (const data of [{}, { work: true }, { homelab: true }, { role: 'agent' }, { role: 'invalid' }]) {
     for (const file of hooks) {
       const script = render(file, data)
       if (!script) continue

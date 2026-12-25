@@ -408,7 +408,7 @@ test('run_onchange: after_ script, re-runs on Node pin or script change, execs t
   const hook = 'run_onchange_after_install-cloudflare-cli.sh.tmpl'
   assert.match(render(hook), /^#!\/bin\/bash\n/)
   assert.equal(render(hook, { chezmoi: { os: 'linux' } }), '')
-  assert.equal(render(hook, { role: 'services' }), '')
+  assert.equal(render(hook, { role: 'agent' }), '')
   assert.match(onchange, /\{\{ include "dot_tool-versions" \| sha256sum \}\}/)
   assert.match(onchange, /\{\{ include "dot_cron\/executable_cf-update\.sh" \| sha256sum \}\}/)
   assert.match(onchange, /^WAIT_FOR_NETWORK=true exec "\$HOME\/\.cron\/cf-update\.sh"$/m)

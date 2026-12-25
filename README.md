@@ -12,153 +12,12 @@ and Claude, Codex and OpenCode. chezmoi runs no scripts there, writes no
 jobs on those machines. `.chezmoiignore` holds the list. A Linux box works the
 same way, without the zsh files. A work agent box also sets `work = true`.
 
-## Dedicated Mac minis (migration and rollback only)
+Without a role, a machine is `legacy`: an everyday Mac. The hostname grants
+nothing. To change a machine's role, use a fresh account, because the old
+role's apps, jobs and credentials stay on disk.
 
-Use [homelab](https://github.com/rdegges/homelab) for the dedicated Macs.
-Keep the existing services profile active until the console handoff on mac-services.
-After the handoff, the session hook stops a normal apply when it finds
-`~/.cron/ansible-managed`. Keep the old checkout for rollback.
-The instructions below describe the previous setup. Their agent steps no longer
-work from `main`: see [Agent boxes](#agent-boxes).
-
-Use a fresh account or reinstall macOS to change a Mac's role. A role change leaves old apps, jobs and credentials on disk. The hostname grants no privileges. An absent role selects legacy. Legacy keeps the personal, work and homelab package choices.
-
-### Before the first apply
-
-1. Work at the KVM console. Keep automatic login off. Put the agent on its intended isolated VLAN. Leave Screen Sharing and Remote Management off on the agent.
-2. Install the Command Line Tools, Homebrew, Git, chezmoi and Oh My Zsh. Homebrew's installer requests administrator authorization. Use `brew install git chezmoi` after Homebrew is on PATH.
-3. On services, run `sysadminctl -screenLock immediate -password -` in the GUI account. Enter the account password at the prompt. Run `defaults -currentHost write com.apple.screensaver idleTime -int 300`. If system sleep is enabled, run `sudo pmset -a sleep 0`.
-4. Before loading the services snapshot job, connect to `smb://volcanic-nas/private` and `smb://volcanic-nas/video` in Finder. Save the credentials in Keychain and add both shares to Login Items. Follow the [mac-services runbook](https://github.com/rdegges/homelab#mac-services) to restore the Git history and enroll Obsidian Headless. Verify that a recent edit appears in `~/Vault/Personal`. Leave automatic login off until the lock checks below pass.
-5. On agent, run `sysadminctl -screenLock off -password -`, `defaults -currentHost write com.apple.screensaver idleTime -int 0`, and `sudo pmset -a displaysleep 0 sleep 0`. Check `sysadminctl -screenLock status`, `defaults -currentHost read com.apple.screensaver idleTime`, `pmset -g`, and `pmset -g custom`.
-
-### First reviewed checkout
-
-Obtain the full commit ID independently through the review channel. In Bash at the console, set `pin` to that ID and `role` to `services` or `agent`. Run this whole block. The empty Git home isolates the clone from credential helpers, auth headers, URL rewrites and prompts. Use the same anonymous connection on the intended VLAN.
-
-```bash
-(
-  set -eu
-  case "$role" in services|agent) ;; *) exit 2 ;; esac
-  [[ $pin =~ ^[0-9a-f]{40}$ ]] || exit 1
-  src="$HOME/.local/share/chezmoi"
-  [[ ! -e $src && ! -L $src ]] || exit 1
-  rm -f "$HOME/.cron/$role-pull-enabled"
-  scratch=$(mktemp -d)
-  trap 'rm -rf "$scratch"' EXIT
-  git_clean() {
-    env -i PATH="$PATH" HOME="$scratch" GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
-      GIT_ASKPASS=/usr/bin/false GIT_ALLOW_PROTOCOL=https git -c credential.helper= \
-      -c http.extraHeader= -c http.followRedirects=false -c core.hooksPath=/dev/null "$@"
-  }
-  mkdir -p "${src%/*}"
-  git_clean clone --no-checkout https://github.com/rdegges/dotfiles.git "$src"
-  git_clean -C "$src" switch -C main "$pin"
-  git_clean -C "$src" branch --set-upstream-to=origin/main main
-  verify_pin() {
-    local head dirty
-    head=$(git_clean -C "$src" rev-parse --verify HEAD) || return 1
-    dirty=$(git_clean -C "$src" status --porcelain --untracked-files=all) || return 1
-    [[ $head == "$pin" && -z $dirty ]] || return 1
-  }
-  verify_pin
-  chezmoi --source "$src" init --apply --promptChoice role="$role"
-  verify_pin
-  touch "$HOME/.cron/$role-pull-enabled"
-)
-```
-
-Both roles turn off chezmoi's Git auto-commit and auto-push. After a failed first apply, fix the cause at the console. Check the same full ID and clean tree before repeating the init, post-apply check and enable step.
-
-### Replace a checkout at a reviewed pin
-
-At the console, set `role` to this mini's role (`services` or `agent`). Set `pin` to the full commit ID from the review channel. Run this block in Bash.
-
-```bash
-(
-  set -eu
-  case "$role" in services|agent) ;; *) exit 2 ;; esac
-  rm -f "$HOME/.cron/$role-pull-enabled"
-  [[ $pin =~ ^[0-9a-f]{40}$ ]] || exit 1
-  src="$HOME/.local/share/chezmoi"
-  scratch=$(mktemp -d "${src%/*}/.chezmoi-update.XXXXXXXX")
-  trap 'rm -rf "$scratch"' EXIT
-  cd "$scratch" || exit 1
-  git_clean() {
-    env -i PATH="$PATH" HOME="$scratch" GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
-      GIT_ASKPASS=/usr/bin/false GIT_ALLOW_PROTOCOL=https git -c credential.helper= \
-      -c http.extraHeader= -c http.followRedirects=false -c core.hooksPath=/dev/null "$@"
-  }
-  verify_pin() {
-    local head dirty
-    head=$(git_clean -C "$1" rev-parse --verify HEAD) || return 1
-    dirty=$(git_clean -C "$1" status --porcelain --untracked-files=all) || return 1
-    [[ $head == "$pin" && -z $dirty ]] || return 1
-  }
-  git_clean clone --no-checkout https://github.com/rdegges/dotfiles.git "$scratch/review"
-  git_clean -C "$scratch/review" switch -C main "$pin"
-  git_clean -C "$scratch/review" branch --set-upstream-to=origin/main main
-  verify_pin "$scratch/review"
-  backup="$src.replaced-$(date +%Y%m%d%H%M%S)"
-  [[ ! -e $backup && ! -L $backup ]] || exit 1
-  mv "$src" "$backup"
-  mv "$scratch/review" "$src"
-  verify_pin "$src"
-  chezmoi --source "$src" apply
-  verify_pin "$src"
-  touch "$HOME/.cron/$role-pull-enabled"
-)
-```
-
-If the hourly pull keeps refusing a dirty, diverged or misconfigured checkout, use this block to recover either mini. It keeps the old checkout as a backup. To migrate the agent Mac from detached commit `3970daf`, run the block once with `role=agent` and `pin` set to this change's merge commit or later.
-
-The hourly job reads `~/.cron/services-pull-enabled` on services and `~/.cron/agent-pull-enabled` on agent. The enable file records a successful console apply. It provides no security boundary.
-
-By owner choice, the agent Mac fast-forwards `main` hourly. Its GitHub token grants write access to every personal repository, including `dotfiles`, and never expires. The `dotfiles` repository has no branch protection on `main`. After a merge or direct push, the Mac runs the changes without further human review. The hourly `apply --force` intentionally overwrites hand edits to managed files. Agents should edit dotfiles in a separate clone under `~/Code` and submit changes through pull requests.
-
-A passing pre-pull check means the checkout was clean, on `main` tracking `origin/main`, and fetched anonymously from the public HTTPS URL at pull time. The job checks the source path and both the literal and effective origin URLs. These checks catch checkout drift. They cannot establish that the Mac is uncompromised. Local agents run as the same user with permission checks off. They can edit `~/.cron/chezmoi-update.sh`, the LaunchAgent plist, the chezmoi configuration and the enable file.
-
-### Outside Homebrew
-
-| Services | Agent |
-|---|---|
-| Activate Downie 4 and Permute 4. | Homebrew installs ChatGPT, Claude, DeepSeek Harness and Obsidian. Check that `/Applications/Herdr.app` exists. |
-| Install Transloader and Controller for HomeKit from the Mac App Store. Configure iCloud, HomeKit, Tailscale and required app Login Items. | Obtain Apple's signed Xcode `.xip` on a trusted Mac. Transfer it directly, expand it and place Xcode in Applications. Keep the NAS disconnected. |
-| The Tailscale cask installs a privileged package. Approve it at the console. | Docker Desktop can request administrator authorization for links in `/usr/local` and optional privileged helpers. |
-| Open a new interactive shell to see red `.FAILED` markers. Read the corresponding log in `~/.cron/logs`. For a failed unattended bundle, rerun `chezmoi apply` at the console. A successful retry clears the job marker. | Run `sudo xcode-select --switch /Applications/Xcode.app/Contents/Developer` and `sudo xcodebuild -runFirstLaunch`. If Xcode requests license acceptance, read it and run `sudo xcodebuild -license` interactively. Check `xcodebuild -version` and start a simulator. |
-| The watchdog reports failures through markers. There is no mail enrollment. | Sign in to Claude and Codex locally. Set up Computer Use and its macOS permissions. Set up Obsidian Sync for the Personal vault. |
-
-Of the two minis, only agent installs Claude Code and the pkms plugin.
-
-### Accept each mini at the console
-
-1. On services, check `launchctl print gui/$UID/com.rdegges.lock-at-login`. Run `~/.cron/lock-at-login.sh`, wake the display, and verify it asks for the password immediately.
-2. Enable automatic login under supervision. Reboot three times. Record the time from the first visible desktop to the credential challenge each time. Each must be at most ten seconds. Wake the display without signing in and verify that the desktop stays locked. A user LaunchAgent starts after login, so there is a short exposure window.
-3. While locked, complete a Transloader download to the NAS, exercise a HomeKit control, and verify Obsidian Sync. After unlocking, verify that five idle minutes require a password. If any check fails, turn automatic login off before leaving. Repeat after macOS changes the lock behavior.
-4. Observe a scheduled services pull at :15, a Personal vault commit at :05, a watchdog check, and the 10:00 update. Inspect their logs and the vault history. Temporarily remove the pull-enable file for one scheduled run. Confirm a new shell displays `chezmoi.FAILED`, restore the file, and check recovery on the next run.
-5. On agent, create `~/Code`, open Claude there, accept its trust prompt, and start a real remote session. Check the lock plist, lock script and loaded label are absent. After reboot and more than five idle minutes, run a real Computer Use action. Confirm Screen Sharing and Remote Management remain off. Check that `launchctl print gui/$UID/com.rdegges.chezmoi` shows the job loaded. Watch one pull at :15. Remove `~/.cron/agent-pull-enabled` for one run and check that a new shell displays `chezmoi.FAILED`. Restore the enable file and check that the next run clears the marker.
-
-### Herdr on the agent mini
-
-The Herdr CLI server starts at login without opening a terminal window. It depends on automatic login on the agent mini: without it, nothing starts after a reboot until someone logs in at the console.
-Herdr 0.9.5 needs a pseudoterminal because it has no headless start for a detached server and saved SSH machines reject `herdr server`.
-The login job starts the client, waits for the detached server, then hangs up the client.
-Changes to the plist or wrapper take effect at the next login or kickstart.
-When an hourly apply reloads the job, the wrapper leaves any running server alone.
-
-After a reboot, check the saved SSH machine from the MacBook:
-
-1. On the mini, run `herdr status server --json`. Check that `running` and `capabilities.detached_server_daemon` are both `true`.
-2. On the MacBook, use `herdr machine status` to check that the saved machine is reachable. Open a pane on it.
-3. In that pane, read a known login keychain item with `security find-generic-password -s "$service" -w >/dev/null`. Check that `echo $?` prints `0`. Repeat the same read over bare SSH and check that it exits nonzero.
-4. In the pane, `launchctl managername` prints `Background` on the mini, as Herdr documents. The login job itself runs in Aqua.
-5. On the mini, check that the Herdr server has no TCP listener. Check that `ls -l ~/.config/herdr/{herdr,herdr-client}.sock` shows `srw-------` for both sockets.
-6. Check that an hourly reload leaves the server alone. On the mini, with the server running and the pane from step 2 still open, run `launchctl bootout gui/$UID/com.rdegges.herdr-server` and then `launchctl bootstrap gui/$UID ~/Library/LaunchAgents/com.rdegges.herdr-server.plist`. Check that `~/.cron/logs/herdr-server.log` says `already running; left alone`, that `herdr status server --json` still shows `running` and `capabilities.detached_server_daemon` as `true`, and that the pane is still open.
-
-After a crash or an incompatible Herdr upgrade, stop any running server with `herdr server stop`.
-Then run `launchctl kickstart gui/$UID/com.rdegges.herdr-server` on the mini. This also works over SSH.
-If you run `herdr machine add` over SSH while the server is down, its panes lack keychain access.
-Use the same stop and kickstart commands to recover.
-There is no automatic restart hook because a restart ends every pane and agent on the machine.
+Ansible also owns the dedicated Macs in homelab. If `~/.cron/ansible-managed`
+exists, the session hook stops the apply before it changes anything.
 
 ## Legacy usage
 
@@ -234,7 +93,7 @@ The Docker report names each macOS skip, checks the separate Himalaya probe, and
 GitHub Actions runs both suites on each pull request and each push to `main`: **Linux tests** runs the Docker command above, and **macOS target shells** runs the macOS cases. Merge only when both pass.
 The workflow runs the macOS cases with Apple's shells and system tools and requires zero skips.
 Its fidelity checks compare both shells with the recorded macOS 27.2.1 results.
-Check login, locking, reboots, Homebrew bundles and VLAN access during commissioning.
+Check login, locking, reboots and Homebrew bundles by hand on a real Mac.
 
 
 ## Scheduled jobs (launchd)
@@ -564,7 +423,7 @@ rm -f ~/Library/LaunchAgents/com.rdegges.claude-remote-control.plist ~/.cron/cla
 
 ## Bootstrap
 
-For an existing legacy workflow, inspect the reviewed checkout and run `bash bootstrap.sh legacy` at the console. The script creates an SSH key. Dedicated minis use the pinned HTTPS procedure above.
+For an existing legacy workflow, inspect the reviewed checkout and run `bash bootstrap.sh legacy` at the console. The script creates an SSH key.
 
 ## Work vs. personal machines
 
@@ -734,8 +593,7 @@ The only per-machine step is `cf auth login`. `cf` keeps its own credentials, ou
   Claude skill, not a copy. chezmoi manages only those links; the rest of
   `~/.agents/skills` belongs to the `skills` tool (`dot_agents/skills.txt`).
 - **herdr** — terminal multiplexer for AI agents. The Homebrew formula is the
-  `herdr` CLI. Agent uses the separate `herdr-app` cask for `/Applications/Herdr.app`. Legacy Macs use the app’s own
-  updater. The agent shells are children of `herdr-core hold`, which launchd
+  `herdr` CLI. The Herdr app updates itself. The agent shells are children of `herdr-core hold`, which launchd
   owns, so a quit of Herdr.app does not end the sessions. The launch of
   Herdr.app restarts `herdr-core --hc-launchd`, a broker that owns no shell, and
   applies a staged update.
@@ -813,7 +671,7 @@ guard that way. Remove the export to get the guard back.
 
 [rstack](https://github.com/rdegges/rstack) is my personal registry of Claude
 Code plugins. Only legacy Macs that are not the homelab Mac get it: the
-personal and the work laptop. The services, agent, and homelab Macs and Linux
+personal and the work laptop. The agent and homelab Macs and Linux
 never get it.
 
 - **What is installed.** `.chezmoitemplates/claude-settings.json` declares the `rstack`

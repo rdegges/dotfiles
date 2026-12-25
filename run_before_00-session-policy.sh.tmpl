@@ -1,5 +1,5 @@
-{{- if eq .chezmoi.os "darwin" -}}
 {{- $role := includeTemplate ".chezmoitemplates/machine-role" . -}}
+{{- if and (eq .chezmoi.os "darwin") (ne $role "agent") -}}
 #!/bin/bash
 set -eu
 if [[ -e $HOME/.cron/ansible-managed ]]; then
@@ -13,14 +13,6 @@ script="$HOME/.cron/lock-at-login.sh"
 mkdir -p "$HOME/.cron/logs"
 marker="$HOME/.cron/logs/session-policy.FAILED"
 trap 'printf "%s\n" "session-policy: check GUI registration and Lock Screen settings at the console" > "$marker"' ERR
-{{ if eq $role "agent" -}}
-# A role change requires a fresh account. A stale guard fails commissioning.
-[[ ! -e $plist && ! -L $plist && ! -e $script && ! -L $script ]] || false
-launchctl print "$domain" >/dev/null
-rc=0
-launchctl print "$domain/$label" >/dev/null 2>&1 || rc=$?
-[[ $rc == 113 ]] || false
-{{ else -}}
 mkdir -p "${plist%/*}"
 staged=$(mktemp "$HOME/.cron/.lock-script.XXXXXX")
 staged_plist=$(mktemp "${plist%/*}/.lock-plist.XXXXXX")
@@ -39,7 +31,7 @@ changed=false
 if ! cmp -s "$staged_plist" "$plist"; then mv -f "$staged_plist" "$plist"; changed=true; fi
 {{ if hasPrefix "invalid" $role -}}
 printf '%s\n' '{{ $role }}' >&2
-{{ else if eq $role "legacy" -}}
+{{ else -}}
 if ! launchctl print "$domain" >/dev/null 2>&1; then
     printf '%s\n' 'session-policy: skipped loading the guard because there is no GUI session. launchd loads it at the next login.' > "$marker"
     exit 0
@@ -67,16 +59,10 @@ else
     [[ $rc == 0 ]] || false
 fi
 launchctl print "$domain/$label" >/dev/null
-{{ if eq $role "services" -}}
-defaults -currentHost write com.apple.screensaver idleTime -int 300
-idle_time=$(defaults -currentHost read com.apple.screensaver idleTime)
-[[ $idle_time == 300 ]] || false
-{{ end -}}
 "$script" --check
 {{ if hasPrefix "invalid" $role -}}
 printf '%s\n' '{{ $role }}' > "$marker"
 exit 1
-{{ end -}}
 {{ end -}}
 rm -f "$marker"
 {{ end -}}
