@@ -150,14 +150,14 @@ for (const data of [{}, { role: 'legacy' }, { role: 'legacy', work: true }]) {
     mkdirSync(join(home, '.agents'))
     mkdirSync(join(home, '.asdf/shims'), { recursive: true })
     const calls = join(home, 'calls')
-    // Each stub reads stdin: a tool that did so used to swallow the rest of the list.
+    // The last line of each list has no newline. Each stub reads stdin: a tool that did so used to swallow the rest of the list.
     const stub = (tool) => '#!/bin/sh\ncat >/dev/null\nprintf "%s\\n" "' + tool + ' $*" >> "$HOME/calls"\ncase "$*" in *"${FAIL:-none}"*) exit 7 ;; esac\n'
     writeFileSync(join(home, 'asdf'), stub('asdf'), { mode: 0o755 })
     // npx exists only as a shim, as on a new Mac.
     writeFileSync(join(home, '.asdf/shims/npx'), stub('npx'), { mode: 0o755 })
     const run = (env = {}, path = home + ':') => {
-      writeFileSync(join(home, '.tool-versions'), '# pins\npython 3.1t\nnodejs 1.2.3\n')
-      writeFileSync(join(home, '.agents/skills.txt'), '# skills\n\none/skill\ntwo/skill # note\n')
+      writeFileSync(join(home, '.tool-versions'), '# pins\npython 3.1t\nnodejs 1.2.3')
+      writeFileSync(join(home, '.agents/skills.txt'), '# skills\n\none/skill\ntwo/skill')
       writeFileSync(calls, '')
       const r = spawnSync(bash, [], { input: script, encoding: 'utf8', env: { HOME: home, PATH: path + '/usr/bin:/bin', ...env } })
       return { ...r, calls: readFileSync(calls, 'utf8').trim().split('\n') }

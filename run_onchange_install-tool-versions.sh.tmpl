@@ -17,14 +17,16 @@
 #
 # One failure does not stop the rest, but the script then exits 1. chezmoi
 # records a run_onchange_ script as done only when it exits 0, so the next apply
-# tries again, and chezmoi.FAILED shows until everything is installed.
+# tries again, and chezmoi.FAILED shows until everything is installed. During the
+# first apply on a new Mac the hourly job is not loaded yet: run `chezmoi apply`
+# again by hand.
 set -uo pipefail
 
 failed=()
 
 if command -v asdf >/dev/null 2>&1; then
   echo "Installing pinned asdf tool versions from ~/.tool-versions ..."
-  while read -r tool version _; do
+  while read -r tool version _ || [ -n "$tool" ]; do
     case "$tool" in ''|\#*) continue ;; esac
     asdf plugin add "$tool" >/dev/null 2>&1 < /dev/null || true
     asdf install "$tool" "$version" < /dev/null || failed+=("$tool $version")
@@ -38,7 +40,7 @@ export PATH="$HOME/.asdf/shims:$PATH"
 # Each non-comment, non-blank line is a skill source. The `skills` tool owns its
 # own lock file (~/.agents/.skill-lock.json); we only drive the desired set here.
 if command -v npx >/dev/null 2>&1; then
-  while read -r source _; do
+  while read -r source _ || [ -n "$source" ]; do
     case "$source" in ''|\#*) continue ;; esac
     echo "Installing skill: $source"
     npx skills add "$source" -g -y 2>&1 < /dev/null || failed+=("skill $source")
