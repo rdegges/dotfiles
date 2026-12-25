@@ -13,10 +13,8 @@
 //   ~/.cron/rstack-plugins.txt, sorted and once each; a corrupt line is
 //   dropped and the JSON stays valid; a list file that is a directory, a FIFO
 //   or not readable by everyone renders only write-like-me and does not fail;
-//   every other key equals the homelab render. The homelab, agent, services
-//   (rendered directly, past .chezmoiignore) and Linux renders have no
-//   "rstack" text and an empty hook, and a real services apply writes no
-//   ~/.claude.
+//   every other key equals the homelab render. The homelab, agent
+//   and Linux renders have no "rstack" text and an empty hook.
 // - the rendered hook, run by bash (and by Apple's /bin/bash 3.2 on the macOS
 //   runner) against a stub CLI, makes the expected calls in order, at user
 //   scope, with HTTPS forced and CLAUDE_CONFIG_DIR unset; waits one apply for a
@@ -167,7 +165,7 @@ for (const [size, want] of [[65536, true], [65537, false]]) {
   })
 }
 
-for (const data of [{ homelab: true }, { role: 'agent' }, { role: 'services' }, { chezmoi: { os: 'linux' } }]) {
+for (const data of [{ homelab: true }, { role: 'agent' }, { chezmoi: { os: 'linux' } }]) {
   test(`${JSON.stringify(data)}: settings have no rstack text and the hook renders empty, even with a list file`, () => {
     const text = renderWith(SETTINGS, data, 'second\n')
     JSON.parse(text)
@@ -176,22 +174,16 @@ for (const data of [{ homelab: true }, { role: 'agent' }, { role: 'services' }, 
   })
 }
 
-for (const role of ['services', 'legacy']) {
-  test(`a real apply --force as ${role} ${role === 'services' ? 'writes no ~/.claude' : 'writes the rstack entries'}`, (t) => {
-    const home = mkdtempSync(join(tmpdir(), 'rstack-apply-'))
-    t.after(() => rmSync(home, { recursive: true, force: true }))
-    execFileSync('chezmoi', ['-S', source, '-D', home, '--no-tty', '--override-data',
-      JSON.stringify({ role, work: false, chezmoi: { os: 'darwin' } }), 'apply', '--force', '--exclude=scripts,externals'],
-    { env: { HOME: home, PATH: process.env.PATH }, encoding: 'utf8' })
-    if (role === 'services') {
-      assert.equal(existsSync(join(home, '.claude')), false)
-      return
-    }
-    const settings = JSON.parse(readFileSync(join(home, '.claude/settings.json'), 'utf8'))
-    assert.deepEqual(settings.extraKnownMarketplaces.rstack, ENTRY)
-    assert.deepEqual(rstackIds(settings), ['write-like-me@rstack'])
-  })
-}
+test('a real apply --force writes the rstack entries', (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'rstack-apply-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  execFileSync('chezmoi', ['-S', source, '-D', home, '--no-tty', '--override-data',
+    JSON.stringify({ work: false, chezmoi: { os: 'darwin' } }), 'apply', '--force', '--exclude=scripts,externals'],
+  { env: { HOME: home, PATH: process.env.PATH }, encoding: 'utf8' })
+  const settings = JSON.parse(readFileSync(join(home, '.claude/settings.json'), 'utf8'))
+  assert.deepEqual(settings.extraKnownMarketplaces.rstack, ENTRY)
+  assert.deepEqual(rstackIds(settings), ['write-like-me@rstack'])
+})
 
 // --- the hook against a stub CLI -------------------------------------------------
 

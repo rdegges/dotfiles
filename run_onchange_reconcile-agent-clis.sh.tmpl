@@ -1,5 +1,4 @@
-{{- $role := includeTemplate ".chezmoitemplates/machine-role" . -}}
-{{- if and (has $role (list "legacy" "agent")) (eq .chezmoi.os "darwin") -}}
+{{- if and (eq (includeTemplate ".chezmoitemplates/machine-role" .) "legacy") (eq .chezmoi.os "darwin") -}}
 #!/bin/bash
 # Keep the chezmoi-managed Codex and Claude Code CLIs the ONLY copies on this
 # machine. Canonical sources:

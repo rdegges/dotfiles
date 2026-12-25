@@ -4,7 +4,7 @@
 {{- if $named -}}
 {{- $role = includeTemplate ".chezmoitemplates/machine-role" $data -}}
 {{- if not (hasPrefix "invalid" $role) -}}
-{{- $_ := set $data "role" (promptChoiceOnce . "role" "role" (list "legacy" "services" "agent") "legacy") -}}
+{{- $_ := set $data "role" (promptChoiceOnce . "role" "role" (list "legacy" "agent") "legacy") -}}
 {{- $role = includeTemplate ".chezmoitemplates/machine-role" $data -}}
 {{- end -}}
 {{- end -}}

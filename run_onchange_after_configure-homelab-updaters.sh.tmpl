@@ -1,5 +1,4 @@
-{{- $role := includeTemplate ".chezmoitemplates/machine-role" . -}}
-{{- if or (eq $role "services") (and (eq $role "legacy") (index . "homelab")) -}}
+{{- if and (eq (includeTemplate ".chezmoitemplates/machine-role" .) "legacy") (index . "homelab") -}}
 #!/bin/bash
 # Homelab server Mac only: this renders empty, so chezmoi does not run it,
 # unless `homelab` is true. Not listed in .chezmoiignore.

@@ -1,7 +1,4 @@
 {
-  "tests/brew/work-brewfile.test.mjs": [
-    "macos bash: services bundles and trusts only its manifest; missing brew and failed bundle write the marker"
-  ],
   "tests/claude/agents-md.test.mjs": [
     "macos bash: apply replaces the old rules files with links to ~/.agents/AGENTS.md"
   ],
@@ -20,15 +17,7 @@
     "macos bash: not registered: adds the server at user scope with the exact arguments, exit 0"
   ],
   "tests/cron/app-update.test.mjs": [
-    "macos bash: run script: {\"homelab\":true}: writes SUEnableAutomaticChecks and SUAutomaticallyUpdate = true for Downie's bundle id, reads both back",
-    "macos bash: run script: {\"role\":\"services\"}: writes SUEnableAutomaticChecks and SUAutomaticallyUpdate = true for Downie's bundle id, reads both back"
-  ],
-  "tests/cron/chezmoi-update.test.mjs": [
-    "macos sh: role argument [\"legacy\"] is rejected with a marker and no chezmoi call",
-    "macos sh: role argument [\"services\",\"extra\"] is rejected with a marker and no chezmoi call",
-    "macos sh: role argument [\"agent\",\"extra\"] is rejected with a marker and no chezmoi call",
-    "macos sh: role argument [\"\"] is rejected with a marker and no chezmoi call",
-    "macos sh: role argument [\"Services\"] is rejected with a marker and no chezmoi call"
+    "macos bash: run script: writes SUEnableAutomaticChecks and SUAutomaticallyUpdate = true for Downie's bundle id, reads both back"
   ],
   "tests/cron/claude-remote-control.test.mjs": [
     "wrapper (macos-sh): network down at login skips claude and preserves homelab mail state",
@@ -52,41 +41,6 @@
     "macos bash: restart: from inside the server (its pid is a parent): only print, exit 1, a marker",
     "macos bash: restart: the server runs under another process: restarted, even with XPC_SERVICE_NAME set to its label"
   ],
-  "tests/cron/herdr-server.test.mjs": [
-    "macos sh: missing herdr writes FAILED",
-    "macos sh: a running server is left alone regardless of its capabilities",
-    "macos sh: detached server readiness and client cleanup: ready",
-    "macos sh: detached server readiness and client cleanup: stopped",
-    "macos sh: detached server readiness and client cleanup: attached",
-    "macos sh: detached server readiness and client cleanup: invalid",
-    "macos sh: detached server readiness and client cleanup: hung",
-    "macos sh: detached server readiness and client cleanup: ignore-hup",
-    "macos sh: pty size fails closed: set-fails",
-    "macos sh: pty size fails closed: wrong-size",
-    "macos bash: missing herdr writes FAILED",
-    "macos bash: a running server is left alone regardless of its capabilities",
-    "macos bash: detached server readiness and client cleanup: ready",
-    "macos bash: detached server readiness and client cleanup: stopped",
-    "macos bash: detached server readiness and client cleanup: attached",
-    "macos bash: detached server readiness and client cleanup: invalid",
-    "macos bash: detached server readiness and client cleanup: hung",
-    "macos bash: detached server readiness and client cleanup: ignore-hup",
-    "macos bash: pty size fails closed: set-fails",
-    "macos bash: pty size fails closed: wrong-size",
-    "macos sh: a hung first status probe fails within the budget and starts no client",
-    "macos sh: a failing first status probe counts as no server and starts the client",
-    "macos sh: a client that exits before the server is ready fails fast without a hangup",
-    "macos sh: a server that becomes ready after several probes succeeds",
-    "macos sh: an unusable TMPDIR fails closed before any probe",
-    "macos bash: a hung first status probe fails within the budget and starts no client",
-    "macos bash: a failing first status probe counts as no server and starts the client",
-    "macos bash: a client that exits before the server is ready fails fast without a hangup",
-    "macos bash: a server that becomes ready after several probes succeeds",
-    "macos bash: an unusable TMPDIR fails closed before any probe",
-    "macos sh: real plutil reads herdr status JSON: ready",
-    "macos sh: real plutil reads herdr status JSON: already",
-    "macos sh: real plutil reads herdr status JSON: attached"
-  ],
   "tests/cron/launch-agents.test.mjs": [
     "macos bash: loader: fresh machine: bootstraps every agent from ~/Library/LaunchAgents, exits 0, makes ~/.cron/logs",
     "macos bash: retire: `crontab -l` empty: no removal, marker cleared, exit 0",
@@ -95,22 +49,10 @@
   ],
   "tests/cron/lock-at-login-macos-shell.test.mjs": [
     "macos shell: the hook really runs under the selected bash",
-    "macos shell: services loads the guard from print-disabled output with a leading blank line and a trailing block",
     "macos shell: a \"enabled\" override of the guard permits loading",
     "macos shell: a \"false\" override of the guard permits loading",
     "macos shell: a \"disabled\" override of the guard blocks loading",
     "macos shell: a \"true\" override of the guard blocks loading",
-    "macos shell: agent fails commissioning when a stale lock-at-login.sh exists",
-    "macos shell: agent fails commissioning when a stale com.rdegges.lock-at-login.plist exists",
-    "macos shell: agent fails commissioning when the guard job is already loaded",
-    "macos shell: services fails when idleTime reads back as \"0\" instead of 300",
-    "macos shell: services fails when idleTime reads back as \"600\" instead of 300",
-    "macos shell: services fails when idleTime reads back as \"\" instead of 300",
-    "macos shell: services lock policy \" screenLock delay is immediate\" passes",
-    "macos shell: services lock policy \"screenLock delay is immediate\" passes",
-    "macos shell: services lock policy \"9436:333509] screenLock is off\" fails",
-    "macos shell: services lock policy \"creenLock delay is 300 seconds\" fails",
-    "macos shell: services lock policy \"9436:333509] screenLock is off\" fails",
     "macos shell: legacy {} login probe, new missing-key message: skips",
     "macos shell: legacy {\"role\":\"legacy\"} login probe, new missing-key message: skips",
     "macos shell: legacy {\"homelab\":true} login probe, new missing-key message: skips",
@@ -153,9 +95,13 @@
     "macos shell: legacy {\"work\":true} writes a changed plist for a loaded guard without reloading or locking",
     "macos shell: legacy {\"homelab\":true} without a GUI session installs the guard, records the deferral and exits 0",
     "macos shell: legacy {\"homelab\":true} writes a changed plist for a loaded guard without reloading or locking",
-    "macos shell: services without a GUI session fails closed with a marker",
-    "macos shell: agent without a GUI session fails closed with a marker",
-    "macos shell: agnt without a GUI session fails closed with a marker"
+    "macos shell: loads the guard from print-disabled output with a leading blank line and a trailing block",
+    "macos shell: lock policy \" screenLock delay is immediate\" passes",
+    "macos shell: lock policy \"screenLock delay is immediate\" passes",
+    "macos shell: lock policy \"9436:333509] screenLock is off\" fails",
+    "macos shell: lock policy \"creenLock delay is 300 seconds\" fails",
+    "macos shell: lock policy \"9436:333509] screenLock is off\" fails",
+    "macos shell: an invalid role without a GUI session fails closed with a marker"
   ],
   "tests/cron/lock-at-login.test.mjs": [
     "macos bash: a handoff to Ansible stops apply before any login changes",
@@ -173,39 +119,29 @@
     "macos bash: legacy login probe: contradiction",
     "macos bash: legacy login probe: timeout",
     "macos bash: failed commissioning leaves a marker {\"DISABLED_RC\":\"1\"}",
-    "macos bash: failed commissioning leaves a marker {\"IDLE_READ_RC\":\"1\"}",
     "macos bash: failed commissioning leaves a marker {\"BROKEN\":\"1\"}",
     "macos bash: failed commissioning leaves a marker {\"POLICY\":\"unknown\"}",
     "macos bash: failed commissioning leaves a marker {\"POLICY\":\"2026-11-29 20:47:00.318 sysadminctl[51040:6484650] screenLock delay is immediate\\n2026-11-29 02:05:07.658 sysadminctl[19436:333509] screenLock is off\"}",
-    "macos bash: agent checks for a stale guard; invalid roles install protection and fail",
     "macos bash: a missing pmset marks a failed login",
-    "macos bash: rejected init --apply installs the guard before other work for work = false\nrole = \"agnt\"",
-    "macos bash: rejected init --apply installs the guard before other work for work = false\nrole = { name = \"agent\" }",
-    "macos bash: rejected init --apply installs the guard before other work for work = true",
     "macos bash: legacy apply with automatic login off never sleeps the display or queries the lock policy {}",
     "macos bash: legacy apply with automatic login off never sleeps the display or queries the lock policy {\"role\":\"legacy\"}",
     "macos bash: legacy apply with automatic login on fails closed until the password is required immediately",
-    "macos bash: apply restores a tampered lock script and reloads a changed plist",
     "macos bash: an existing \"enabled\" launchd override permits the guard",
     "macos bash: an existing \"false\" launchd override permits the guard",
     "macos bash: an existing \"disabled\" launchd override blocks the guard",
     "macos bash: an existing \"true\" launchd override blocks the guard",
-    "macos bash: agent refuses a stale lock script left from another role",
     "macos bash: a trailing login item associations block does not block the guard",
     "macos bash: unrelated service lines and repeated enabled overrides do not block the guard",
     "macos bash: a legacy apply without an Aqua session is not blocked by the guard hook",
     "macos bash: a changed legacy plist takes effect at the next login",
     "macos bash: unrelated diagnostic lines do not hide an immediate lock policy",
-    "macos bash: services fails the apply hook with a marker when no Aqua session exists",
-    "macos bash: agent fails the apply hook with a marker when no Aqua session exists",
-    "macos bash: agnt fails the apply hook with a marker when no Aqua session exists"
-  ],
-  "tests/cron/tailscale-watchdog.test.mjs": [
-    "macos sh: services reports an outage and recovery through the marker with a mail executable present"
-  ],
-  "tests/cron/update.test.mjs": [
-    "macos sh: agent daily job ignores excluded executables even when installed",
-    "macos sh: services daily job ignores excluded executables even when installed"
+    "macos bash: invalid roles install protection and fail",
+    "macos bash: an invalid role reloads a changed guard at once",
+    "macos bash: rejected init --apply installs the guard before other work for work = \"yes\"",
+    "macos bash: apply restores a tampered lock script and a changed plist",
+    "macos bash: an invalid role fails the apply hook with a marker when no Aqua session exists",
+    "macos bash: rejected init --apply installs the guard before other work for work = false\nrole = \"agnt\"",
+    "macos bash: rejected init --apply installs the guard before other work for work = false\nrole = { name = \"agent\" }"
   ],
   "tests/cron/vault-snapshot.test.mjs": [
     "macos sh: strict snapshots require a restored Personal worktree and mark every Git failure until recovery"
@@ -217,57 +153,14 @@
     "macos bash: claude-code installer propagates a failed download through the pipeline",
     "macos bash: codex installer propagates a failed download through the pipeline",
     "macos bash: himalaya installer propagates a failed download through the pipeline",
-    "macos bash: agent Cloudflare install passes the shim path and returns the updater status"
+    "macos bash: the Cloudflare install skips the network wait and returns the updater status"
   ],
   "tests/roles/macos-shell-fidelity.test.mjs": [
     "the macOS stand-in bash matches recorded macOS /bin/bash errexit behaviour",
     "the macOS stand-in sh matches recorded macOS /bin/sh errexit behaviour"
   ],
-  "tests/roles/pinned-checkout.test.mjs": [
-    "macos bash: services first checkout: verified",
-    "macos bash: services first checkout: empty",
-    "macos bash: services first checkout: missing",
-    "macos bash: services first checkout: mismatch",
-    "macos bash: services first checkout: denied",
-    "macos bash: services first checkout: apply failed",
-    "macos bash: services first checkout: dirty after apply",
-    "macos bash: agent first checkout: verified",
-    "macos bash: agent first checkout: empty",
-    "macos bash: agent first checkout: missing",
-    "macos bash: agent first checkout: mismatch",
-    "macos bash: agent first checkout: denied",
-    "macos bash: agent first checkout: apply failed",
-    "macos bash: agent first checkout: dirty after apply",
-    "macos bash: first checkout refuses bad pin before cloning",
-    "macos bash: first checkout refuses existing directory before cloning",
-    "macos bash: first checkout refuses dangling symlink before cloning",
-    "macos bash: services checkout replacement: bad pin",
-    "macos bash: services checkout replacement: branch",
-    "macos bash: services checkout replacement: detached",
-    "macos bash: services checkout replacement: untracked file",
-    "macos bash: services checkout replacement: modified file",
-    "macos bash: services checkout replacement: excluded file",
-    "macos bash: services checkout replacement: skip-worktree",
-    "macos bash: services checkout replacement: hostile core.worktree",
-    "macos bash: services checkout replacement: wrong HEAD",
-    "macos bash: services checkout replacement: apply failed",
-    "macos bash: services checkout replacement: dirty after apply",
-    "macos bash: services checkout replacement: verified",
-    "macos bash: agent checkout replacement: bad pin",
-    "macos bash: agent checkout replacement: branch",
-    "macos bash: agent checkout replacement: detached",
-    "macos bash: agent checkout replacement: untracked file",
-    "macos bash: agent checkout replacement: modified file",
-    "macos bash: agent checkout replacement: excluded file",
-    "macos bash: agent checkout replacement: skip-worktree",
-    "macos bash: agent checkout replacement: hostile core.worktree",
-    "macos bash: agent checkout replacement: wrong HEAD",
-    "macos bash: agent checkout replacement: apply failed",
-    "macos bash: agent checkout replacement: dirty after apply",
-    "macos bash: agent checkout replacement: verified",
-    "macos sh: services fetch fast-forwards moving main only after the first apply arms it",
-    "macos sh: agent fetch fast-forwards moving main only after the first apply arms it",
+  "tests/roles/bootstrap.test.mjs": [
     "macos bash: bootstrap requires an explicit legacy argument before its first installer",
-    "macos bash: a saved dedicated role rejects even bootstrap.sh legacy before generating a key"
+    "macos bash: a saved agent role rejects even bootstrap.sh legacy before generating a key"
   ]
 }

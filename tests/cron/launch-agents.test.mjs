@@ -116,8 +116,6 @@ const SERVICE_AGENTS = {
 }
 const SERVICE_LABELS = Object.keys(SERVICE_AGENTS).map((j) => `com.rdegges.${j}`).sort()
 const LEGACY_HOMELAB_LABELS = [...LABELS, ...HOMELAB_LABELS, ...SERVICE_LABELS].sort()
-const HERDR_LABEL = 'com.rdegges.herdr-server'
-const ALL_LABELS = [...LEGACY_HOMELAB_LABELS, HERDR_LABEL].sort()
 // What a personal Mac that is not the homelab manages: the default render.
 const MANAGED = [...LABELS, ...SERVICE_LABELS].sort()
 // The labels a Mac manages, by its flags (a missing key is false).
@@ -182,7 +180,7 @@ function hostileHome() {
 
 test('agents: exactly one plist template per job, named com.rdegges.<job>.plist.tmpl', () => {
   const files = readdirSync(join(SOURCE, AGENTS_DIR)).sort()
-  assert.deepEqual(files, ALL_LABELS.map((l) => `${l}.plist.tmpl`).sort())
+  assert.deepEqual(files, LEGACY_HOMELAB_LABELS.map((l) => `${l}.plist.tmpl`).sort())
 })
 
 for (const job of Object.keys(AGENTS)) {
@@ -223,7 +221,7 @@ for (const job of Object.keys(AGENTS)) {
   })
 }
 
-// Pin the scheduled and service XML from before the login mode.
+// Pin the scheduled and service XML so a template change cannot alter it.
 const xmlEscape = (s) => s.replace(/&/g, '&amp;').replace(/'/g, '&#39;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&#34;')
 function previousXml(label, { command, schedule }, home) {
   const entries = schedule
@@ -318,19 +316,6 @@ for (const job of Object.keys(SERVICE_AGENTS)) {
     }
   })
 }
-
-test('Herdr runs once at Aqua login with TERM and a fresh log', () => {
-  const plist = parsePlist(execTemplate(read(`${AGENTS_DIR}/${HERDR_LABEL}.plist.tmpl`)))
-  assert.equal(plist.Label, HERDR_LABEL)
-  assert.deepEqual(plist.ProgramArguments, ['/bin/sh', '-c',
-    'TERM=xterm-256color exec "$HOME/.cron/herdr-server.sh" > "$HOME/.cron/logs/herdr-server.log" 2>&1'])
-  assert.equal(plist.RunAtLoad, true)
-  assert.equal(plist.ProcessType, 'Interactive')
-  assert.equal(plist.LimitLoadToSessionType, 'Aqua')
-  assert.deepEqual(Object.keys(plist).sort(), [
-    'EnvironmentVariables', 'Label', 'LimitLoadToSessionType', 'ProcessType', 'ProgramArguments', 'RunAtLoad',
-  ])
-})
 
 test('loader: its services list is exactly the agents whose plist sets KeepAlive', () => {
   const keepAlive = readdirSync(join(SOURCE, AGENTS_DIR))
@@ -433,7 +418,7 @@ test('agents: the app update runs at 02:40-05:40, inside its own 02:00-05:59 win
 })
 
 test('agents: each job file keeps its job comment and only calls the shared template', () => {
-  for (const label of ALL_LABELS) {
+  for (const label of LEGACY_HOMELAB_LABELS) {
     const src = read(`${AGENTS_DIR}/${label}.plist.tmpl`)
     assert.match(src, /^\{\{- \/\* \S[\s\S]*? \*\/ -\}\}\n\{\{ template "launchagent\.plist" \(dict\n/, label)
     assert.match(src, new RegExp(`"label" "${label.replace(/\./g, '\\.')}"\n`), label)
@@ -1255,7 +1240,7 @@ test('loader: A->B->A: service loaded and left alone, then gone (booted out by h
 test('retire: darwin-only after_ script that runs after the loader', () => {
   assert.equal(execTemplate(read(RETIRE), { data: JSON.stringify({ chezmoi: { os: 'linux' } }) }), '')
   assert.match(execTemplate(read(RETIRE), { data: DARWIN }), /^#!\/bin\/bash\n/)
-  assert.equal(execTemplate(read(RETIRE), { data: JSON.stringify({ role: 'services', chezmoi: { os: 'darwin' } }) }), '')
+  assert.equal(execTemplate(read(RETIRE), { data: JSON.stringify({ role: 'agent', chezmoi: { os: 'darwin' } }) }), '')
   assert.match(read(RETIRE), /Delete this script once every machine shows an empty `crontab -l`\./)
   // chezmoi runs after_ scripts in target-name order (the real order is proven
   // by the `chezmoi apply` test below).
@@ -1581,17 +1566,6 @@ test('apply: the hourly job (its own label running, XPC_SERVICE_NAME=0) passes f
     assert.deepEqual(sb.calls(), [])
   } finally {
     sb.cleanup()
-  }
-})
-
-test('apply: the Macs with launchd jobs never load the Herdr login job', t => {
-  for (const role of ['legacy', 'services']) {
-    const sb = applySandbox({ role })
-    t.after(sb.cleanup)
-    const result = sb.apply()
-    assert.equal(result.status, 0, result.stdout + result.stderr)
-    assert.ok(sb.loaded().includes('com.rdegges.chezmoi'))
-    assert.equal(sb.loaded().includes(HERDR_LABEL), false, role)
   }
 })
 

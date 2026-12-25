@@ -285,8 +285,8 @@ const macify = (text, root) =>
     .replace(/(?<![\w./~-])\/(usr\/)?sbin(?![\w.-])/g, (m) => root + m)
     .replace(/(?<![\w./~-])\/usr\/bin\/dscacheutil/g, (m) => root + m)
 
-function renderPlist(job, home, role) {
-  const xml = spawnSync('chezmoi', ['--source', ROOT.pathname, '--destination', home, '--override-data', JSON.stringify({ role }), 'execute-template'], {
+function renderPlist(job, home) {
+  const xml = spawnSync('chezmoi', ['--source', ROOT.pathname, '--destination', home, 'execute-template'], {
     encoding: 'utf8',
     input: read(`private_Library/LaunchAgents/com.rdegges.${job}.plist.tmpl`),
     env: { PATH: process.env.PATH, HOME: home },
@@ -302,7 +302,7 @@ function renderPlist(job, home, role) {
 
 // Deploys every dot_cron script into a sandbox HOME, puts stub macOS tools and
 // stub job tools under root, and runs the job's plist command as launchd would.
-function launchdRun(job, { route, role }) {
+function launchdRun(job, { route }) {
   const base = mkdtempSync(join(tmpdir(), 'wait-launchd-'))
   try {
     const root = join(base, 'root')
@@ -329,7 +329,7 @@ function launchdRun(job, { route, role }) {
     // Job tools, where Homebrew would put them; each logs its call and exits 0.
     for (const t of ['chezmoi', 'npm']) put('/opt/homebrew/bin', t, `#!/bin/sh\necho "${t} $*" >> "$CALLS"\n`)
 
-    const p = renderPlist(job, home, role)
+    const p = renderPlist(job, home)
     assert.deepEqual(p.ProgramArguments.slice(0, 2), ['/bin/sh', '-c'])
     const PATH = [...p.EnvironmentVariables.PATH.split(':').map((d) => root + d), SYS_PATH].join(':')
     const r = spawnSync('/bin/sh', ['-c', p.ProgramArguments[2]], {
@@ -471,9 +471,9 @@ test.todo('PROPOSED CONTRACT: gives up within the timeout plus one probe, even w
   }
 })
 
-for (const [role, job] of [['agent', 'update'], ['services', 'update'], ['services', 'chezmoi']]) {
-  test(role + ' ' + job + ' checks connectivity before maintenance', () => {
-    const r = launchdRun(job, { role, route: ROUTE_NONE })
+for (const job of ['update', 'chezmoi']) {
+  test(job + ' checks connectivity before maintenance', () => {
+    const r = launchdRun(job, { route: ROUTE_NONE })
     assert.equal(r.status, 0, r.log)
     assert.match(r.log, /network not up; skipped/)
     assert.ok(r.calls.includes('route -n get default'))

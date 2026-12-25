@@ -7,53 +7,21 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { render, source } from './render.mjs'
 
-const jobs = {
-  services: ['chezmoi', 'tailscale-watchdog', 'update', 'vault-snapshot'],
-  agent: ['chezmoi', 'claude-remote-control', 'docker-prune', 'herdr-server', 'update'],
-}
-const common = ['00-session-policy', 'preserve-ssh-config', 'install-packages', 'load-launch-agents']
-const hooks = {
-  services: [...common, 'configure-homelab-updaters'],
-  other: ['install-claude-code', 'install-codex', 'install-tool-versions', 'import-vorssaint-settings',
-    'install-cloudflare-cli', 'reconcile-agent-clis', 'zz-restart-claude-remote-control'],
-}
-const legacyOnly = ['add-workos-mcp', 'setup-parallel-mcp', 'install-himalaya', 'retire-crontab', 'install-rstack']
-test('every cron and launchd source has a role classification', () => {
+test('the cron and launchd sources are the known ones', () => {
   const plistNames = readdirSync(join(source, 'private_Library/LaunchAgents')).map(f => f.replace(/^com\.rdegges\.|\.plist\.tmpl$/g, ''))
-  compare(plistNames, new Set([...jobs.agent, ...jobs.services, 'app-update']))
+  compare(plistNames, ['app-update', 'chezmoi', 'claude-remote-control', 'docker-prune',
+    'tailscale-watchdog', 'update', 'vault-snapshot'])
   compare(readdirSync(join(source, 'dot_cron')), ['lib', ...['app-update', 'cf-update', 'chezmoi-update', 'tailscale-watchdog',
-    'herdr-server', 'tool-versions-bump', 'update', 'vault-snapshot', 'wait-for-network'].map(name => 'executable_' + name + '.sh'),
+    'tool-versions-bump', 'update', 'vault-snapshot', 'wait-for-network'].map(name => 'executable_' + name + '.sh'),
     'executable_claude-remote-control.sh.tmpl'])
 })
 
 const compare = (actual, expected) => assert.deepEqual([...actual].sort(), [...expected].sort())
 
 // A change here would make the hourly job try to reload itself on a live Mac.
-for (const role of ['legacy', 'services']) {
-  test(role + ' hourly plist matches the bytes loaded at 984f8c7', () => {
-    const plist = render('private_Library/LaunchAgents/com.rdegges.chezmoi.plist.tmpl',
-      { role, chezmoi: { os: 'darwin', homeDir: '/Users/mini' } })
-    assert.deepEqual(Buffer.from(plist), readFileSync(join(source, 'tests/roles/chezmoi-' + role + '.plist')))
-  })
-}
-
-test('the services hook check rejects a source that enables the Claude installer', t => {
-  const home = mkdtempSync(join(tmpdir(), 'seeded-role-'))
-  t.after(() => rmSync(home, { recursive: true, force: true }))
-  const fixture = join(home, 'src')
-  cpSync(join(source, '.chezmoitemplates'), join(fixture, '.chezmoitemplates'), { recursive: true })
-  const file = 'run_once_install-claude-code.sh.tmpl'
-  const original = readFileSync(join(source, file), 'utf8')
-  const check = () => {
-    const actual = execFileSync('chezmoi', ['-S', fixture, '-D', home, '--override-data',
-      JSON.stringify({ role: 'services', chezmoi: { os: 'darwin' } }), 'cat', join(home, 'install-claude-code.sh')],
-    { env: { HOME: home, PATH: process.env.PATH }, encoding: 'utf8' })
-    assert.equal(actual, '', 'services activated the Claude installer')
-  }
-  writeFileSync(join(fixture, file), original)
-  check()
-  writeFileSync(join(fixture, file), original.replace('list "legacy" "agent"', 'list "legacy" "agent" "services"'))
-  assert.throws(check, /services activated the Claude installer/)
+test('the hourly plist matches the bytes loaded at 984f8c7', () => {
+  const plist = render('private_Library/LaunchAgents/com.rdegges.chezmoi.plist.tmpl', { chezmoi: { os: 'darwin', homeDir: '/Users/mini' } })
+  assert.deepEqual(Buffer.from(plist), readFileSync(join(source, 'tests/roles/chezmoi-legacy.plist')))
 })
 
 for (const work of [false, true]) for (const homelab of [false, true]) {
@@ -73,56 +41,6 @@ for (const work of [false, true]) for (const homelab of [false, true]) {
     const parsed = JSON.parse(execFileSync('python3', ['-c', 'import tomllib,json,sys; print(json.dumps(tomllib.load(open(sys.argv[1],"rb"))))', config]))
     assert.deepEqual(parsed.data, { role: 'legacy', work, homelab })
     assert.deepEqual(parsed.git, { autoCommit: true, autoPush: true })
-  })
-}
-
-for (const role of ['services']) {
-  test(role + ' installs only its classified jobs, hooks and profiles on both applies', t => {
-    const home = mkdtempSync(join(tmpdir(), 'mini-'))
-    t.after(() => rmSync(home, { recursive: true, force: true }))
-    const env = { PATH: process.env.PATH, HOME: home }
-    const data = { chezmoi: { os: 'darwin' } }
-    const cm = (...args) => execFileSync('chezmoi', ['-S', source, '-D', home, '--no-tty', '--override-data', JSON.stringify(data), ...args], { env, encoding: 'utf8' })
-    // init uses the kernel OS while execute-template --init accepts the Darwin override.
-    const config = cm('execute-template', '--init', '--promptChoice', 'role=' + role, '--file', join(source, '.chezmoi.toml.tmpl'))
-    assert.match(config, /autoCommit = false\s+autoPush = false/)
-    assert.match(config, /work = false\s+homelab = false/)
-    assert.ok(config.includes('role = "' + role + '"'))
-    mkdirSync(join(home, '.config/chezmoi'), { recursive: true })
-    writeFileSync(join(home, '.config/chezmoi/chezmoi.toml'), config)
-    const read = file => readFileSync(join(home, file), 'utf8')
-    const managed = cm('managed', '--include=scripts').trim().split('\n')
-    compare(managed.map(f => f.slice(0, -3)), new Set([...hooks.services, ...hooks.other, ...legacyOnly]))
-    compare(managed.filter(f => cm('cat', join(home, f)).length).map(f => f.slice(0, -3)), hooks[role])
-    const loader = cm('cat', join(home, 'load-launch-agents.sh'))
-    compare([...loader.match(/^labels=\(([\s\S]*?)\)/m)[1].matchAll(/'com\.rdegges\.([^']+)'/g)].map(m => m[1]), jobs[role])
-    for (let pass = 0; pass < 2; pass++) {
-      cm('apply', '--force', '--exclude=scripts,externals')
-      const plists = readdirSync(join(home, 'Library/LaunchAgents')).map(f => {
-        const parsed = JSON.parse(execFileSync('python3', ['-c', 'import json,plistlib,sys; print(json.dumps(plistlib.loads(sys.stdin.buffer.read())))'], { input: read('Library/LaunchAgents/' + f) }))
-        const job = parsed.Label.replace('com.rdegges.', '')
-        const cmd = parsed.ProgramArguments.at(-1)
-        if (job === 'update') assert.ok(cmd.includes('update.sh ' + role + ';'))
-        if (job === 'vault-snapshot') assert.ok(cmd.includes('--strict "$HOME/Vault/Personal"'))
-        if (job === 'chezmoi') assert.ok(cmd.includes('chezmoi-update.sh ' + role + ';'))
-        if (job === 'tailscale-watchdog') assert.ok(cmd.includes('--markers-only'))
-        return job
-      })
-      compare(plists, jobs[role])
-      compare(readdirSync(join(home, '.brew')), ['Brewfile.' + role])
-      compare(readdirSync(join(home, '.cron')), ['vault-snapshot.sh', 'tailscale-watchdog.sh', 'chezmoi-update.sh', 'lib', 'update.sh', 'wait-for-network.sh'])
-      for (const path of ['.config/aws', '.config/himalaya', '.agents/skills/work-tracking']) assert.equal(existsSync(join(home, path)), false)
-      for (const path of ['.claude', '.codex', '.agents', '.config/herdr', '.config/opencode', '.config/vorssaint', '.tool-versions'])
-        assert.equal(existsSync(join(home, path)), false, path)
-      assert.doesNotMatch(read('.gitconfig'), /gh auth git-credential/)
-      assert.doesNotMatch(read('.oh-my-zsh/custom/aliases.zsh'), /^alias (ca|ce|ci|cu|bd)=/m)
-    }
-    mkdirSync(join(home, '.config/parallel'), { recursive: true })
-    writeFileSync(join(home, '.config/parallel/api-key'), 'read-sentinel')
-    const shell = execFileSync('zsh', ['-c', 'env'], { env, encoding: 'utf8' })
-    assert.match(shell, /PATH=.*\.local\/bin/)
-    assert.doesNotMatch(shell, /read-sentinel|OP_BIOMETRIC_UNLOCK_ENABLED/)
-    assert.equal(shell.includes('CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1'), false)
   })
 }
 
@@ -193,11 +111,11 @@ for (const os of ['darwin', 'linux']) for (const work of [true, false]) {
 
 test('only the everyday Macs have files that chezmoi deletes', () => {
   assert.match(render('.chezmoiremove', { role: 'legacy' }), /^\.codex\/agents\/\*\.toml$/m)
-  for (const role of ['agent', 'services', 'agnt']) assert.equal(render('.chezmoiremove', { role }).trim(), '', role)
+  for (const role of ['agent', 'agnt']) assert.equal(render('.chezmoiremove', { role }).trim(), '', role)
 })
 
 for (const [data, key] of [[{ role: 'agnt' }, 'role'], [{ role: true }, 'role'], [{ role: '' }, 'role'],
-  [{ role: 'services', work: true }, 'work'], [{ role: 'services', homelab: true }, 'homelab']]) {
+  [{ role: 'agent', work: 'yes' }, 'work'], [{ role: 'agent', homelab: true }, 'homelab']]) {
   test('invalid stored config ' + JSON.stringify(data) + ' protects the login and rejects init', t => {
     const home = mkdtempSync(join(tmpdir(), 'invalid-role-'))
     t.after(() => rmSync(home, { recursive: true, force: true }))
@@ -211,35 +129,37 @@ for (const [data, key] of [[{ role: 'agnt' }, 'role'], [{ role: true }, 'role'],
   })
 }
 
-for (const [role, cli] of [['agent', 'claude-code'], ['agent', 'codex'], ['legacy', 'himalaya']]) {
+test('off macOS a retired or unknown role stops the apply before it writes a file', t => {
+  for (const role of ['services', 'agnt']) {
+    const home = mkdtempSync(join(tmpdir(), 'linux-role-'))
+    t.after(() => rmSync(home, { recursive: true, force: true }))
+    const r = spawnSync('chezmoi', ['-S', source, '-D', home, '--no-tty', '--override-data', JSON.stringify({ role, work: false, chezmoi: { os: 'linux' } }),
+      'apply', '--force', '--exclude=scripts,externals'], { encoding: 'utf8', env: { HOME: home, PATH: process.env.PATH } })
+    assert.notEqual(r.status, 0)
+    assert.match(r.stderr, /invalid data\.role/)
+    for (const file of ['.gitconfig', '.ssh', '.claude', '.zshenv']) assert.equal(existsSync(join(home, file)), false, file)
+  }
+})
+
+for (const cli of ['claude-code', 'codex', 'himalaya']) {
   testShells(cli + ' installer propagates a failed download through the pipeline', (t, bash) => {
     const home = mkdtempSync(join(tmpdir(), 'installer-'))
     t.after(() => rmSync(home, { recursive: true, force: true }))
     writeFileSync(join(home, 'curl'), '#!/bin/sh\ntouch "$HOME/download"\nexit 23\n', { mode: 0o755 })
-    const input = render('run_once_install-' + cli + '.sh.tmpl', { role }, home)
+    const input = render('run_once_install-' + cli + '.sh.tmpl', {}, home)
     const r = spawnSync(bash, [], { input, env: { HOME: home, PATH: home + ':/bin:/usr/bin' } })
     assert.equal(r.status, 23, String(r.stderr))
     assert.ok(existsSync(join(home, 'download')))
   })
 }
 
-testShells('agent Cloudflare install passes the shim path and returns the updater status', (t, bash) => {
+testShells('the Cloudflare install skips the network wait and returns the updater status', (t, bash) => {
   const home = mkdtempSync(join(tmpdir(), 'cf-installer-'))
   t.after(() => rmSync(home, { recursive: true, force: true }))
   mkdirSync(join(home, '.cron'))
   writeFileSync(join(home, '.cron/cf-update.sh'), '#!/bin/sh\nprintf "%s\\n" "$PATH" "$WAIT_FOR_NETWORK"\nexit 19\n', { mode: 0o755 })
-  const input = render('run_onchange_after_install-cloudflare-cli.sh.tmpl', { role: 'agent' }, home)
+  const input = render('run_onchange_after_install-cloudflare-cli.sh.tmpl', {}, home)
   const r = spawnSync(bash, [], { input, encoding: 'utf8', env: { HOME: home, PATH: '/usr/bin:/bin' } })
   assert.equal(r.status, 19, r.stderr)
-  assert.equal(r.stdout, home + '/.asdf/shims:/usr/bin:/bin\ntrue\n')
+  assert.equal(r.stdout, '/usr/bin:/bin\ntrue\n')
 })
-
-// Tester addition: the role render above covers services and agent only. The
-// Herdr wrapper and its login plist must also stay off every legacy Mac.
-for (const data of [{}, { role: 'legacy' }, { role: 'legacy', work: true }, { role: 'legacy', homelab: true }, { role: 'services' }, { role: 'agent' }]) {
-  test('only the agent role manages the Herdr login files ' + JSON.stringify(data), () => {
-    const ignored = render('.chezmoiignore', data).split('\n').map(line => line.trim())
-    for (const file of ['.cron/herdr-server.sh', 'Library/LaunchAgents/com.rdegges.herdr-server.plist'])
-      assert.equal(ignored.includes(file), data.role !== 'agent', file)
-  })
-}

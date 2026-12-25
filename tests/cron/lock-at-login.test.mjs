@@ -30,6 +30,8 @@ const printDisabled = `
 		"com.raycast.macos.updater" => enabled
 	}
 `
+// Automatic login is on, so the guard must lock.
+const autoLogin = { PROBE: 'rdegges', PROBE_RC: '0' }
 const withOverride = value => printDisabled.replace('\t}\n', '\t\t"com.rdegges.lock-at-login" => ' + value + '\n\t}\n')
 
 function fixture(t, data, bash) {
@@ -42,10 +44,6 @@ function fixture(t, data, bash) {
   const useShell = text => text.replaceAll('#!/bin/bash', '#!' + interpreter)
   const stub = (name, body) => writeFileSync(join(bin, name), '#!/bin/bash\nprintf "%s\\n" "' + name + ' $*" >> "$HOME/calls"\n' + body, { mode: 0o755 })
   stub('defaults', [
-    'if [[ $1 == -currentHost ]]; then',
-    '  [[ $2 == write ]] && exit 0',
-    '  echo 300; exit "${IDLE_READ_RC:-0}"',
-    'fi',
     'if [[ $PROBE == timeout ]]; then exec sleep 20; fi',
     'printf "%s\\n" "$PROBE"; exit "$PROBE_RC"',
   ].join('\n'))
@@ -71,7 +69,7 @@ function fixture(t, data, bash) {
 }
 
 testShells('a handoff to Ansible stops apply before any login changes', (t, bash) => {
-  const { home, run } = fixture(t, { role: 'services' }, bash)
+  const { home, run } = fixture(t, {}, bash)
   mkdirSync(join(home, '.cron'), { recursive: true })
   writeFileSync(join(home, '.cron/ansible-managed'), '')
   const result = run()
@@ -81,26 +79,24 @@ testShells('a handoff to Ansible stops apply before any login changes', (t, bash
 })
 
 testShells('the first unexpected launchctl print status fails even if a retry would succeed', (t, bash) => {
-  const { home, run, calls } = fixture(t, { role: 'services' }, bash)
+  const { home, run, calls } = fixture(t, {}, bash)
   writeFileSync(join(home, 'loaded'), '')
   writeFileSync(join(home, 'print-error'), '')
   const r = run()
   assert.equal(r.status, 1, r.stderr)
   assert.ok(existsSync(join(home, '.cron/logs/session-policy.FAILED')))
   assert.equal(calls().match(/launchctl print gui\/\d+\/com\.rdegges\.lock-at-login/g)?.length, 1)
-  assert.doesNotMatch(calls(), /idleTime|sysadminctl/)
+  assert.doesNotMatch(calls(), /sysadminctl/)
 })
 
 testShells('the installed Aqua job runs once at login; an unchanged apply does not sleep the desktop', (t, bash) => {
-  const { run, calls, home } = fixture(t, { role: 'services' }, bash)
+  const { run, calls, home } = fixture(t, {}, bash)
   for (let i = 0; i < 2; i++) {
-    const r = run()
+    const r = run(autoLogin)
     assert.equal(r.status, 0, r.stderr)
   }
   assert.equal(calls().match(/pmset displaysleepnow/g)?.length, 1)
   assert.equal(calls().match(/launchctl bootstrap/g)?.length, 1)
-  assert.doesNotMatch(calls(), /autoLoginUser/)
-  assert.match(calls(), /-currentHost write com.apple.screensaver idleTime -int 300/)
   const plist = JSON.parse(execFileSync('python3', ['-c', 'import sys,json,plistlib; print(json.dumps(plistlib.load(open(sys.argv[1],"rb"))))',
     join(home, 'Library/LaunchAgents/com.rdegges.lock-at-login.plist')]))
   assert.deepEqual(Object.keys(plist).sort(), ['Label', 'LimitLoadToSessionType', 'ProgramArguments', 'RunAtLoad'])
@@ -125,36 +121,45 @@ for (const [name, probe, rc, locks] of [['on', 'rdegges', 0, true], ['old missin
     assert.equal(calls().includes('pmset displaysleepnow'), locks)
   })
 }
-for (const extra of [{ DISABLED_RC: '1' }, { IDLE_READ_RC: '1' }, { BROKEN: '1' }, { POLICY: 'unknown' }, { POLICY: immediate + '\n' + lockOff }]) {
+for (const extra of [{ DISABLED_RC: '1' }, { BROKEN: '1' }, { POLICY: 'unknown' }, { POLICY: immediate + '\n' + lockOff }]) {
   testShells('failed commissioning leaves a marker ' + JSON.stringify(extra), (t, bash) => {
-    const { run, home, calls } = fixture(t, { role: 'services' }, bash)
-    assert.notEqual(run(extra).status, 0)
+    const { run, home, calls } = fixture(t, {}, bash)
+    assert.notEqual(run({ ...autoLogin, ...extra }).status, 0)
     assert.ok(existsSync(join(home, '.cron/logs/session-policy.FAILED')))
     if (extra.POLICY) assert.match(calls(), /pmset displaysleepnow/)
   })
 }
-testShells('agent checks for a stale guard; invalid roles install protection and fail', (t, bash) => {
-  const agent = fixture(t, { role: 'agent' }, bash)
-  assert.equal(agent.run().status, 0)
-  writeFileSync(join(agent.home, 'loaded'), '')
-  assert.notEqual(agent.run().status, 0)
+testShells('invalid roles install protection and fail', (t, bash) => {
   const bad = fixture(t, { role: false }, bash)
   assert.match(bad.run().stderr, /invalid data.role/)
   assert.ok(existsSync(join(bad.home, 'loaded')))
   assert.match(bad.calls(), /pmset displaysleepnow/)
 })
+testShells('an invalid role reloads a changed guard at once', (t, bash) => {
+  const { run, calls, home } = fixture(t, { role: 'services' }, bash)
+  run()
+  const plist = join(home, 'Library/LaunchAgents/com.rdegges.lock-at-login.plist')
+  const good = readFileSync(plist, 'utf8')
+  writeFileSync(plist, good.replace('<true/>', '<false/>'))
+  writeFileSync(join(home, 'calls'), '')
+  const r = run()
+  assert.notEqual(r.status, 0)
+  assert.match(r.stderr, /invalid data.role/)
+  assert.equal(readFileSync(plist, 'utf8'), good)
+  assert.match(calls(), /launchctl bootout gui\/\d+\/com\.rdegges\.lock-at-login\nlaunchctl bootstrap/)
+})
 testShells('a missing pmset marks a failed login', (t, bash) => {
-  const { run, home } = fixture(t, { role: 'services' }, bash)
-  assert.equal(run().status, 0)
+  const { run, home } = fixture(t, {}, bash)
+  assert.equal(run(autoLogin).status, 0)
   rmSync(join(home, 'bin/pmset'))
-  assert.notEqual(run().status, 0)
+  assert.notEqual(run(autoLogin).status, 0)
   assert.ok(existsSync(join(home, '.cron/logs/lock-at-login.FAILED')))
 })
 
-for (const [saved, flags, key] of [
-  ['work = false\nrole = "agnt"', '', 'role'],
-  ['work = false\nrole = { name = "agent" }', '', 'role'],
-  ['work = true', ' --promptChoice role=services', 'work'],
+for (const [saved, key] of [
+  ['work = false\nrole = "agnt"', 'role'],
+  ['work = false\nrole = { name = "agent" }', 'role'],
+  ['work = "yes"', 'work'],
 ]) {
   testShells('rejected init --apply installs the guard before other work for ' + saved, (t, bash) => {
     const { home, run, useShell } = fixture(t, { role: 'agnt' }, bash)
@@ -171,7 +176,7 @@ for (const [saved, flags, key] of [
     writeFileSync(join(home, '.config/chezmoi/chezmoi.toml'), '[data]\n' + saved + '\n')
     const cmd = 'chezmoi -S "$HOME/src" -D "$HOME" --no-tty --override-data \'{"chezmoi":{"os":"darwin"}}\' init'
     for (const args of ['', ' --apply']) {
-      const r = run({}, cmd + args + flags)
+      const r = run({}, cmd + args)
       assert.notEqual(r.status, 0)
       assert.ok(r.stderr.includes('invalid data.' + key), r.stderr)
       assert.equal(existsSync(join(home, 'loaded')), Boolean(args))
@@ -186,7 +191,7 @@ for (const data of [{}, { role: 'legacy' }]) {
     const { run, calls, home } = fixture(t, data, bash)
     for (let i = 0; i < 2; i++) assert.equal(run().status, 0)
     assert.equal(calls().match(/launchctl bootstrap/g)?.length, 1)
-    assert.doesNotMatch(calls(), /pmset displaysleepnow|sysadminctl|-currentHost/)
+    assert.doesNotMatch(calls(), /pmset displaysleepnow|sysadminctl/)
     assert.equal(existsSync(join(home, '.cron/logs/session-policy.FAILED')), false)
   })
 }
@@ -194,30 +199,27 @@ for (const data of [{}, { role: 'legacy' }]) {
 // README: "For a legacy Mac with automatic login, set an immediate password challenge".
 testShells('legacy apply with automatic login on fails closed until the password is required immediately', (t, bash) => {
   const { run, calls, home } = fixture(t, {}, bash)
-  const on = { PROBE: 'rdegges', PROBE_RC: '0' }
-  const r = run({ ...on, POLICY: lockOff })
+  const r = run({ ...autoLogin, POLICY: lockOff })
   assert.notEqual(r.status, 0)
   assert.ok(existsSync(join(home, '.cron/logs/session-policy.FAILED')))
   assert.ok(existsSync(join(home, '.cron/logs/lock-at-login.FAILED')))
   writeFileSync(join(home, 'calls'), '')
-  assert.equal(run(on).status, 0)
+  assert.equal(run(autoLogin).status, 0)
   assert.doesNotMatch(calls(), /pmset displaysleepnow/, 'a passing --check must not sleep the display')
   assert.equal(existsSync(join(home, '.cron/logs/session-policy.FAILED')), false)
 })
 
-testShells('apply restores a tampered lock script and reloads a changed plist', (t, bash) => {
-  const { run, calls, home } = fixture(t, { role: 'services' }, bash)
+testShells('apply restores a tampered lock script and a changed plist', (t, bash) => {
+  const { run, home } = fixture(t, {}, bash)
   assert.equal(run().status, 0)
   const script = join(home, '.cron/lock-at-login.sh')
   const plist = join(home, 'Library/LaunchAgents/com.rdegges.lock-at-login.plist')
   const [goodScript, goodPlist] = [readFileSync(script, 'utf8'), readFileSync(plist, 'utf8')]
   writeFileSync(script, '#!/bin/bash\nexit 0\n')
   writeFileSync(plist, goodPlist.replace('<true/>', '<false/>'))
-  writeFileSync(join(home, 'calls'), '')
   assert.equal(run().status, 0)
   assert.equal(readFileSync(script, 'utf8'), goodScript)
   assert.equal(readFileSync(plist, 'utf8'), goodPlist)
-  assert.match(calls(), /launchctl bootout gui\/\d+\/com\.rdegges\.lock-at-login\nlaunchctl bootstrap/)
   // No stray staging files are left beside the installed copies.
   assert.deepEqual(readdirSync(join(home, '.cron')).filter(f => f.startsWith('.lock')), [])
   assert.deepEqual(readdirSync(join(home, 'Library/LaunchAgents')).filter(f => f.startsWith('.lock')), [])
@@ -225,24 +227,15 @@ testShells('apply restores a tampered lock script and reloads a changed plist', 
 
 for (const [override, ok] of [['enabled', true], ['false', true], ['disabled', false], ['true', false]]) {
   testShells('an existing "' + override + '" launchd override ' + (ok ? 'permits' : 'blocks') + ' the guard', (t, bash) => {
-    const { run, home } = fixture(t, { role: 'services' }, bash)
+    const { run, home } = fixture(t, {}, bash)
     const r = run({ DISABLED: withOverride(override) })
     assert.equal(r.status === 0, ok, r.stderr)
     assert.equal(existsSync(join(home, 'loaded')), ok)
   })
 }
 
-testShells('agent refuses a stale lock script left from another role', (t, bash) => {
-  const { run, home } = fixture(t, { role: 'agent' }, bash)
-  mkdirSync(join(home, '.cron'), { recursive: true })
-  writeFileSync(join(home, '.cron/lock-at-login.sh'), '')
-  assert.notEqual(run().status, 0)
-  assert.ok(existsSync(join(home, '.cron/logs/session-policy.FAILED')))
-  assert.equal(existsSync(join(home, 'loaded')), false)
-})
-
 testShells('a trailing login item associations block does not block the guard', (t, bash) => {
-  const { run, home } = fixture(t, { role: 'services' }, bash)
+  const { run, home } = fixture(t, {}, bash)
   const otherBlock = '\n\tlogin item associations = {\n\t\t"com.rdegges.lock-at-login" => disabled\n\t}\n'
   const r = run({ DISABLED: printDisabled + otherBlock })
   assert.equal(r.status, 0, r.stderr)
@@ -250,7 +243,7 @@ testShells('a trailing login item associations block does not block the guard', 
 })
 
 testShells('unrelated service lines and repeated enabled overrides do not block the guard', (t, bash) => {
-  const { run } = fixture(t, { role: 'services' }, bash)
+  const { run } = fixture(t, {}, bash)
   const overrides = '\t\t"com.rdegges.lock-at-login" => enabled\n'
     + '\t\t"label with spaces" => disabled\n\tunrecognized service detail\n'
   const r = run({ DISABLED: withOverride('enabled').replace('\t}\n', overrides + '\t}\n') })
@@ -281,7 +274,7 @@ testShells('a changed legacy plist takes effect at the next login', (t, bash) =>
   const marker = join(home, '.cron/logs/session-policy.FAILED')
   writeFileSync(marker, 'earlier failure\n')
   writeFileSync(join(home, 'calls'), '')
-  const r = run({ PROBE: 'rdegges', PROBE_RC: '0' })
+  const r = run(autoLogin)
   assert.equal(r.status, 0, r.stderr)
   assert.equal(readFileSync(plist, 'utf8'), installed)
   assert.ok(existsSync(join(home, 'loaded')))
@@ -292,16 +285,14 @@ testShells('a changed legacy plist takes effect at the next login', (t, bash) =>
 })
 
 testShells('unrelated diagnostic lines do not hide an immediate lock policy', (t, bash) => {
-  const { run } = fixture(t, { role: 'services' }, bash)
-  const r = run({ POLICY: '\n' + immediate + '\n\n' })
+  const { run } = fixture(t, {}, bash)
+  const r = run({ ...autoLogin, POLICY: '\n' + immediate + '\n\n' })
   assert.equal(r.status, 0, r.stderr)
 })
 
-for (const role of ['services', 'agent', 'agnt']) {
-  testShells(role + ' fails the apply hook with a marker when no Aqua session exists', (t, bash) => {
-    const { run, home } = fixture(t, { role }, bash)
-    assert.notEqual(run({ NOGUI: '1' }).status, 0)
-    assert.ok(existsSync(join(home, '.cron/logs/session-policy.FAILED')))
-    assert.equal(existsSync(join(home, 'loaded')), false)
-  })
-}
+testShells('an invalid role fails the apply hook with a marker when no Aqua session exists', (t, bash) => {
+  const { run, home } = fixture(t, { role: 'agnt' }, bash)
+  assert.notEqual(run({ NOGUI: '1' }).status, 0)
+  assert.ok(existsSync(join(home, '.cron/logs/session-policy.FAILED')))
+  assert.equal(existsSync(join(home, 'loaded')), false)
+})

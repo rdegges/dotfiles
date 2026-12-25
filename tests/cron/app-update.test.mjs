@@ -1694,8 +1694,7 @@ for (const [name, extra] of [['missing', {}], ['false', { homelab: false }]]) {
   })
 }
 
-test('run script: Downie preferences also run on services', () => {
-  assert.match(execTemplate(read(RUN_SCRIPT), { work: false, role: 'services', chezmoi: { os: 'darwin' } }), /^#!\/bin\/bash\n/)
+test('run script: .chezmoiignore does not list it', () => {
   assert.doesNotMatch(read('.chezmoiignore'), /configure-homelab-updaters/)
 })
 
@@ -1710,7 +1709,7 @@ const DEFAULTS =
   'read) cat "$STATE/defaults/$2.$3" 2>/dev/null || { echo "The domain/default pair of ($2, $3) does not exist" >&2; exit 1; } ;;\n' +
   'esac\n'
 
-function runScriptSandbox(flags = { homelab: true }, bash = BASH) {
+function runScriptSandbox(bash = BASH) {
   const base = mkdtempSync(join(tmpdir(), 'homelab-updaters-'))
   const home = join(base, 'home')
   const bin = join(base, 'bin')
@@ -1719,7 +1718,7 @@ function runScriptSandbox(flags = { homelab: true }, bash = BASH) {
   writeFileSync(join(bin, 'defaults'), DEFAULTS)
   chmodSync(join(bin, 'defaults'), 0o755)
   const script = join(base, 'configure-homelab-updaters.sh')
-  writeFileSync(script, execTemplate(read(RUN_SCRIPT), { work: false, chezmoi: { os: 'darwin' }, ...flags }))
+  writeFileSync(script, execTemplate(read(RUN_SCRIPT), { work: false, homelab: true, chezmoi: { os: 'darwin' } }))
   const calls = join(base, 'calls')
   writeFileSync(calls, '')
   return {
@@ -1732,8 +1731,8 @@ function runScriptSandbox(flags = { homelab: true }, bash = BASH) {
   }
 }
 
-for (const flags of [{ homelab: true }, { role: 'services' }]) testShells('run script: ' + JSON.stringify(flags) + ': writes SUEnableAutomaticChecks and SUAutomaticallyUpdate = true for Downie\'s bundle id, reads both back', (t, bash) => {
-  const sb = runScriptSandbox(flags, bash)
+testShells('run script: writes SUEnableAutomaticChecks and SUAutomaticallyUpdate = true for Downie\'s bundle id, reads both back', (t, bash) => {
+  const sb = runScriptSandbox(bash)
   try {
     const r = sb.run()
     assert.equal(r.status, 0, r.stdout + r.stderr)

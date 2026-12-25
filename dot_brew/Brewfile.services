@@ -1,8 +1,0 @@
-brew "chezmoi"
-brew "coreutils"
-brew "git"
-brew "starship"
-cask "1password"
-cask "downie"
-cask "permute"
-cask "tailscale-app"

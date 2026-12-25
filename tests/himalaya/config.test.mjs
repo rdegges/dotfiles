@@ -429,7 +429,7 @@ test('PROPOSED CONTRACT: himalaya v2 or newer finds a backend for aihackers in t
 })
 
 test('only legacy manages the mail account file and runs its installer', () => withHome(home => {
-  for (const role of ['legacy', 'services', 'agent']) {
+  for (const role of ['legacy', 'agent']) {
     const data = { role, work: false, chezmoi: { os: 'darwin' } }
     const r = spawnSync('chezmoi', ['-S', SOURCE, '-D', home, '--override-data', JSON.stringify(data), 'managed', '--include=files'],
       { env: { HOME: home, PATH: process.env.PATH }, encoding: 'utf8' })

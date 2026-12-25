@@ -1304,8 +1304,7 @@ test('mail: the non-homelab render never calls himalaya and keeps no state, on f
 
 const GATED = ['Library/LaunchAgents/com.rdegges.claude-remote-control.plist', '.cron/claude-remote-control.sh']
 
-for (const [name, extra, managed] of [['false', { work: false }, true], ['true', { work: true }, false],
-  ['services', { role: 'services', work: false }, false]]) {
+for (const [name, extra, managed] of [['false', { work: false }, true], ['true', { work: true }, false]]) {
   test(`gate: work ${name}: chezmoi ${managed ? 'manages' : 'does not manage'} the server plist and wrapper; the restart script ${managed ? 'renders' : 'is empty'}`, () => {
     const home = mkdtempSync(join(tmpdir(), 'crc-gate-'))
     try {

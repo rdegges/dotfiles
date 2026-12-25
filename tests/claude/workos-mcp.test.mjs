@@ -324,8 +324,6 @@ test('chezmoi apply runs the script after install-claude-code, and only once whi
   }
 })
 
-for (const role of ['services', 'agent']) {
-  test(role + ' renders an empty WorkOS registration hook', () => {
-    assert.equal(execTemplate({ role, work: false, chezmoi: { os: 'darwin' } }).trim(), '')
-  })
-}
+test('agent renders an empty WorkOS registration hook', () => {
+  assert.equal(execTemplate({ role: 'agent', work: false, chezmoi: { os: 'darwin' } }).trim(), '')
+})
