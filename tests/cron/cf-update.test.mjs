@@ -127,6 +127,18 @@ test('a hung step is stopped at the time limit and writes the marker', () =>
     assert.equal(sb.run({ HANG: join(sb.base, 'wait-for-network') }).status, 0)
   }))
 
+test('a child of cf that outlives the time limit does not hold up the job', () =>
+  withSandbox({}, (sb) => {
+    const exe = (name, text) => { writeFileSync(join(sb.base, 'bin', name), text); chmodSync(join(sb.base, 'bin', name), 0o755) }
+    exe('gtimeout', '#!/bin/sh\nshift 3\nexec timeout -k 0.3 0.3 "$@"\n')
+    exe('cf', "#!/bin/sh\n(trap '' TERM; for i in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 1; done) &\nwait\n")
+    const start = Date.now()
+    const r = sb.run()
+    assert.equal(r.status, 1, r.stdout + r.stderr)
+    assert.ok(Date.now() - start < 8000, 'the job waited for the child')
+    assert.match(readFileSync(sb.marker, 'utf8'), /cf update failed: cf --version: .*exit 124/)
+  }))
+
 test('CF_UPDATE_PACKAGE overrides the npm spec', () =>
   withSandbox({}, (sb) => {
     const r = sb.run({ CF_UPDATE_PACKAGE: 'cf@1.0.0-beta.1' })

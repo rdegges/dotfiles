@@ -70,7 +70,13 @@ command -v npm >/dev/null 2>&1 || fail "npm not found on PATH"
 
 limit 15m npm install --global "$pkg" || fail "npm install --global $pkg: exit $?"
 if command -v asdf >/dev/null 2>&1; then limit 5m asdf reshim nodejs || fail "asdf reshim nodejs: exit $?"; fi
-version=$(limit 1m cf --version 2>&1) || fail "cf --version: $version"
+# A file, not $(...): a child that outlives the time limit would keep the pipe open.
+out=$(mktemp) || fail "mktemp"
+trap 'rm -f "$out"' EXIT
+limit 1m cf --version > "$out" 2>&1
+rc=$?
+version=$(cat "$out")
+[ "$rc" -eq 0 ] || fail "cf --version: $version"
 rm -f "$marker"
 mkdir -p "${marker%/*}"
 touch "$stamp"
