@@ -1584,7 +1584,7 @@ test('apply: homelab true -> false -> true: the watchdog is booted out (its plis
     assert.match(r.stdout, /launch-agents: booting out com\.rdegges\.tailscale-watchdog \(no managed plist\)/)
     assert.match(r.stdout, /launch-agents: booting out com\.rdegges\.app-update \(no managed plist\)/)
     // chezmoi does not delete an ignored target, and launchd loads every plist
-    // in ~/Library/LaunchAgents at login: hence the README's manual rm.
+    // in ~/Library/LaunchAgents at login: hence the manual rm in docs/work-and-homelab.md.
     assert.ok(existsSync(join(sb.agents, `${watchdog}.plist`)), 'the plist file was removed')
 
     sb.resetCalls()

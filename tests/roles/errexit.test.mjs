@@ -70,9 +70,10 @@ test('bare (( )) and a [[ ]] or (( )) that ends an && or || list are rejected', 
   assert.deepEqual(bareTests(handledInput, 'fixture'), [])
 })
 
-test('set -e scripts and README bash blocks handle every [[ ]] assertion', () => {
+test('set -e scripts and Markdown bash blocks handle every [[ ]] assertion', () => {
   const files = execFileSync('git', ['-C', source, 'ls-files', '--cached', '--others', '--exclude-standard', '-z'], { encoding: 'utf8' })
     .split('\0').filter(file => file && !file.startsWith('tests/'))
+  const isDoc = file => file === 'README.md' || file.startsWith('docs/')
   const checked = new Set()
   const violations = []
   for (const file of files) {
@@ -80,14 +81,14 @@ test('set -e scripts and README bash blocks handle every [[ ]] assertion', () =>
     if (!lstatSync(path).isFile()) continue
     const text = readFileSync(path, 'utf8')
     for (const { body, offset } of scripts(text, file)) {
-      if (file !== 'README.md' && !errexit.test(body)) continue
+      if (!isDoc(file) && !errexit.test(body)) continue
       checked.add(file)
       // Keep line numbers and the shell text of all branches in the template.
       const script = body.replace(/{{[\s\S]*?}}/g, action => action.replace(/[^\n]/g, ''))
       violations.push(...bareTests(script, file, offset))
     }
   }
-  for (const file of ['README.md', 'run_before_00-session-policy.sh.tmpl']) assert.ok(checked.has(file), file)
+  for (const file of ['docs/remote-control.md', 'run_before_00-session-policy.sh.tmpl']) assert.ok(checked.has(file), file)
   assert.deepEqual(violations, [], 'bare [[ ]] under errexit: ' + violations.join(', '))
 })
 

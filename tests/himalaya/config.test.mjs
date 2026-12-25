@@ -31,7 +31,7 @@
 //   The aihackers account has exactly the agreed Fastmail settings. Each of
 //   the four keeps its own From address, signature, and save-copy, and snyk
 //   keeps its Gmail settings and himalaya-snyk item.
-// - The README Email section tells you to store exactly the Keychain items a
+// - The docs/tools.md Email section tells you to store exactly the Keychain items a
 //   work=false render reads.
 // - With work = true and work = false the render names neither mail.me.com nor
 //   the himalaya-icloud Keychain item.
@@ -298,21 +298,21 @@ test('a missing work value stops the render instead of dropping an account', () 
   })
 })
 
-function readmeEmailSection() {
-  const readme = readFileSync(join(SOURCE, 'README.md'), 'utf8')
-  const start = readme.indexOf('## Email (Himalaya)')
-  assert.notEqual(start, -1, 'README has no Email (Himalaya) section')
-  const next = readme.indexOf('\n## ', start + 1)
-  return next === -1 ? readme.slice(start) : readme.slice(start, next)
+function emailSection() {
+  const doc = readFileSync(join(SOURCE, 'docs/tools.md'), 'utf8')
+  const start = doc.indexOf('## Email (Himalaya)')
+  assert.notEqual(start, -1, 'docs/tools.md has no Email (Himalaya) section')
+  const next = doc.indexOf('\n## ', start + 1)
+  return next === -1 ? doc.slice(start) : doc.slice(start, next)
 }
 
-// README.md told the next machine that one Keychain item is enough. A wrong step
+// The docs told the next machine that one Keychain item is enough. A wrong step
 // here shows up only later, as a failed `himalaya` command on a new host. The
-// set of items the README tells you to store must be the set a personal
+// set of items the docs tell you to store must be the set a personal
 // (work=false) render reads: a missing step breaks an account, an extra one is
 // a stale step for a mailbox the config no longer uses.
-test('the README Email section stores exactly the Keychain items a work=false render reads', () => {
-  const stored = [...readmeEmailSection().matchAll(/security add-generic-password -U -s (\S+) -a (\S+) -w/g)]
+test('the docs/tools.md Email section stores exactly the Keychain items a work=false render reads', () => {
+  const stored = [...emailSection().matchAll(/security add-generic-password -U -s (\S+) -a (\S+) -w/g)]
     .map((m) => `${m[1]} ${m[2]}`)
   const read = Object.values(accountsFor(false)).map((a) => {
     const m = a.backend.auth.cmd.match(/ -s (\S+) -a (\S+) -w$/)
@@ -321,8 +321,8 @@ test('the README Email section stores exactly the Keychain items a work=false re
   assert.deepEqual([...new Set(stored)].sort(), [...new Set(read)].sort())
 })
 
-test('the README Email section names the himalaya-fastmail Keychain item and how to store it', () => {
-  assert.match(readmeEmailSection(), /-s himalaya-fastmail -a rdegges@sent\.com/)
+test('the docs/tools.md Email section names the himalaya-fastmail Keychain item and how to store it', () => {
+  assert.match(emailSection(), /-s himalaya-fastmail -a rdegges@sent\.com/)
 })
 
 // Observed 2026-11-01: the installer fetches the latest release, which is v2.2.1,
