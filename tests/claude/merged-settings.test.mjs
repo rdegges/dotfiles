@@ -81,15 +81,17 @@ test('rstack plugins from Ansible stay on an agent box; elsewhere the dotfiles l
   assert.equal(legacy['write-like-me@rstack'], true)
 })
 
-test('Codex keeps what the apps write; only an agent box keeps its own model', (t) => {
-  const before = 'model = "local"\nnotify = ["a", "b"]\n[history]\npersistence = "none"\n[projects."/a b"]\ntrust_level = "trusted"\n[plugins."x@y"]\nenabled = true\n'
+test('Codex keeps its model, its effort and what the apps write, on every role', (t) => {
+  const before = 'model = "local"\nmodel_reasoning_effort = "high"\nnotify = ["a", "b"]\n[history]\npersistence = "none"\n[projects."/a b"]\ntrust_level = "trusted"\n[plugins."x@y"]\nenabled = true\n'
   for (const role of ['legacy', 'agent']) {
     const managed = toml(render(MANAGED[CODEX], { role }))
+    assert.ok(!('model' in managed) && !('model_reasoning_effort' in managed))
     const r = apply(t, CODEX, before, role)
     assert.equal(r.status, 0, r.stderr)
     assert.deepEqual(toml(r.text), {
       ...managed,
-      model: role === 'agent' ? 'local' : managed.model,
+      model: 'local',
+      model_reasoning_effort: 'high',
       notify: ['a', 'b'],
       projects: { '/a b': { trust_level: 'trusted' } },
       plugins: { 'x@y': { enabled: true } },
