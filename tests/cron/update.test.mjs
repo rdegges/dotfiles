@@ -143,6 +143,26 @@ test('update: no step needs sudo (the App Store step did, so the App Store keeps
   assert.doesNotMatch(code, /\b(sudo|mas)\b/)
 })
 
+// Runs its command, except that the one named in HANG never ends in time.
+const GTIMEOUT = `#!/bin/sh
+echo "limit $3 $4 $5" >> "$CALLS"
+shift 3
+case "$*" in *"$HANG"*) exit 124 ;; esac
+exec "$@"
+`
+test('update: every step has a time limit; a step that hits it is named, and the later steps run', () =>
+  withUpdate({}, (sb) => {
+    const bin = join(sb.home, '..', 'bin')
+    exe(join(bin, 'gtimeout'), GTIMEOUT)
+    const r = sb.run({ HANG: 'brew upgrade' })
+    assert.equal(r.status, 1, r.stdout + r.stderr)
+    const calls = sb.calls().map((c) => c.replace(sb.home, 'HOME'))
+    assert.deepEqual(calls.filter((c) => !c.startsWith('limit')), FULL_PASS.filter((c) => !/^brew (upgrade|cleanup)/.test(c)))
+    assert.deepEqual(calls.filter((c) => c.startsWith('limit') && !c.startsWith('limit 5m')), ['limit 15m brew update', 'limit 3h brew upgrade', 'limit 15m asdf plugin',
+      'limit 1h pipx upgrade-all', 'limit 15m git -C', 'limit 15m HOME/.local/bin/codex update', 'limit 15m HOME/.cron/tool-versions-bump.sh '])
+    assert.match(readFileSync(sb.marker, 'utf8'), /update failed: brew\(time limit\) \(see/)
+  }))
+
 test('update: a tool that is not installed is skipped, and the pass still succeeds', () =>
   withUpdate({ tools: ['brew'], codex: false, subjobs: false, bump: false, omz: false }, (sb) => {
     const r = sb.run()

@@ -110,6 +110,35 @@ test('success removes a marker left by an earlier failure', () =>
     assert.equal(existsSync(sb.marker), false)
   }))
 
+test('a hung step is stopped at the time limit and writes the marker', () =>
+  withSandbox({}, (sb) => {
+    const bin = join(sb.base, 'bin', 'gtimeout')
+    writeFileSync(bin, '#!/bin/sh\nshift 3\ncase "$*" in "$HANG"*) exit 124 ;; esac\nexec "$@"\n')
+    chmodSync(bin, 0o755)
+    for (const HANG of ['npm install', 'asdf reshim', 'cf --version']) {
+      const r = sb.run({ HANG })
+      assert.equal(r.status, 1, HANG)
+      const marker = readFileSync(sb.marker, 'utf8')
+      assert.ok(marker.includes('cf update failed: ' + HANG), marker)
+      assert.match(marker, /exit 124/)
+      assert.equal(existsSync(sb.stamp), false)
+    }
+    // A stuck network check does not stop the job from trying.
+    assert.equal(sb.run({ HANG: join(sb.base, 'wait-for-network') }).status, 0)
+  }))
+
+test('a child of cf that outlives the time limit does not hold up the job', () =>
+  withSandbox({}, (sb) => {
+    const exe = (name, text) => { writeFileSync(join(sb.base, 'bin', name), text); chmodSync(join(sb.base, 'bin', name), 0o755) }
+    exe('gtimeout', '#!/bin/sh\nshift 3\nexec timeout -k 0.3 0.3 "$@"\n')
+    exe('cf', "#!/bin/sh\n(trap '' TERM; for i in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 1; done) &\nwait\n")
+    const start = Date.now()
+    const r = sb.run()
+    assert.equal(r.status, 1, r.stdout + r.stderr)
+    assert.ok(Date.now() - start < 8000, 'the job waited for the child')
+    assert.match(readFileSync(sb.marker, 'utf8'), /cf update failed: cf --version: .*exit 124/)
+  }))
+
 test('CF_UPDATE_PACKAGE overrides the npm spec', () =>
   withSandbox({}, (sb) => {
     const r = sb.run({ CF_UPDATE_PACKAGE: 'cf@1.0.0-beta.1' })
@@ -311,7 +340,7 @@ function banner(home) {
 test('zshrc has exactly one failure-banner loop over ~/.cron/logs/*.FAILED with a null glob', () => {
   const lines = read('dot_zshrc')
     .split('\n')
-    .filter((l) => l.includes('.FAILED') && !l.trimStart().startsWith('#'))
+    .filter((l) => l.includes('*.FAILED') && !l.trimStart().startsWith('#'))
   assert.equal(lines.length, 1, lines.join('\n'))
   assert.match(lines[0], /~\/\.cron\/logs\/\*\.FAILED\(N\)/)
 })
@@ -468,8 +497,8 @@ for (const [name, shell] of SHELLS) {
       const r = sb.run({ STUB_NPM_RC: '1', CF_UPDATE_PACKAGE: 'cf@1 \\c cut' }, { shell })
       assert.equal(r.status, 1, r.stdout + r.stderr)
       const m = readFileSync(sb.marker, 'utf8')
-      assert.equal(m.slice(17), 'cf update failed: npm install --global cf@1 \\c cut (see ~/.cron/logs/cf.log)\n')
-      assert.ok(r.stdout.includes('cf-update: FAILED: npm install --global cf@1 \\c cut\n'), JSON.stringify(r.stdout))
+      assert.equal(m.slice(17), 'cf update failed: npm install --global cf@1 \\c cut: exit 1 (see ~/.cron/logs/cf.log)\n')
+      assert.ok(r.stdout.includes('cf-update: FAILED: npm install --global cf@1 \\c cut: exit 1\n'), JSON.stringify(r.stdout))
     }))
 }
 

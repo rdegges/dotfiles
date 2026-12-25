@@ -27,11 +27,27 @@ case "$#:$*" in
     *) printf '%s\n' 'update: invalid role argument' > "$marker"; exit 2 ;;
 esac
 
+# limit <time> <command...>: stop a command that hangs, so a stuck job cannot
+# block every later run without a word (launchd never starts a second copy). It
+# returns 124 when the time is up, or 137 when the command ignored the first signal
+# and gtimeout killed it. gtimeout comes from coreutils (Brewfile); without
+# it, or in a terminal, where a person may have to answer a prompt, there is no limit.
+if [ -t 0 ]; then TO=; else TO=$(command -v gtimeout || command -v timeout); fi
+limit() {
+    t=$1
+    shift
+    if [ -z "$TO" ]; then "$@"; return; fi
+    "$TO" -k 30 "$t" "$@"
+    rc=$?
+    case $rc in 124 | 137) printf '%s\n' "exit $rc: stopped, limit $t" >&2 ;; esac
+    return "$rc"
+}
+
 # launchd runs a job the Mac slept through as soon as the Mac wakes, often
 # before the network is back. Skip that run quietly (see wait-for-network.sh),
 # but write the marker when no pass has succeeded in 72 hours. Any status but
-# 1 (helper missing, or it cannot check) runs the pass as before.
-"${WAIT_FOR_NETWORK:-$HOME/.cron/wait-for-network.sh}"
+# 1 (helper missing or stuck, or it cannot check) runs the pass as before.
+limit 5m "${WAIT_FOR_NETWORK:-$HOME/.cron/wait-for-network.sh}"
 if [ $? -eq 1 ]; then
     printf '%s\n' "update: network not up; skipped"
     if [ ! -e "$marker" ] && [ -z "$(find "$stamp" -mmin -4320 2>/dev/null)" ]; then
@@ -53,6 +69,7 @@ step() {
     rc=$?
     if [ "$rc" -ne 0 ]; then
         printf '%s\n' "update: $name FAILED: exit $rc"
+        case $rc in 124) name="$name(time limit)" ;; 137) name="$name(killed)" ;; esac
         failed="$failed $name"
     fi
 }
@@ -60,7 +77,7 @@ step() {
 brew_all() {
     # Plain `brew upgrade` covers formulae and casks. No --greedy: it downloads
     # apps again that update themselves. --no-quit never closes an app in use.
-    brew update --quiet && brew upgrade --quiet --no-quit && brew cleanup --prune=30 --quiet
+    limit 15m brew update --quiet && limit 3h brew upgrade --quiet --no-quit && limit 15m brew cleanup --prune=30 --quiet
 }
 
 have brew && step brew brew_all
@@ -69,11 +86,11 @@ have brew && step brew brew_all
 # (System Settings > App Store > Automatic Updates).
 # Plugin repos only: the installed versions stay pinned by ~/.tool-versions,
 # and tool-versions-bump.sh (below) proposes new pins.
-[ "$role" != services ] && have asdf && step asdf asdf plugin update --all
-[ "$role" != services ] && have pipx && step pipx pipx upgrade-all
-[ -d "$HOME/.oh-my-zsh/.git" ] && step oh-my-zsh git -C "$HOME/.oh-my-zsh" pull -q
+[ "$role" != services ] && have asdf && step asdf limit 15m asdf plugin update --all
+[ "$role" != services ] && have pipx && step pipx limit 1h pipx upgrade-all
+[ -d "$HOME/.oh-my-zsh/.git" ] && step oh-my-zsh limit 15m git -C "$HOME/.oh-my-zsh" pull -q
 # The explicit path, so an asdf shim or an old Homebrew install cannot answer.
-[ "$role" != services ] && [ -x "$HOME/.local/bin/codex" ] && step codex "$HOME/.local/bin/codex" update
+[ "$role" != services ] && [ -x "$HOME/.local/bin/codex" ] && step codex limit 15m "$HOME/.local/bin/codex" update
 
 for job in cf; do
     if [ "$role" != services ] && [ -x "$HOME/.cron/$job-update.sh" ]; then
@@ -83,7 +100,7 @@ for job in cf; do
 done
 
 # Personal Macs only (.chezmoiignore).
-[ "$role" = legacy ] && [ -x "$HOME/.cron/tool-versions-bump.sh" ] && step tool-versions "$HOME/.cron/tool-versions-bump.sh"
+[ "$role" = legacy ] && [ -x "$HOME/.cron/tool-versions-bump.sh" ] && step tool-versions limit 15m "$HOME/.cron/tool-versions-bump.sh"
 
 if [ -n "$failed" ]; then
     printf '%s\n' "update: FAILED:$failed"

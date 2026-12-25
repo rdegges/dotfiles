@@ -29,3 +29,20 @@ export PATH="$HOME/.local/bin:$PATH"
 # send escape sequences to the terminal. Newlines stay: a marker can be
 # several lines.
 for f in ~/.cron/logs/*.FAILED(N); do print -r -- $'\e[31m'"cron: ${(@F)${(@f)"$(<$f)"}//[[:cntrl:]]/}"$'\e[0m'; done
+
+# A job that hangs or that launchd never starts writes no marker. So also warn
+# when the last good run (~/.cron/logs/<job>.ok) is too old, or, before the first
+# good run, when the job's script is that old. A failure marker says more, so it
+# replaces this line. A Mac that slept for days shows this once: the jobs catch
+# up after the wake.
+() {
+  local job script days last
+  for job script days in chezmoi chezmoi-update.sh 3 update update.sh 7; do
+    [[ -x ~/.cron/$script && ! -e ~/.cron/logs/$job.FAILED ]] || continue
+    last=~/.cron/logs/$job.ok
+    [[ -e $last ]] || last=~/.cron/$script
+    last=($last(Nms+$((days * 86400))))
+    (( $#last )) && print -r -- $'\e[33m'"cron: the $job job has had no good run for more than $days days (see ~/.cron/logs/$job.log)"$'\e[0m'
+  done
+  return 0
+}

@@ -36,11 +36,27 @@ fail() {
     exit 1
 }
 
+# limit <time> <command...>: stop a command that hangs, so a stuck job cannot
+# block every later run without a word (launchd never starts a second copy). It
+# returns 124 when the time is up, or 137 when the command ignored the first signal
+# and gtimeout killed it. gtimeout comes from coreutils (Brewfile); without
+# it, or in a terminal, where a person may have to answer a prompt, there is no limit.
+if [ -t 0 ]; then TO=; else TO=$(command -v gtimeout || command -v timeout); fi
+limit() {
+    t=$1
+    shift
+    if [ -z "$TO" ]; then "$@"; return; fi
+    "$TO" -k 30 "$t" "$@"
+    rc=$?
+    case $rc in 124 | 137) printf '%s\n' "exit $rc: stopped, limit $t" >&2 ;; esac
+    return "$rc"
+}
+
 # launchd runs a job the Mac slept through as soon as the Mac wakes, often
 # before the network is back. Skip that run quietly (see wait-for-network.sh),
 # but write the marker when no run has succeeded in 72 hours. Any status but
-# 1 (helper missing, or it cannot check) runs the job as before.
-"${WAIT_FOR_NETWORK:-$HOME/.cron/wait-for-network.sh}"
+# 1 (helper missing or stuck, or it cannot check) runs the job as before.
+limit 5m "${WAIT_FOR_NETWORK:-$HOME/.cron/wait-for-network.sh}"
 if [ $? -eq 1 ]; then
     printf '%s\n' "cf-update: network not up; skipped"
     if [ ! -e "$marker" ] && [ -z "$(find "$stamp" -mmin -4320 2>/dev/null)" ]; then
@@ -52,9 +68,15 @@ fi
 
 command -v npm >/dev/null 2>&1 || fail "npm not found on PATH"
 
-npm install --global "$pkg" || fail "npm install --global $pkg"
-command -v asdf >/dev/null 2>&1 && asdf reshim nodejs
-version=$(cf --version 2>&1) || fail "cf --version: $version"
+limit 15m npm install --global "$pkg" || fail "npm install --global $pkg: exit $?"
+if command -v asdf >/dev/null 2>&1; then limit 5m asdf reshim nodejs || fail "asdf reshim nodejs: exit $?"; fi
+# A file, not $(...): a child that outlives the time limit would keep the pipe open.
+out=$(mktemp) || fail "mktemp"
+trap 'rm -f "$out"' EXIT
+limit 1m cf --version > "$out" 2>&1
+rc=$?
+version=$(cat "$out")
+[ "$rc" -eq 0 ] || fail "cf --version: $version"
 rm -f "$marker"
 mkdir -p "${marker%/*}"
 touch "$stamp"
