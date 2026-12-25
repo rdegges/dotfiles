@@ -585,7 +585,7 @@ To make any new item work-only, gate it on `.work` — this works in any templat
 
 Several things consume this pattern today: the Himalaya email config (below), the `agentw` shell alias (a work-only agent server), the AWS SSO profile and the `aws` shell function (below), and gated blocks in the install/cron scripts. For example, the personal Fastmail accounts render everywhere, while the work Gmail account only renders when `work = true`.
 
-Work-only Homebrew packages (today: `awscli`) go in `dot_brew/Brewfile.work`, not the shared `dot_brew/Brewfile`. chezmoi writes `~/.brew/Brewfile.work` only when `work = true`, and `run_onchange_install-packages.sh.tmpl` bundles it after the shared Brewfile. The hourly `chezmoi update` installs a new entry on every work machine, and the daily brew job upgrades it. On work machines, the `bd` alias removes the lines listed in `Brewfile.work` from the dump before it runs `chezmoi add`.
+Work-only Homebrew packages (today: `awscli`) go in `dot_brew/Brewfile.work`, not the shared `dot_brew/Brewfile`. chezmoi writes `~/.brew/Brewfile.work` only when `work = true`, and `run_onchange_install-packages.sh.tmpl` bundles it after the shared Brewfile. The hourly `chezmoi update` installs a new entry on every work machine, and the daily brew job upgrades it. The `bd` shell function shows the difference between these files and what is installed. It changes nothing: add the lines you want to keep by hand.
 
 On work machines, chezmoi also writes one AWS SSO profile and wraps the `aws` command:
 

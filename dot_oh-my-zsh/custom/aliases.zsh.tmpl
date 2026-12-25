@@ -52,11 +52,24 @@ alias ci="echo 'chezmoi init --apply git@github.com:rdegges/dotfiles.git'"
 alias cu="chezmoi update --force"
 
 # Brew helpers.
-{{ if .work -}}
-alias bd="brew bundle dump --force --file=~/.brew/Brewfile && grep -vxFf ~/.brew/Brewfile.work ~/.brew/Brewfile > ~/.brew/Brewfile.tmp && mv ~/.brew/Brewfile.tmp ~/.brew/Brewfile && chezmoi add ~/.brew/Brewfile"
-{{ else -}}
-alias bd="brew bundle dump --force --file=~/.brew/Brewfile; chezmoi add ~/.brew/Brewfile"
-{{ end -}}
+# bd: compare what is installed with the managed Brewfile. It writes nothing: to
+# keep a package, add its line to dot_brew/Brewfile by hand. The unalias lets
+# `zr` replace the old bd alias in a shell that is already open.
+unalias bd 2>/dev/null
+function bd {
+  local tmp rc
+  tmp=$(mktemp -d) || return
+  brew bundle dump --file="$tmp/dump" &&
+    command grep -hE '^[a-z]' ~/.brew/Brewfile{{ if .work }} ~/.brew/Brewfile.work{{ end }} | LC_ALL=C sort -u > "$tmp/Brewfile" &&
+    command grep -E '^[a-z]' "$tmp/dump" | LC_ALL=C sort -u > "$tmp/installed"
+  rc=$?
+  if (( rc == 0 )); then
+    (cd "$tmp" && diff -U0 Brewfile installed) && echo "Brewfile matches this Mac."
+    rc=0
+  fi
+  rm -rf "$tmp"
+  return $rc
+}
 {{ end -}}
 alias cy="chezmoi apply"
 alias bi="brew install"

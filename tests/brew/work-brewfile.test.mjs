@@ -24,7 +24,7 @@
 import { testShells } from '../roles/shells.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -73,8 +73,7 @@ test('Brewfile.work installs awscli from homebrew-core and nothing else', () => 
 })
 
 // A shared-Brewfile entry would install awscli on personal machines too, which
-// is exactly what Brewfile.work exists to prevent. The `bd` alias can put it
-// there (see the bd alias test below).
+// is exactly what Brewfile.work exists to prevent.
 test('shared Brewfile has no awscli entry and no entry that Brewfile.work also lists', () => {
   const shared = entries('dot_brew/Brewfile')
   assert.ok(shared.length > 20, `only ${shared.length} shared entries parsed`)
@@ -223,16 +222,41 @@ test('work=true: taps listed in Brewfile.work are trusted before it is bundled',
   assert.ok(r.calls.includes('trust --tap example/worktap'), JSON.stringify(r.calls.filter((c) => c.startsWith('trust'))))
 })
 
-// The `bd` alias dumps every installed package into the shared Brewfile and
-// `chezmoi add`s it; with autoCommit/autoPush that ships awscli to every
-// personal machine on their next hourly update. This pins that the alias
-// itself keeps work-only entries out.
-test('work=true: the bd alias keeps Brewfile.work entries out of the shared Brewfile', () => {
-  const aliases = withHome((home) => chezmoi(home, { work: true }, ['cat', join(home, '.oh-my-zsh/custom/aliases.zsh')]))
-  const bd = aliases.split('\n').find((l) => l.startsWith('alias bd='))
-  assert.ok(bd, 'no bd alias')
-  assert.ok(bd.includes('Brewfile.work'), `bd alias ignores Brewfile.work: ${bd}`)
-})
+// bd used to dump every installed package over the shared Brewfile and
+// `chezmoi add` it, which autoPush then published. It now only shows a diff.
+for (const work of [false, true]) {
+  test(`work=${work}: bd shows the diff to the managed Brewfiles and changes nothing`, () => withHome((home) => {
+    const aliases = chezmoi(home, { work }, ['cat', join(home, '.oh-my-zsh/custom/aliases.zsh')])
+    const bin = join(home, 'bin')
+    for (const dir of [bin, join(home, '.brew'), join(home, 'tmp')]) mkdirSync(dir, { recursive: true })
+    writeFileSync(join(home, 'aliases.zsh'), aliases)
+    writeFileSync(join(bin, 'chezmoi'), '#!/bin/sh\ntouch "$HOME/chezmoi-ran"\n', { mode: 0o755 })
+    writeFileSync(join(bin, 'brew'), '#!/bin/sh\nfor a in "$@"; do case "$a" in --file=*) cat "$HOME/installed" > "${a#--file=}" ;; esac; done\nexit "${BREW_RC:-0}"\n', { mode: 0o755 })
+    const shared = '# a comment\nbrew "kept"\nbrew "missing"\n'
+    writeFileSync(join(home, '.brew/Brewfile'), shared)
+    writeFileSync(join(home, '.brew/Brewfile.work'), 'brew "awscli"\n')
+    const bd = (installed, env = {}) => {
+      writeFileSync(join(home, 'installed'), installed)
+      // An open shell still has the old alias when `zr` loads this file.
+      const r = spawnSync('zsh', ['-f', '-c', 'alias bd="touch $HOME/old-alias"\nsource $HOME/aliases.zsh\neval bd'],
+        { encoding: 'utf8', env: { HOME: home, TMPDIR: join(home, 'tmp'), PATH: `${bin}:/usr/bin:/bin`, ...env } })
+      assert.equal(readFileSync(join(home, '.brew/Brewfile'), 'utf8'), shared)
+      assert.deepEqual(['chezmoi-ran', 'old-alias'].filter((f) => existsSync(join(home, f))), [])
+      assert.deepEqual(readdirSync(join(home, 'tmp')), [])
+      return r
+    }
+    const lines = (r) => r.stdout.split('\n').filter((l) => /^[-+][a-z]/.test(l))
+    let r = bd('brew "extra"\nbrew "kept"\nbrew "awscli"\n')
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(lines(r), work ? ['+brew "extra"', '-brew "missing"'] : ['+brew "awscli"', '+brew "extra"', '-brew "missing"'])
+    r = bd('brew "missing"\nbrew "kept"\n' + (work ? 'brew "awscli"\n' : ''))
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(r.stdout, 'Brewfile matches this Mac.\n')
+    r = bd('', { BREW_RC: '7' })
+    assert.notEqual(r.status, 0)
+    assert.doesNotMatch(r.stdout, /matches/)
+  }))
+}
 
 const manifests = {
   legacy: ['ansible asdf xz openssl@3 readline sqlite chezmoi coreutils curl ffmpeg gh git herdr hugo jq lazygit neovim opencode rclone ripgrep starship superfile tcl-tk tmux tree zlib snyk/tap/snyk', '1password-cli opencode-desktop vercel vorssaint', 'snyk/tap rdegges/tap heroku/brew'],
