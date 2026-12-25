@@ -1584,14 +1584,14 @@ test('apply: the hourly job (its own label running, XPC_SERVICE_NAME=0) passes f
   }
 })
 
-test('apply: only the agent role loads the Herdr login job', t => {
-  for (const role of ['legacy', 'services', 'agent']) {
+test('apply: the Macs with launchd jobs never load the Herdr login job', t => {
+  for (const role of ['legacy', 'services']) {
     const sb = applySandbox({ role })
     t.after(sb.cleanup)
     const result = sb.apply()
     assert.equal(result.status, 0, result.stdout + result.stderr)
     assert.ok(sb.loaded().includes('com.rdegges.chezmoi'))
-    assert.equal(sb.loaded().includes(HERDR_LABEL), role === 'agent', role)
+    assert.equal(sb.loaded().includes(HERDR_LABEL), false, role)
   }
 })
 

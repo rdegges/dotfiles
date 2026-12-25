@@ -14,7 +14,7 @@ const jobs = {
 const common = ['00-session-policy', 'preserve-ssh-config', 'install-packages', 'load-launch-agents']
 const hooks = {
   services: [...common, 'configure-homelab-updaters'],
-  agent: [...common, 'install-claude-code', 'install-codex', 'install-tool-versions', 'import-vorssaint-settings',
+  other: ['install-claude-code', 'install-codex', 'install-tool-versions', 'import-vorssaint-settings',
     'install-cloudflare-cli', 'reconcile-agent-clis', 'zz-restart-claude-remote-control'],
 }
 const legacyOnly = ['install-claude-skills', 'add-workos-mcp', 'setup-parallel-mcp', 'install-himalaya', 'retire-crontab', 'install-rstack']
@@ -76,7 +76,7 @@ for (const work of [false, true]) for (const homelab of [false, true]) {
   })
 }
 
-for (const role of Object.keys(jobs)) {
+for (const role of ['services']) {
   test(role + ' installs only its classified jobs, hooks and profiles on both applies', t => {
     const home = mkdtempSync(join(tmpdir(), 'mini-'))
     t.after(() => rmSync(home, { recursive: true, force: true }))
@@ -92,7 +92,7 @@ for (const role of Object.keys(jobs)) {
     writeFileSync(join(home, '.config/chezmoi/chezmoi.toml'), config)
     const read = file => readFileSync(join(home, file), 'utf8')
     const managed = cm('managed', '--include=scripts').trim().split('\n')
-    compare(managed.map(f => f.slice(0, -3)), new Set([...hooks.services, ...hooks.agent, ...legacyOnly]))
+    compare(managed.map(f => f.slice(0, -3)), new Set([...hooks.services, ...hooks.other, ...legacyOnly]))
     compare(managed.filter(f => cm('cat', join(home, f)).length).map(f => f.slice(0, -3)), hooks[role])
     const loader = cm('cat', join(home, 'load-launch-agents.sh'))
     compare([...loader.match(/^labels=\(([\s\S]*?)\)/m)[1].matchAll(/'com\.rdegges\.([^']+)'/g)].map(m => m[1]), jobs[role])
@@ -110,35 +110,94 @@ for (const role of Object.keys(jobs)) {
       })
       compare(plists, jobs[role])
       compare(readdirSync(join(home, '.brew')), ['Brewfile.' + role])
-      compare(readdirSync(join(home, '.cron')), (role === 'agent' ? ['claude-remote-control.sh', 'cf-update.sh', 'herdr-server.sh'] :
-        ['vault-snapshot.sh', 'tailscale-watchdog.sh']).concat(['chezmoi-update.sh', 'lib', 'update.sh', 'wait-for-network.sh']))
+      compare(readdirSync(join(home, '.cron')), ['vault-snapshot.sh', 'tailscale-watchdog.sh', 'chezmoi-update.sh', 'lib', 'update.sh', 'wait-for-network.sh'])
       for (const path of ['.config/aws', '.config/himalaya', '.agents/skills/work-tracking']) assert.equal(existsSync(join(home, path)), false)
       for (const path of ['.claude', '.codex', '.agents', '.config/herdr', '.config/opencode', '.config/vorssaint', '.tool-versions'])
-        assert.equal(existsSync(join(home, path)), role === 'agent', path)
+        assert.equal(existsSync(join(home, path)), false, path)
       assert.doesNotMatch(read('.gitconfig'), /gh auth git-credential/)
       assert.doesNotMatch(read('.oh-my-zsh/custom/aliases.zsh'), /^alias (ca|ce|ci|cu|bd)=/m)
-      if (role === 'agent') {
-        for (const dir of readdirSync(join(home, '.agents/skills'))) {
-          const link = join(home, '.agents/skills', dir)
-          assert.ok(lstatSync(link).isSymbolicLink() && existsSync(link), link)
-        }
-        const settings = JSON.parse(read('.claude/settings.json'))
-        assert.ok(settings.permissions.allow.some(p => p.includes('Vault/Personal')))
-        assert.equal(settings.enabledPlugins['pkms@rdegges'], true)
-        assert.doesNotMatch(read('.codex/config.toml'), /mcp_servers.parallel/)
-      }
     }
     mkdirSync(join(home, '.config/parallel'), { recursive: true })
     writeFileSync(join(home, '.config/parallel/api-key'), 'read-sentinel')
     const shell = execFileSync('zsh', ['-c', 'env'], { env, encoding: 'utf8' })
     assert.match(shell, /PATH=.*\.local\/bin/)
     assert.doesNotMatch(shell, /read-sentinel|OP_BIOMETRIC_UNLOCK_ENABLED/)
-    assert.equal(shell.includes('CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1'), role === 'agent')
+    assert.equal(shell.includes('CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1'), false)
   })
 }
 
+// Agent boxes: homelab's Ansible owns the tools, the jobs and ~/.ssh/config.
+const agentFiles = ['.agents/AGENTS.md', '.agents/skills/session-trace', '.agents/skills/simple-english', '.claude/CLAUDE.md',
+  '.claude/settings.json', '.codex/AGENTS.md', '.codex/config.toml', '.config/opencode/AGENTS.md', '.gitconfig', '.gitignore']
+const macFiles = ['.claude/vault-agent-settings.json', '.oh-my-zsh/custom/aliases.zsh', '.zprofile', '.zshenv', '.zshrc']
+const workFiles = ['.agents/skills/work-tracking', '.claude/skills/ai-eng-membership/SKILL.md', '.claude/skills/work-tracking/SKILL.md']
+const keep = { 'AGENTS.md': 'mine', '.codex/agents/mine.toml': 'mine', '.ssh/config': 'Host nas\n', '.claude/skills/audit-media/SKILL.md': 'mine' }
+
+for (const { os, work } of [{ os: 'darwin', work: false }, { os: 'darwin', work: true }, { os: 'linux', work: false }]) {
+  test(`agent on ${os}, work=${work}: writes only config files, runs nothing and removes nothing`, t => {
+    const home = mkdtempSync(join(tmpdir(), 'agent-box-'))
+    t.after(() => rmSync(home, { recursive: true, force: true }))
+    for (const [file, text] of Object.entries(keep)) {
+      mkdirSync(join(home, file, '..'), { recursive: true })
+      writeFileSync(join(home, file), text)
+    }
+    const env = { PATH: process.env.PATH, HOME: home }
+    const cm = (...args) => execFileSync('chezmoi', ['-S', source, '-D', home, '--no-tty', '--override-data',
+      JSON.stringify({ role: 'agent', work, homelab: false, chezmoi: { os, arch: 'arm64' } }), ...args], { env, encoding: 'utf8' })
+    assert.equal(cm('managed', '--include=scripts').trim(), '')
+    const shared = /^\.claude\/(agents|evals|workflows|skills\/(graph-engineering|request-intake|session-trace|simple-english|update-homelab))\//
+    compare(cm('managed', '--include=files,symlinks').trim().split('\n').filter(f => !shared.test(f)),
+      [...agentFiles, ...(os === 'darwin' ? macFiles : []), ...(work ? workFiles : [])])
+    for (let pass = 0; pass < 2; pass++) {
+      cm('apply', '--force')
+      for (const [file, text] of Object.entries(keep)) assert.equal(readFileSync(join(home, file), 'utf8'), text, file)
+      for (const dir of readdirSync(join(home, '.agents/skills'))) {
+        const link = join(home, '.agents/skills', dir)
+        assert.ok(lstatSync(link).isSymbolicLink() && existsSync(link), link)
+      }
+      assert.equal(cm('diff'), '')
+    }
+    const git = key => spawnSync('git', ['config', '--file', join(home, '.gitconfig'), '--get-all', key], { encoding: 'utf8' }).stdout
+    const gh = os === 'darwin' ? '/opt/homebrew/bin/gh' : '/usr/bin/gh'
+    for (const host of ['github.com', 'gist.github.com']) assert.equal(git(`credential.https://${host}.helper`), `\n!${gh} auth git-credential\n`)
+    assert.equal(git('core.editor'), '')
+    const settings = JSON.parse(readFileSync(join(home, '.claude/settings.json'), 'utf8'))
+    assert.ok(settings.permissions.allow.includes(`Edit(//${os === 'darwin' ? 'Users' : 'home'}/rdegges/Vault/Personal/**)`))
+    assert.equal(settings.permissions.defaultMode, 'bypassPermissions')
+    assert.equal(settings.enabledPlugins['pkms@rdegges'], true)
+    const codex = readFileSync(join(home, '.codex/config.toml'), 'utf8')
+    assert.match(codex, /^sandbox_mode = "danger-full-access"$/m)
+    assert.doesNotMatch(codex, /mcp_servers.parallel/)
+    if (os !== 'darwin') return
+    // No Oh My Zsh, Starship or Neovim: the shell starts clean and has the aliases.
+    const shell = spawnSync('zsh', ['-i', '-c', 'alias cc; env'], { encoding: 'utf8', env: { HOME: home, PATH: '/usr/bin:/bin', TERM: 'dumb' } })
+    assert.equal(shell.stderr, '')
+    assert.match(shell.stdout, /^cc=.*--dangerously-skip-permissions/)
+    assert.match(shell.stdout, /CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1/)
+    assert.doesNotMatch(shell.stdout, /OP_BIOMETRIC_UNLOCK_ENABLED/)
+  })
+}
+
+// Ansible writes this data; a later `chezmoi init` by hand must not change it.
+for (const os of ['darwin', 'linux']) for (const work of [true, false]) {
+  test(`init on an agent box keeps its data: ${os}, work=${work}`, t => {
+    const home = mkdtempSync(join(tmpdir(), 'agent-init-'))
+    t.after(() => rmSync(home, { recursive: true, force: true }))
+    const text = execFileSync('chezmoi', ['-S', source, '-D', home, '--no-tty', '--override-data',
+      JSON.stringify({ role: 'agent', work, homelab: false, chezmoi: { os } }),
+      'execute-template', '--init', '--file', join(source, '.chezmoi.toml.tmpl')], { encoding: 'utf8', env: { HOME: home, PATH: process.env.PATH } })
+    assert.match(text, /^  autoCommit = false\n  autoPush = false$/m)
+    assert.match(text, new RegExp(`^\\[data\\]\\n  work = ${work}\\n  homelab = false\\n  role = "agent"$`, 'm'))
+  })
+}
+
+test('only the everyday Macs have files that chezmoi deletes', () => {
+  assert.match(render('.chezmoiremove', { role: 'legacy' }), /^\.codex\/agents\/\*\.toml$/m)
+  for (const role of ['agent', 'services', 'agnt']) assert.equal(render('.chezmoiremove', { role }).trim(), '', role)
+})
+
 for (const [data, key] of [[{ role: 'agnt' }, 'role'], [{ role: true }, 'role'], [{ role: '' }, 'role'],
-  [{ role: 'agent', work: true }, 'work'], [{ role: 'services', homelab: true }, 'homelab']]) {
+  [{ role: 'services', work: true }, 'work'], [{ role: 'services', homelab: true }, 'homelab']]) {
   test('invalid stored config ' + JSON.stringify(data) + ' protects the login and rejects init', t => {
     const home = mkdtempSync(join(tmpdir(), 'invalid-role-'))
     t.after(() => rmSync(home, { recursive: true, force: true }))

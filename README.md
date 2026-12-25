@@ -3,13 +3,23 @@
 My personal dotfiles, managed by [chezmoi](https://www.chezmoi.io).
 
 
+## Agent boxes
+
+A machine with `role = "agent"` gets config files only: Git, the shell on a Mac,
+and Claude, Codex and OpenCode. chezmoi runs no scripts there, writes no
+`~/.cron`, launchd job, Homebrew file or `~/.ssh/config`, and deletes nothing.
+[homelab](https://github.com/rdegges/homelab)'s Ansible owns the tools and the
+jobs on those machines. `.chezmoiignore` holds the list. A Linux box works the
+same way, without the zsh files. A work agent box also sets `work = true`.
+
 ## Dedicated Mac minis (migration and rollback only)
 
 Use [homelab](https://github.com/rdegges/homelab) for the dedicated Macs.
 Keep the existing services profile active until the console handoff on mac-services.
 After the handoff, the session hook stops a normal apply when it finds
 `~/.cron/ansible-managed`. Keep the old checkout for rollback.
-The instructions below describe the previous setup.
+The instructions below describe the previous setup. Their agent steps no longer
+work from `main`: see [Agent boxes](#agent-boxes).
 
 Use a fresh account or reinstall macOS to change a Mac's role. A role change leaves old apps, jobs and credentials on disk. The hostname grants no privileges. An absent role selects legacy. Legacy keeps the personal, work and homelab package choices.
 

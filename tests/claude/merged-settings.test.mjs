@@ -18,13 +18,14 @@ function apply(t, file, before, role = 'legacy') {
   t.after(() => rmSync(home, { recursive: true, force: true }))
   const target = join(home, file)
   mkdirSync(join(target, '..'), { recursive: true })
-  if (before !== undefined) writeFileSync(target, before)
+  if (before !== undefined) writeFileSync(target, typeof before === 'function' ? before(render(MANAGED[file], { role }, home)) : before)
   const run = () => spawnSync('chezmoi', ['--source', source, '--destination', home, '--no-tty', '--override-data',
     JSON.stringify({ work: false, role, chezmoi: { os: 'darwin' } }), 'apply', '--force', target],
   { encoding: 'utf8', env: { HOME: home, PATH: process.env.PATH } })
   const read = () => (existsSync(target) ? readFileSync(target, 'utf8') : undefined)
   const { status, stderr } = run()
-  return { status, stderr, text: read(), again: () => { assert.equal(run().status, 0); return read() } }
+  const managed = render(MANAGED[file], { role }, home)
+  return { status, stderr, managed, text: read(), again: () => { assert.equal(run().status, 0); return read() } }
 }
 const toml = (text) => {
   const r = spawnSync('python3', ['-c', 'import json,sys,tomllib; print(json.dumps(tomllib.loads(sys.stdin.read())))'], { input: text, encoding: 'utf8' })
@@ -37,7 +38,7 @@ for (const file of [CLAUDE, CODEX]) {
     test(`${file}: a ${name} file becomes the managed text`, (t) => {
       const r = apply(t, file, before)
       assert.equal(r.status, 0, r.stderr)
-      assert.equal(r.text, render(MANAGED[file]))
+      assert.equal(r.text, r.managed)
     })
   }
   test(`${file}: a file that does not parse fails the apply and stays as it is`, (t) => {
@@ -58,14 +59,15 @@ test('Claude keeps its model, its effort and unknown keys; managed values win, f
       permissions: { allow: ['Bash(old)'] },
     }))
     assert.equal(r.status, 0, r.stderr)
-    assert.deepEqual(JSON.parse(r.text), { ...managed, ...local })
+    assert.deepEqual(JSON.parse(r.text), { ...JSON.parse(r.managed), ...local })
     assert.equal(r.again(), r.text)
   }
 })
 
 test('a settings.json that already has every managed value keeps its bytes', (t) => {
-  const text = JSON.stringify({ zz: 1, ...JSON.parse(render(MANAGED[CLAUDE])) })
-  assert.equal(apply(t, CLAUDE, text).text, text)
+  let text
+  const r = apply(t, CLAUDE, (managed) => (text = JSON.stringify({ zz: 1, ...JSON.parse(managed) })))
+  assert.equal(r.text, text)
 })
 
 test('rstack plugins from Ansible stay on an agent box; elsewhere the dotfiles list is complete', (t) => {

@@ -77,10 +77,37 @@ Library/LaunchAgents/com.rdegges.herdr-server.plist
 .cron/tool-versions-bump.sh
 .cron/app-update.sh
 Library/LaunchAgents/com.rdegges.app-update.plist
+{{ end }}
+{{ if not (or (eq $role "legacy") (and (eq $role "agent") (index . "work"))) }}
+.agents/skills/work-tracking
 .claude/skills/work-tracking
 .claude/skills/ai-eng-membership
-.agents/skills/work-tracking
 {{ end }}
+
+{{/* Agent boxes: homelab's Ansible installs the tools, runs the jobs and owns
+     ~/.ssh/config, so chezmoi writes only config files there. `*.sh` matches
+     the run_ scripts. The rest configures tools those boxes don't have. */}}
+{{ if eq $role "agent" }}
+*.sh
+.brew
+.cron
+Library
+.ssh
+.agents/skills.txt
+.tool-versions
+.tmux.conf
+.config/herdr
+.config/starship.toml
+.config/vorssaint
+{{ if ne .chezmoi.os "darwin" }}
+.zshenv
+.zprofile
+.zshrc
+.oh-my-zsh
+.claude/vault-agent-settings.json
+{{ end }}
+{{ end }}
+
 {{ if and (ne $role "legacy") (ne $role "agent") }}
 .claude
 .codex

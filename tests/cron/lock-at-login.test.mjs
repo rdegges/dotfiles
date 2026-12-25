@@ -154,7 +154,7 @@ testShells('a missing pmset marks a failed login', (t, bash) => {
 for (const [saved, flags, key] of [
   ['work = false\nrole = "agnt"', '', 'role'],
   ['work = false\nrole = { name = "agent" }', '', 'role'],
-  ['work = true', ' --promptChoice role=agent', 'work'],
+  ['work = true', ' --promptChoice role=services', 'work'],
 ]) {
   testShells('rejected init --apply installs the guard before other work for ' + saved, (t, bash) => {
     const { home, run, useShell } = fixture(t, { role: 'agnt' }, bash)

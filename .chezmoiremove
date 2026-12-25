@@ -1,3 +1,6 @@
+{{/* Old files on the everyday Macs. chezmoi deletes a match even when
+     .chezmoiignore lists it, so every other role must match nothing here. */}}
+{{ if eq (includeTemplate ".chezmoitemplates/machine-role" .) "legacy" }}
 .claude/agents/vault-archivist.md
 .claude/agents/vault-librarian.md
 .claude/skills/hermetic-tests
@@ -27,3 +30,4 @@ Library/LaunchAgents/com.rdegges.cf.plist
 Library/LaunchAgents/com.rdegges.codex.plist
 Library/LaunchAgents/com.rdegges.oh-my-zsh.plist
 Library/LaunchAgents/com.rdegges.pipx.plist
+{{ end }}
