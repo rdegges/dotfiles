@@ -773,10 +773,9 @@ only when `work = true`).
 Claude and Codex write to their own settings files, so chezmoi merges the managed
 settings into `~/.claude/settings.json` and `~/.codex/config.toml` instead of
 replacing them. Managed keys win and managed lists replace local ones. Everything
-else stays, such as the Claude model and effort picked on each machine, and Codex
-project trust. An agent box also keeps its own Codex model. A key removed from
-the managed settings stays on machines that have it: set it to another value, or
-delete it there by hand. The managed settings are in `.chezmoitemplates/`.
+else stays, such as the Claude and Codex model and effort picked on each machine,
+and Codex project trust. A key removed from the managed settings stays on
+machines that have it: set it to another value, or delete it there by hand. The managed settings are in `.chezmoitemplates/`.
 
 `.chezmoitemplates/claude-settings.json` sets `permissions.defaultMode` to `bypassPermissions`,
 so every `claude` session starts in bypass mode, not only `cc`. (The CLI reads
