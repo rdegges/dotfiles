@@ -1,4 +1,0 @@
-{{- $role := includeTemplate ".chezmoitemplates/machine-role" . -}}
-{{- if and (has $role (list "legacy")) (eq .chezmoi.os "darwin") -}}
-{{ includeTemplate ".chezmoitemplates/install-claude-skills.sh" . -}}
-{{ end -}}

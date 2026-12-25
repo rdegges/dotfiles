@@ -20,7 +20,6 @@ const commonHooks = [
   'run_onchange_after_load-launch-agents.sh.tmpl',
   'run_onchange_after_retire-crontab.sh.tmpl',
   'run_onchange_import-vorssaint-settings.sh.tmpl',
-  'run_onchange_install-claude-skills.sh.tmpl',
   'run_onchange_install-packages.sh.tmpl',
   'run_onchange_install-tool-versions.sh.tmpl',
   'run_onchange_reconcile-agent-clis.sh.tmpl',

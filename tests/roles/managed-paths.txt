@@ -131,7 +131,6 @@ add-workos-mcp.sh
 configure-homelab-updaters.sh
 import-vorssaint-settings.sh
 install-claude-code.sh
-install-claude-skills.sh
 install-cloudflare-cli.sh
 install-codex.sh
 install-himalaya.sh
