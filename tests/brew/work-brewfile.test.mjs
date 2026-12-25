@@ -261,6 +261,13 @@ for (const work of [false, true]) {
     r = bd('', { BREW_RC: '7' })
     assert.equal(r.status, 7)
     assert.equal(r.stdout, '')
+    for (const tool of ['sed', 'sort']) {
+      writeFileSync(join(bin, tool), '#!/bin/sh\nexit 3\n', { mode: 0o755 })
+      r = bd('brew "extra"\n')
+      assert.equal(r.status, 3, tool)
+      assert.equal(r.stdout, '')
+      rmSync(join(bin, tool))
+    }
     // A Brewfile that cannot be read is an error, not an empty list.
     rmSync(join(home, work ? '.brew/Brewfile.work' : '.brew/Brewfile'))
     r = run('brew "awscli"\n')

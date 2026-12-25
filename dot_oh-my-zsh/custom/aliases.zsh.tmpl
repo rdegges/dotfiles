@@ -58,6 +58,7 @@ alias cu="chezmoi update --force"
 # `zr` replace the old bd alias in a shell that is already open.
 unalias bd 2>/dev/null
 function bd {
+  setopt localoptions pipefail
   local tmp
   tmp=$(mktemp -d) || return
   {
@@ -65,7 +66,7 @@ function bd {
     command cat ~/.brew/Brewfile{{ if .work }} ~/.brew/Brewfile.work{{ end }} > "$tmp/managed" || return
     local file
     for file in dump managed; do
-      sed -nE 's/^([a-z]+ "[^"]+").*/\1/p' "$tmp/$file" | LC_ALL=C sort -u > "$tmp/$file.names"
+      sed -nE 's/^([a-z]+ "[^"]+").*/\1/p' "$tmp/$file" | LC_ALL=C sort -u > "$tmp/$file.names" || return
     done
     command diff -U0 -L Brewfile -L installed "$tmp/managed.names" "$tmp/dump.names"
     case $? in
