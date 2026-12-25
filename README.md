@@ -267,6 +267,14 @@ run succeeded in the last 24 hours (chezmoi) or 72 hours (update, cf), the skip
 writes the marker with `network check failed and no successful run in N hours`.
 Right after this change deploys, no stamp exists yet. Thus the first skip can
 show one "no successful run" banner, and the next successful run clears it.
+Without a terminal, the chezmoi, update, and cf scripts stop a command that runs
+too long (3 hours for `chezmoi update` and `brew upgrade`, less for the rest) and
+write the marker. This needs `gtimeout` from coreutils, which is in the Brewfile.
+
+A new shell also prints a yellow line when the last good chezmoi run is more
+than 3 days old, or the last good update run more than 7 days old. That covers a
+job that hangs or that launchd does not start, which writes no marker. After a
+Mac slept for days, the line can show until the jobs catch up.
 The Remote Control job never writes a marker when it skips; see [Remote Control server](#remote-control-server-personal-macs).
 
 - To list the loaded jobs, run `launchctl print gui/$UID | grep com.rdegges`.

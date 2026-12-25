@@ -43,6 +43,17 @@ fi
 failed=
 have() { command -v "$1" >/dev/null 2>&1; }
 
+# limit <time> <command...>: stop a command that hangs, so a stuck job cannot
+# block every later run without a word (launchd never starts a second copy). It
+# exits 124 when the time is up. gtimeout comes from coreutils (Brewfile); without
+# it, or in a terminal, where a person may have to answer a prompt, there is no limit.
+if [ -t 0 ]; then TO=; else TO=$(command -v gtimeout || command -v timeout); fi
+limit() {
+    t=$1
+    shift
+    if [ -n "$TO" ]; then "$TO" -k 30 "$t" "$@"; else "$@"; fi
+}
+
 # step <name> <command...>: run one updater with no stdin, so nothing can wait
 # for an answer. A failure is recorded and the pass goes on.
 step() {
@@ -53,6 +64,7 @@ step() {
     rc=$?
     if [ "$rc" -ne 0 ]; then
         printf '%s\n' "update: $name FAILED: exit $rc"
+        [ "$rc" -eq 124 ] && name="$name(time limit)"
         failed="$failed $name"
     fi
 }
@@ -60,7 +72,7 @@ step() {
 brew_all() {
     # Plain `brew upgrade` covers formulae and casks. No --greedy: it downloads
     # apps again that update themselves. --no-quit never closes an app in use.
-    brew update --quiet && brew upgrade --quiet --no-quit && brew cleanup --prune=30 --quiet
+    limit 15m brew update --quiet && limit 3h brew upgrade --quiet --no-quit && limit 15m brew cleanup --prune=30 --quiet
 }
 
 have brew && step brew brew_all
@@ -69,11 +81,11 @@ have brew && step brew brew_all
 # (System Settings > App Store > Automatic Updates).
 # Plugin repos only: the installed versions stay pinned by ~/.tool-versions,
 # and tool-versions-bump.sh (below) proposes new pins.
-[ "$role" != services ] && have asdf && step asdf asdf plugin update --all
-[ "$role" != services ] && have pipx && step pipx pipx upgrade-all
-[ -d "$HOME/.oh-my-zsh/.git" ] && step oh-my-zsh git -C "$HOME/.oh-my-zsh" pull -q
+[ "$role" != services ] && have asdf && step asdf limit 15m asdf plugin update --all
+[ "$role" != services ] && have pipx && step pipx limit 1h pipx upgrade-all
+[ -d "$HOME/.oh-my-zsh/.git" ] && step oh-my-zsh limit 15m git -C "$HOME/.oh-my-zsh" pull -q
 # The explicit path, so an asdf shim or an old Homebrew install cannot answer.
-[ "$role" != services ] && [ -x "$HOME/.local/bin/codex" ] && step codex "$HOME/.local/bin/codex" update
+[ "$role" != services ] && [ -x "$HOME/.local/bin/codex" ] && step codex limit 15m "$HOME/.local/bin/codex" update
 
 for job in cf; do
     if [ "$role" != services ] && [ -x "$HOME/.cron/$job-update.sh" ]; then
@@ -83,7 +95,7 @@ for job in cf; do
 done
 
 # Personal Macs only (.chezmoiignore).
-[ "$role" = legacy ] && [ -x "$HOME/.cron/tool-versions-bump.sh" ] && step tool-versions "$HOME/.cron/tool-versions-bump.sh"
+[ "$role" = legacy ] && [ -x "$HOME/.cron/tool-versions-bump.sh" ] && step tool-versions limit 15m "$HOME/.cron/tool-versions-bump.sh"
 
 if [ -n "$failed" ]; then
     printf '%s\n' "update: FAILED:$failed"

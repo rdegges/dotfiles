@@ -29,6 +29,17 @@ wait_for_network() {
     fi
 }
 
+# limit <time> <command...>: stop a command that hangs, so a stuck job cannot
+# block every later run without a word (launchd never starts a second copy). It
+# exits 124 when the time is up. gtimeout comes from coreutils (Brewfile); without
+# it, or in a terminal, where a person may have to answer a prompt, there is no limit.
+if [ -t 0 ]; then TO=; else TO=$(command -v gtimeout || command -v timeout); fi
+limit() {
+    t=$1
+    shift
+    if [ -n "$TO" ]; then "$TO" -k 30 "$t" "$@"; else "$@"; fi
+}
+
 # The HTTPS fetch uses an empty repository and home. URL-specific headers,
 # cookie files, helpers and rewrites in the checkout cannot reach it.
 fast_forward_update() (
@@ -69,19 +80,21 @@ fast_forward_update() (
 )
 
 case "$#:$*" in
-    0:) wait_for_network; "${CHEZMOI:-chezmoi}" update --force ;;
+    0:) wait_for_network; limit 3h "${CHEZMOI:-chezmoi}" update --force ;;
     1:services|1:agent) wait_for_network; fast_forward_update "$1" ;;
     *) printf '%s\n' 'chezmoi-update: invalid role argument'; false ;;
 esac
 rc=$?
 
 if [ "$rc" -ne 0 ]; then
-    printf '%s\n' "chezmoi-update: FAILED: exit $rc"
+    why="exit $rc"
+    [ "$rc" -eq 124 ] && why="$why, stopped at the 3-hour limit"
+    printf '%s\n' "chezmoi-update: FAILED: $why"
     mkdir -p "${marker%/*}"
     if [ "${1:-}" = services ] || [ "${1:-}" = agent ]; then
-        printf '%s\n' "$1 pull/apply failed: exit $rc (see ~/.cron/logs/chezmoi.log)" > "$marker"
+        printf '%s\n' "$1 pull/apply failed: $why (see ~/.cron/logs/chezmoi.log)" > "$marker"
     else
-        printf '%s\n' "$(date '+%F %R') chezmoi update failed: exit $rc (see ~/.cron/logs/chezmoi.log, then run 'chezmoi update')" > "$marker"
+        printf '%s\n' "$(date '+%F %R') chezmoi update failed: $why (see ~/.cron/logs/chezmoi.log, then run 'chezmoi update')" > "$marker"
     fi
     exit "$rc"
 fi

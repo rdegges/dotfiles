@@ -110,6 +110,17 @@ test('success removes a marker left by an earlier failure', () =>
     assert.equal(existsSync(sb.marker), false)
   }))
 
+test('a hung npm is stopped at the time limit and writes the marker', () =>
+  withSandbox({}, (sb) => {
+    const bin = join(sb.base, 'bin', 'gtimeout')
+    writeFileSync(bin, '#!/bin/sh\necho "gtimeout $*" >> "$CALLS"\nexit 124\n')
+    chmodSync(bin, 0o755)
+    const r = sb.run()
+    assert.equal(r.status, 1)
+    assert.deepEqual(sb.calls(), ['gtimeout -k 30 15m npm install --global cf@latest'])
+    assert.match(readFileSync(sb.marker, 'utf8'), /cf update failed: npm install/)
+  }))
+
 test('CF_UPDATE_PACKAGE overrides the npm spec', () =>
   withSandbox({}, (sb) => {
     const r = sb.run({ CF_UPDATE_PACKAGE: 'cf@1.0.0-beta.1' })
@@ -311,7 +322,7 @@ function banner(home) {
 test('zshrc has exactly one failure-banner loop over ~/.cron/logs/*.FAILED with a null glob', () => {
   const lines = read('dot_zshrc')
     .split('\n')
-    .filter((l) => l.includes('.FAILED') && !l.trimStart().startsWith('#'))
+    .filter((l) => l.includes('*.FAILED') && !l.trimStart().startsWith('#'))
   assert.equal(lines.length, 1, lines.join('\n'))
   assert.match(lines[0], /~\/\.cron\/logs\/\*\.FAILED\(N\)/)
 })

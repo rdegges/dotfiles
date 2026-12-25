@@ -340,6 +340,16 @@ test('chezmoi-update.sh: POSIX sh shebang, parses under sh -n and bash --posix -
   }
 })
 
+test('a hung chezmoi is stopped at the time limit, and the marker says so', () =>
+  withSandbox({}, (sb) => {
+    writeFileSync(join(sb.bin, 'gtimeout'), '#!/bin/sh\necho "gtimeout $*" >> "$CALLS"\nexit 124\n')
+    chmodSync(join(sb.bin, 'gtimeout'), 0o755)
+    const r = sb.run()
+    assert.equal(r.status, 124)
+    assert.deepEqual(sb.calls(), ['gtimeout -k 30 3h chezmoi update --force'])
+    assert.match(readFileSync(sb.marker, 'utf8'), /chezmoi update failed: exit 124, stopped at the 3-hour limit \(see/)
+  }))
+
 // --- dot_zshrc failure banner -------------------------------------------------
 
 const zshrcLine = read('dot_zshrc')

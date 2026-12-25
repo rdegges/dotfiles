@@ -50,11 +50,22 @@ if [ $? -eq 1 ]; then
     exit 0
 fi
 
+# limit <time> <command...>: stop a command that hangs, so a stuck job cannot
+# block every later run without a word (launchd never starts a second copy). It
+# exits 124 when the time is up. gtimeout comes from coreutils (Brewfile); without
+# it, or in a terminal, where a person may have to answer a prompt, there is no limit.
+if [ -t 0 ]; then TO=; else TO=$(command -v gtimeout || command -v timeout); fi
+limit() {
+    t=$1
+    shift
+    if [ -n "$TO" ]; then "$TO" -k 30 "$t" "$@"; else "$@"; fi
+}
+
 command -v npm >/dev/null 2>&1 || fail "npm not found on PATH"
 
-npm install --global "$pkg" || fail "npm install --global $pkg"
-command -v asdf >/dev/null 2>&1 && asdf reshim nodejs
-version=$(cf --version 2>&1) || fail "cf --version: $version"
+limit 15m npm install --global "$pkg" || fail "npm install --global $pkg"
+command -v asdf >/dev/null 2>&1 && limit 5m asdf reshim nodejs
+version=$(limit 1m cf --version 2>&1) || fail "cf --version: $version"
 rm -f "$marker"
 mkdir -p "${marker%/*}"
 touch "$stamp"
