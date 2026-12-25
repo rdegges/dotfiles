@@ -31,8 +31,9 @@ himalaya --version
 "$scratch/newer/himalaya" --version
 
 # A linked worktree's .git points outside the mount. Give the tests a local
-# index so git ls-files sees the same sources that chezmoi renders.
-tar -C /src --exclude=./.git -cf - . | tar -C "$scratch/src" -xf -
+# index so git ls-files sees the same sources that chezmoi renders. Git refuses
+# a repository owned by another user, so root must own the copy.
+tar -C /src --exclude=./.git -cf - . | tar -C "$scratch/src" --no-same-owner -xf -
 git -C "$scratch/src" init -q
 git -C "$scratch/src" add -f .
 cd "$scratch/src" || exit 1

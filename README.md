@@ -231,7 +231,7 @@ docker run --rm --pull=always -v "$PWD:/src:ro" -w /src node:latest bash /src/te
 The driver installs its tools inside the container and tests a writable copy of the source.
 The legacy matrix checks managed paths, LaunchAgent labels, nonempty hooks, and Git settings with the Darwin override.
 The Docker report names each macOS skip, checks the separate Himalaya probe, and counts TODOs and private inventory skips.
-Merge requires a passing Docker report and a passing **macOS target shells** workflow on the same revision.
+GitHub Actions runs both suites on each pull request and each push to `main`: **Linux tests** runs the Docker command above, and **macOS target shells** runs the macOS cases. Merge only when both pass.
 The workflow runs the macOS cases with Apple's shells and system tools and requires zero skips.
 Its fidelity checks compare both shells with the recorded macOS 27.2.1 results.
 Check login, locking, reboots, Homebrew bundles and VLAN access during commissioning.
