@@ -1,0 +1,29 @@
+{{- /* chezmoi:modify-template */ -}}
+{{- /* Merge the managed settings (.chezmoitemplates/claude-settings.json) into the
+     file that is already there. Managed keys win and managed lists replace the
+     local ones. Everything else stays: Claude writes its model and effort here,
+     and other tools add plugins. A key dropped from the managed settings stays
+     on machines that have it, so set it to another value or delete it by hand.
+     Broken JSON fails the apply and leaves the file alone. */ -}}
+{{- $text := includeTemplate ".chezmoitemplates/claude-settings.json" . -}}
+{{- if not (trim .chezmoi.stdin) -}}
+{{ $text }}
+{{- else -}}
+{{-   $managed := $text | mustFromJson -}}
+{{-   $merged := .chezmoi.stdin | mustFromJson -}}
+{{- /* Where the dotfiles declare rstack, their list of its plugins is complete. */ -}}
+{{-   if hasKey $managed.extraKnownMarketplaces "rstack" -}}
+{{-     range $id, $_ := (get $merged "enabledPlugins" | default dict) -}}
+{{-       if and (hasSuffix "@rstack" $id) (not (hasKey $managed.enabledPlugins $id)) -}}
+{{-         $_ := unset $merged.enabledPlugins $id -}}
+{{-       end -}}
+{{-     end -}}
+{{-   end -}}
+{{-   $merged = mergeOverwrite $merged $managed -}}
+{{- /* Keep the bytes when nothing changes, so Claude's formatting is not a diff. */ -}}
+{{-   if deepEqual $merged (.chezmoi.stdin | mustFromJson) -}}
+{{ .chezmoi.stdin }}
+{{-   else -}}
+{{ $merged | toPrettyJson }}
+{{-   end -}}
+{{- end -}}

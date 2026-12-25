@@ -525,7 +525,7 @@ when a launch agent changes.
 
 **Security.** Each session that starts from my claude.ai account runs on every
 online personal Mac in `bypassPermissions` mode. This is the
-`permissions.defaultMode` of `dot_claude/settings.json.tmpl`. The script gives the
+`permissions.defaultMode` of `.chezmoitemplates/claude-settings.json`. The script gives the
 mode with `--permission-mode`, because without the flag the server starts its
 sessions in `auto` mode (as measured in Claude Code 2.1.322). A test makes sure
 that the flag and the settings file have the same mode. launchd does not read
@@ -735,7 +735,7 @@ The only per-machine step is `cf auth login`. `cf` keeps its own credentials, ou
   from `op://Private/Parallel/credential` into `~/.config/parallel/api-key`
   (mode 0600), then registers the server with `claude mcp add-json --scope user`
   and `opencode mcp add --global`, because chezmoi does not own those tools'
-  config files. The Codex entry is in `dot_codex/config.toml.tmpl`. Claude Code
+  config files. The Codex entry is in `.chezmoitemplates/codex-config.toml`. Claude Code
   gets a `headersHelper` that reads the key file each time it connects, so the
   Claude desktop app works without a shell. opencode reads the file through
   `{file:...}`. Only Codex reads `PARALLEL_API_KEY`, which `.zshenv` exports
@@ -757,11 +757,15 @@ permissions bypassed), `cx` (codex with approvals/sandbox bypassed), `agentp`
 (herdr on the personal server), and `agentw` (herdr on the work server, defined
 only when `work = true`).
 
-Choose the Claude model and effort level on each machine. Chezmoi preserves
-`model` and `effortLevel` in `~/.claude/settings.json` and leaves either key
-absent if you clear it.
+Claude and Codex write to their own settings files, so chezmoi merges the managed
+settings into `~/.claude/settings.json` and `~/.codex/config.toml` instead of
+replacing them. Managed keys win and managed lists replace local ones. Everything
+else stays, such as the Claude model and effort picked on each machine, and Codex
+project trust. An agent box also keeps its own Codex model. A key removed from
+the managed settings stays on machines that have it: set it to another value, or
+delete it there by hand. The managed settings are in `.chezmoitemplates/`.
 
-`dot_claude/settings.json.tmpl` sets `permissions.defaultMode` to `bypassPermissions`,
+`.chezmoitemplates/claude-settings.json` sets `permissions.defaultMode` to `bypassPermissions`,
 so every `claude` session starts in bypass mode, not only `cc`. (The CLI reads
 the mode only under `permissions`; a top-level `defaultMode` is ignored.)
 
@@ -792,7 +796,7 @@ Code plugins. Only legacy Macs that are not the homelab Mac get it: the
 personal and the work laptop. The services, agent, and homelab Macs and Linux
 never get it.
 
-- **What is installed.** `dot_claude/settings.json.tmpl` declares the `rstack`
+- **What is installed.** `.chezmoitemplates/claude-settings.json` declares the `rstack`
   marketplace at its `main` branch (with `autoUpdate`) and enables its
   plugins. Every plugin that rstack's `marketplace.json` lists is installed
   and enabled, not only `write-like-me`. Until the hook has written

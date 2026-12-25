@@ -2,7 +2,7 @@
 {{- if and (eq .chezmoi.os "darwin") (eq $role "legacy") (not (index . "homelab")) -}}
 #!/bin/bash
 # Install, update and check every plugin in rstack (github.com/rdegges/rstack),
-# my personal skill registry. dot_claude/settings.json.tmpl declares the
+# my personal skill registry. .chezmoitemplates/claude-settings.json declares the
 # marketplace (main branch) and enables the plugins under the same gate as
 # this script: legacy, non-homelab Macs only.
 #

@@ -193,7 +193,7 @@ for (const work of [false, true]) {
         writeFileSync(join(home, '.codex/agents/notes.md'), 'mine\n')
         writeFileSync(join(home, '.codex/agents/nested/keep.toml'), 'mine\n')
         writeFileSync(join(home, '.codex/AGENTS.md'), 'stale\n')
-        writeFileSync(join(home, '.codex/config.toml'), 'stale\n')
+        writeFileSync(join(home, '.codex/config.toml'), '')
       },
       (home, pass) => {
         for (const n of AGENT_COPIES) {
@@ -205,7 +205,7 @@ for (const work of [false, true]) {
         assert.ok(readFileSync(join(home, '.codex/AGENTS.md'), 'utf8').startsWith('## Context\n'), `pass ${pass}: ~/.codex/AGENTS.md not applied`)
         const config = spawnSync('chezmoi', ['--source', SOURCE, '--destination', home, '--override-data', JSON.stringify({ work }), 'execute-template'], {
           encoding: 'utf8',
-          input: readFileSync(join(SOURCE, 'dot_codex/config.toml.tmpl'), 'utf8'),
+          input: readFileSync(join(SOURCE, '.chezmoitemplates/codex-config.toml'), 'utf8'),
           env: { PATH: process.env.PATH, HOME: home },
         })
         assert.equal(config.status, 0, config.stderr)

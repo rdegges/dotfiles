@@ -1,0 +1,25 @@
+{{- /* chezmoi:modify-template */ -}}
+{{- /* Merge the managed config (.chezmoitemplates/codex-config.toml) into the file
+     that is already there. Managed keys win. Everything else stays: Codex and the
+     ChatGPT app write project trust, plugins and hooks here. An agent box also
+     keeps the model and effort picked on it. A key dropped from the managed config
+     stays on machines that have it. Broken TOML fails the apply and leaves the
+     file alone. A merge that changes something drops the file's comments. */ -}}
+{{- $text := includeTemplate ".chezmoitemplates/codex-config.toml" . -}}
+{{- if not (trim .chezmoi.stdin) -}}
+{{ $text }}
+{{- else -}}
+{{-   $managed := $text | fromToml -}}
+{{-   $merged := .chezmoi.stdin | fromToml -}}
+{{-   if eq (includeTemplate ".chezmoitemplates/machine-role" .) "agent" -}}
+{{-     range list "model" "model_reasoning_effort" -}}
+{{-       if hasKey $merged . }}{{ $_ := unset $managed . }}{{ end -}}
+{{-     end -}}
+{{-   end -}}
+{{-   $merged = mergeOverwrite $merged $managed -}}
+{{-   if deepEqual $merged (.chezmoi.stdin | fromToml) -}}
+{{ .chezmoi.stdin }}
+{{-   else -}}
+{{ $merged | toToml }}
+{{-   end -}}
+{{- end -}}
