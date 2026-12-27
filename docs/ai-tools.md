@@ -99,9 +99,20 @@ guard that way. Remove the export to get the guard back.
 ## Personal skill registry (rstack)
 
 [rstack](https://github.com/rdegges/rstack) is my personal registry of Claude
-Code plugins. Only legacy Macs that are not the homelab Mac get it: the
-personal and the work laptop. The agent and homelab Macs and Linux
-never get it.
+Code plugins. Two kinds of machine get it, each in its own way:
+
+- **Laptops.** These dotfiles install it on legacy Macs that are not the homelab
+  Mac: the personal and the work laptop.
+- **Agent boxes.** The `rstack` Ansible role in
+  [homelab](https://github.com/rdegges/homelab#rstack-on-the-agent-boxes)
+  installs it on `linux-agent` (Linux), `mac-agent` and `work-agent`, and updates
+  it daily. The dotfiles do not declare rstack there. Where they manage
+  `settings.json`, they keep the plugin entries that the role adds.
+
+The homelab server Mac and the Linux services box never get it.
+
+The rest of this section is about the laptops, unless it says otherwise. The
+homelab README covers updates, failures and removed plugins on the agent boxes.
 
 - **What is installed.** `.chezmoitemplates/claude-settings.json` declares the `rstack`
   marketplace at its `main` branch (with `autoUpdate`) and enables its
@@ -145,5 +156,6 @@ never get it.
 - **Removed plugins.** A plugin that rstack no longer lists stays installed,
   and the next apply removes it from `enabledPlugins`. Remove it with
   `claude plugin uninstall <name>@rstack`.
-- **Trust.** Whoever can merge to rstack main runs code as you on these Macs
-  at their next successful apply, usually within an hour.
+- **Trust.** Whoever can merge to rstack main runs code as you on the laptops
+  at their next successful apply, usually within an hour, and on the agent
+  boxes within a day.
